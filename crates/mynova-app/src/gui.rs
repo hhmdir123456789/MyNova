@@ -1722,6 +1722,21 @@ impl GuiApp {
         }
     }
 
+    fn cached_bracket_pair(&mut self) -> Option<(usize, usize)> {
+        let key = (self.editor.rope.len(), self.editor.cursor.pos);
+        if let Some((len, pos, pair)) = self.bracket_cache {
+            if (len, pos) == key {
+                return pair;
+            }
+        }
+        let pair = if self.editor.rope.len() <= 200_000 {
+            matching_brackets(self.editor.rope.as_str(), self.editor.cursor.pos)
+        } else {
+            None
+        };
+        self.bracket_cache = Some((key.0, key.1, pair));
+        pair
+    }
     fn select_range(&mut self, start: usize, end: usize) {
         self.editor.move_cursor_to(start);
         self.editor.selection.start = start;
@@ -3181,7 +3196,7 @@ impl GuiApp {
             && !self.editor.rope.is_empty()
         {
             if let Some((left, right)) =
-                matching_brackets(self.editor.rope.as_str(), self.editor.cursor.pos)
+                self.cached_bracket_pair()
             {
                 matches.push((left, left + 1));
                 matches.push((right, right + 1));
