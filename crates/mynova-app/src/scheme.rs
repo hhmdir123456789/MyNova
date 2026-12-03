@@ -1,3 +1,4 @@
+#![allow(dead_code)] // UI 接入前只被测试使用
 //! 编程方案（Scheme）：项目内可版本化的"编码任务契约"。
 //!
 //! 每个方案存为 `.mynova/schemes/<id>.json`，与仓库一起提交；
