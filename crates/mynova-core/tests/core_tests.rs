@@ -4,8 +4,7 @@
 //! 撤销重做、搜索替换。全部用公开 API，不依赖内部实现细节。
 
 use mynova_core::grapheme::Line;
-use mynova_core::History;
-use mynova_core::{Editor, Rope};
+use mynova_core::{Edit, Editor, History, Rope};
 
 // ── Rope：索引单位 ──────────────────────────────────────────────
 
@@ -340,6 +339,132 @@ fn editor_set_text_resets_history() {
     assert_eq!(editor.rope.to_string(), "new");
 }
 
+// ── 撤销 diff：Edit 栈 ─────────────────────────────────────────
+
+#[test]
+fn undo_delete_backward_restores_chinese_char_and_cursor() {
+    let mut editor = Editor::new();
+    editor.insert_text("中文");
+    editor.delete_backward();
+    assert_eq!(editor.rope.as_str(), "中");
+    assert_eq!(editor.cursor.pos, 1);
+
+    assert!(editor.undo());
+    assert_eq!(editor.rope.as_str(), "中文");
+    assert_eq!(editor.cursor.pos, 2);
+
+    assert!(editor.redo());
+    assert_eq!(editor.rope.as_str(), "中");
+    assert_eq!(editor.cursor.pos, 1);
+}
+
+#[test]
+fn undo_delete_selection_restores_text_and_cursor() {
+    let mut editor = Editor::new();
+    editor.insert_text("abcdef");
+    editor.move_cursor_to(1);
+    editor.move_cursor_with_selection(4); // 选中 "bcd"
+    editor.delete_selection();
+    assert_eq!(editor.rope.as_str(), "aef");
+    assert_eq!(editor.cursor.pos, 1);
+
+    assert!(editor.undo());
+    assert_eq!(editor.rope.as_str(), "abcdef");
+    assert_eq!(editor.cursor.pos, 4); // 回到删除前光标所在位置
+
+    assert!(editor.redo());
+    assert_eq!(editor.rope.as_str(), "aef");
+    assert_eq!(editor.cursor.pos, 1);
+}
+
+#[test]
+fn undo_delete_line_restores_newline_and_last_line() {
+    let mut editor = Editor::new();
+    editor.set_text("l1\nl2\nl3");
+    editor.move_cursor_to(3); // 第二行行首
+    editor.delete_line();
+    assert_eq!(editor.rope.as_str(), "l1\nl3");
+
+    assert!(editor.undo());
+    assert_eq!(editor.rope.as_str(), "l1\nl2\nl3");
+    assert_eq!(editor.cursor.pos, 3);
+
+    assert!(editor.redo());
+    assert_eq!(editor.rope.as_str(), "l1\nl3");
+
+    // 末行：连同上一行换行一起删，undo 恢复整个文档
+    let mut editor = Editor::new();
+    editor.set_text("a\nb");
+    editor.move_cursor_to(3);
+    editor.delete_line();
+    assert_eq!(editor.rope.as_str(), "a");
+    assert!(editor.undo());
+    assert_eq!(editor.rope.as_str(), "a\nb");
+}
+
+#[test]
+fn undo_redo_mixed_edit_chain_keeps_order() {
+    let mut editor = Editor::new();
+    editor.insert_text("a");
+    editor.insert_text("b");
+    editor.delete_backward();
+    assert_eq!(editor.rope.as_str(), "a");
+    assert_eq!(editor.cursor.pos, 1);
+
+    assert!(editor.undo());
+    assert_eq!(editor.rope.as_str(), "ab");
+    assert!(editor.undo());
+    assert_eq!(editor.rope.as_str(), "a");
+    assert!(editor.undo());
+    assert_eq!(editor.rope.as_str(), "");
+    assert!(!editor.undo());
+
+    assert!(editor.redo());
+    assert_eq!(editor.rope.as_str(), "a");
+    assert!(editor.redo());
+    assert_eq!(editor.rope.as_str(), "ab");
+    assert!(editor.redo());
+    assert_eq!(editor.rope.as_str(), "a");
+    assert_eq!(editor.cursor.pos, 1);
+}
+
+#[test]
+fn undo_insert_over_selection_is_single_step() {
+    let mut editor = Editor::new();
+    editor.insert_text("abcdef");
+    editor.move_cursor_to(1);
+    editor.move_cursor_with_selection(4); // 选中 "bcd"
+    editor.insert_text("X");
+    assert_eq!(editor.rope.as_str(), "aXef");
+    assert_eq!(editor.cursor.pos, 2);
+
+    assert!(editor.undo());
+    assert_eq!(editor.rope.as_str(), "abcdef");
+    assert_eq!(editor.cursor.pos, 4); // 插入前光标在选区末端
+
+    assert!(editor.redo());
+    assert_eq!(editor.rope.as_str(), "aXef");
+    assert_eq!(editor.cursor.pos, 2);
+}
+
+#[test]
+fn undo_replace_all_is_single_step() {
+    let mut editor = Editor::new();
+    editor.set_text("foo bar foo");
+    assert_eq!(editor.replace("foo", "bar"), 2);
+    assert_eq!(editor.rope.as_str(), "bar bar bar");
+
+    assert!(editor.undo());
+    assert_eq!(editor.rope.as_str(), "foo bar foo");
+    assert!(editor.redo());
+    assert_eq!(editor.rope.as_str(), "bar bar bar");
+
+    // 没有命中时不产生空撤销步
+    assert_eq!(editor.replace("zzz", "y"), 0);
+    assert!(editor.undo());
+    assert_eq!(editor.rope.as_str(), "foo bar foo");
+}
+
 // ── Editor：查找 ───────────────────────────────────────────────
 
 #[test]
@@ -404,11 +529,12 @@ fn grapheme_index_handles_combining_marks() {
 
 #[test]
 fn history_respects_capacity() {
-    let mut history = mynova_core::History::with_capacity(2);
-    history.push_state("a".into(), 0);
-    history.push_state("b".into(), 0);
-    history.push_state("c".into(), 0);
+    let mut history = History::with_capacity(2);
+    history.push(Edit::new(0, "", "a", 0, 1));
+    history.push(Edit::new(1, "", "b", 1, 2));
+    history.push(Edit::new(2, "", "c", 2, 3));
     assert_eq!(history.undo_len(), 2);
+    assert_eq!(history.bytes(), 2);
     assert!(history.can_undo());
 }
 
@@ -490,10 +616,10 @@ fn comment_toggle_keeps_indent_and_is_undoable() {
 #[test]
 fn undo_memory_budget_evicts_oldest() {
     let mut history = History::new().with_max_bytes(10);
-    history.push_state("aaaaaaaaaa".to_string(), 0);
-    history.push_state("bbbbbbbbbb".to_string(), 0);
-    history.push_state("cccccccccc".to_string(), 0);
-    // 10 字节预算只能留最近一次快照
+    history.push(Edit::new(0, "", "aaaaaaaaaa", 0, 10));
+    history.push(Edit::new(0, "", "bbbbbbbbbb", 0, 10));
+    history.push(Edit::new(0, "", "cccccccccc", 0, 10));
+    // 10 字节预算只能留最近一次 Edit
     assert_eq!(history.len(), 1);
     assert_eq!(history.bytes(), 10);
 }

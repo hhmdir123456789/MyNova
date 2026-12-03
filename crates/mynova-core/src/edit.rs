@@ -1,7 +1,8 @@
-//! 基于区间 diff 的撤销单元（尚未接入 History）。
+//! 基于区间 diff 的撤销单元。
 //!
 //! 约定：`start` 是字符下标；`removed` 是改动前的旧文本，`inserted` 是新文本。
 //! `apply` = 重做（删旧插新），`revert` = 撤销（删新插旧）。
+//! 撤销栈只存这些区间，不再存整篇文本快照（见 `History`）。
 
 use crate::rope::Rope;
 
@@ -29,6 +30,55 @@ impl Edit {
             cursor_before,
             cursor_after,
         }
+    }
+
+    /// 用编辑前后的全文算出最小改动区间（公共前缀/后缀之外的部分）。
+    /// 全文相同返回 `None`，调用方据此避免压入空撤销步。
+    /// 只在批量操作（如全文替换）里用，热路径应直接用 `new` 构造。
+    pub fn from_texts(
+        before: &str,
+        after: &str,
+        cursor_before: usize,
+        cursor_after: usize,
+    ) -> Option<Self> {
+        if before == after {
+            return None;
+        }
+        let before_chars: Vec<char> = before.chars().collect();
+        let after_chars: Vec<char> = after.chars().collect();
+        let mut prefix = 0;
+        while prefix < before_chars.len()
+            && prefix < after_chars.len()
+            && before_chars[prefix] == after_chars[prefix]
+        {
+            prefix += 1;
+        }
+        let mut suffix = 0;
+        while suffix < before_chars.len() - prefix
+            && suffix < after_chars.len() - prefix
+            && before_chars[before_chars.len() - 1 - suffix]
+                == after_chars[after_chars.len() - 1 - suffix]
+        {
+            suffix += 1;
+        }
+        let removed: String = before_chars[prefix..before_chars.len() - suffix]
+            .iter()
+            .collect();
+        let inserted: String = after_chars[prefix..after_chars.len() - suffix]
+            .iter()
+            .collect();
+        Some(Self::new(
+            prefix,
+            removed,
+            inserted,
+            cursor_before,
+            cursor_after,
+        ))
+    }
+
+    /// 没有实际改动（空插入且空删除）的 Edit 不进撤销栈。
+    pub fn is_empty(&self) -> bool {
+        self.removed.is_empty() && self.inserted.is_empty()
     }
 
     /// 重做：删掉 removed，写入 inserted；返回光标。

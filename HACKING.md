@@ -14,7 +14,7 @@ winit WindowEvent ──> GuiApp::handle_key_event / on_ime
                          │
                          ▼
                     mynova_core::Editor
-             （字符索引、撤销历史、查找替换）
+             （字符索引、区间 diff 撤销栈、查找替换）
                          │
                          ▼
               Renderer::render(text, 首行)
@@ -27,7 +27,7 @@ winit WindowEvent ──> GuiApp::handle_key_event / on_ime
 
 | crate | 状态 |
 |---|---|
-| `mynova-core` | ✅ Rope / Editor / Selection / History / Search，40 个测试 |
+| `mynova-core` | ✅ Rope / Editor / Selection / History（区间 diff 栈）/ Search，55 个测试 |
 | `mynova-gpu` | ✅ wgpu 22 文本渲染（surface、管线、图集） |
 | `mynova-editor` | ✅ `core::Editor` 的薄封装，9 个测试 |
 | `mynova-app` | ✅ winit 0.30 事件循环、按键/IME、文件打开保存、Python 词法着色、查找栏 |
@@ -273,7 +273,7 @@ Windows 需要 MSVC 工具链；Linux 需要 x11/wayland 开发包。
   `assert_eq!(1, 1)` 这类永远通过的"防护测试"。
 - 每个新行为至少一条测试；中文/Emoji 是必测项。
 - 测试位置：
-  - `crates/mynova-core/tests/core_tests.rs`（41 条：字符索引/行列/行操作/撤销/查找）
+  - `crates/mynova-core/tests/core_tests.rs`（52 条：字符索引/行列/行操作/撤销/查找）
   - `crates/mynova-editor/tests/editor_tests.rs`（9 条：视图层委托）
   - `crates/mynova-app/src/syntax.rs` 的 `#[cfg(test)] mod tests`（11 条：词法着色）
   - `crates/mynova-app/src/explorer.rs` 的 `#[cfg(test)] mod tests`（8 条：文件树/搜索）
@@ -372,3 +372,24 @@ M1–M4 的交付项均已实现并有构建/测试/截图或磁盘证据。后�
 - 文件：poll_external_changes 2s 轮询；冲突模态 pply_conflict；侧栏 F2/Delete 走 start_rename/start_delete。
 - 会话：settings.rs 读写 %APPDATA%/MyNova/settings.json（width/height/dark/tabs/recent）。
 - 命令面板：PALETTE_COMMANDS + execute_command；关于框复用 ModalView。
+
+### 3.22 撤销 diff（Edit 栈）
+
+- 撤销栈存 `Edit { start, removed, inserted, cursor_before, cursor_after }`，
+  不再存整篇文本快照。`start` 是字符下标；`apply` = 删 removed 插 inserted（重做），
+  `revert` = 删 inserted 插 removed（撤销）。
+- `History` 只做栈管理：`push(edit)` 在编辑**之后**调用并清空 redo；
+  `undo()` 返回 Edit 交给 Editor 调 `revert`，`redo()` 返回 Edit 交给 `apply`。
+  撤销/重做不再 `Rope::from_str(整篇文本)`，大文件不会因为快照克隆而变慢。
+- 所有编辑入口（`insert_text` 含选区替换、`delete_backward/forward/selection/line`、
+  `replace_current`、`toggle_line_comment`、`replace` 全文替换）都先构造 Edit，
+  再走 `commit_edit()`，保证"应用一次、记录一次、光标一致"。新增编辑入口**不要**
+  直接改 `rope`/`cursor`，否则撤销栈会漏步。
+- 全文替换用 `Edit::from_texts()` 取公共前缀/后缀算最小区间，一次撤销即可还原；
+  没有命中时返回 None，不产生空撤销步。
+- 预算：`bytes` 累加 `removed.len() + inserted.len()`（UTF-8 字节）；上限 200 步 / 64MB，
+  超限丢最旧 Edit，但至少保留一条。这是"估算内存"，不是精确分配量。
+- 测试：6 条撤销 diff 用例在 `core_tests.rs`（中文退格、选区删除、整行含末行、
+  混合链、选区替换、全文替换单步）。
+- 基准（2026-12-04）：插入 1 字符 / 200 行 119.6 → 18.9 µs；undo 入栈 / 500 行
+  339.4 → 28.5 µs；undo+redo / 500 行 63.4 µs。命令见 README 性能基线。

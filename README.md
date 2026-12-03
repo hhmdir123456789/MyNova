@@ -22,6 +22,7 @@
 | 原子保存 + 外部修改拒绝 + 大文件/二进制拦截 | ✅ | `fileio` 单测 |
 | 关闭未保存提示（保存并退出/不保存/取消） | ✅ | `docs/editor-close-prompt.png` |
 | 撤销内存预算（步数 + 64MB 上限淘汰） | ✅ | `undo_memory_budget_evicts_oldest` |
+| **撤销 diff**（区间 `Edit` 栈：`apply`/`revert`，不再整篇快照） | ✅ | 6 个撤销 diff 单测；criterion 对比见下 |
 | **替换 UI**（Ctrl+H，Tab 切换字段，Enter 单次，Shift+Enter 上一个，Ctrl+Enter 模态确认） | ✅ | `docs/editor-replace.png`、`docs/editor-replace-modal.png` || **top 实测**（WSL Alpine，`wsl -d Alpine -- top`） | ✅ | `docs/editor-top.png` |
 | 多标签页（点击/Ctrl+Tab 切换、Ctrl+W 关闭、独立撤销历史） | ✅ | `docs/editor-tabs.png`、`docs/editor-tabs-modified.png` |
 | 文件树侧栏（打开文件夹、展开/折叠、点击打开） | ✅ | `docs/editor-tree.png` |
@@ -46,7 +47,7 @@
 | 侧栏拖宽（分隔线拖动） | ✅ | 代码 + `clamp_sidebar_width` 单测 |
 | **真实 pyright 联调**（诊断/定义/补全） | ✅ | `docs/editor-pyright.png`、`docs/editor-pyright-def.png` |
 | 光标移动 / Shift 选择 | ✅ | 方向键、Home/End、PageUp/PageDown |
-| 撤销 / 重做 | ✅ | 端到端：键入 → Ctrl+Z → 保存后文件还原 |
+| 撤销 / 重做 | ✅ | 区间 diff：键入 → Ctrl+Z → 保存后文件还原；单测覆盖插入/删除/选区/整行/全文替换 |
 | 替换 | ✅ 核心层 | 测试覆盖；UI 尚未接入 |
 | Tab 缩进 / 回车保持缩进 | ✅ | 手动验证 + 截图 |
 | 长文件滚动 | ✅ | `docs/editor-long.png`（120 行文件滚到第 51–76 行） |
@@ -61,7 +62,7 @@
 cargo build --release --bin mynova-app
 cargo run --release --bin mynova-app -- README.md
 cargo run --release --bin mynova-app -- path/to/project   # 打开文件夹
-cargo test --workspace
+cargo test --workspace        # 130 passed：core 55 + editor 9 + app 65 + gpu 1
 ```
 
 字体：优先用系统 `simhei.ttf` / `msyh.ttc` / `consola.ttf`；都不存在时启动会报错退出。
@@ -117,7 +118,7 @@ powershell -ExecutionPolicy Bypass -File scripts\import-wsl-alpine.ps1
 
 ## 端到端验证记录（2026-12-04）
 
-- `cargo test --workspace` → **116 passed, 0 failed**（core 45 + editor 9 + app 61 + gpu 1，其余 crate 0）
+- `cargo test --workspace` → **130 passed, 0 failed**（core 55 + editor 9 + app 65 + gpu 1，其余 crate 0），0 warning
 - 启动窗口后键入 `abc`，Ctrl+S → 磁盘文件出现 `abc`
 - 键入 `abc`，Ctrl+Z，Ctrl+S → 磁盘文件回到原文，没有 `abc`
 - 打开 120 行文件，连按 3 次 PageDown → 窗口显示 `LINE 051`–`LINE 076`
@@ -198,7 +199,8 @@ crates/
 - 编码检测按 BOM/UTF-8/GBK 判定，未知编码会退回 GBK（可能乱码）；暂不支持手动选编码
 - 外部修改时保存会被拒绝（提示重开或另存），没有"覆盖/重载"选择框
 - 超过 20MB 或含 NUL 的文件拒绝打开；关闭时"保存并退出"对没有路径的新文件会报错并取消
-- 撤销仍是整篇快照，只是加了 64MB 内存上限；大文件仍可能很快耗尽预算
+- 撤销记录区间 diff（`Edit { start, removed, inserted }`），不再是整篇快照；
+  预算按旧/新文本字节数累计（200 步 / 64MB），大文件仍受这两个上限约束
 - 没有文件树的新建/重命名/删除/刷新，侧栏不能拖动调宽；没有标签拖拽重排、没有关闭按钮
 - 项目搜索只搜常见文本扩展名、最多 200 条命中、不支持正则/大小写/全词；结果列表不显示上下文
 - 侧栏文件树最多 2000 行，超出的条目不会显示
@@ -296,8 +298,12 @@ crates/
 
 | 基准 | 中位数 |
 |---|---|
-| search oo / 2000 行 | ~369 µs |
-| 插入 1 字符 / 200 行（固定文档，含 undo 快照） | ~124 µs |
-| 行首查找 / 5000 行 | ~56 µs |
+| search foo / 2000 行 | ~436 µs |
+| 插入 1 字符 / 200 行（固定文档，区间 Edit 入栈） | ~18.9 µs（改动前整篇快照 ~119.6 µs） |
+| undo 入栈 / 500 行 | ~28.5 µs（改动前整篇快照 ~339.4 µs） |
+| undo + redo / 500 行 | ~63.4 µs |
+| 行首查找 / 5000 行 | ~45.9 µs |
 
-说明：插入/undo 已改用 `iter_batched` 固定文档；行首查找仍受线性索引影响。这两项是后续 undo diff / 行索引优化的对照基线。
+说明：插入/undo 用 `iter_batched` 固定文档；撤销改成区间 diff 后，插入与入栈成本
+降为原来的 1/6～1/12，且不再随文档大小线性增长。搜索与行首查找本轮未改代码，
+数值随机器状态波动（同一命令两次测量相差约 7%）。行首查找仍受线性索引影响。

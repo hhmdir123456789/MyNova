@@ -26,11 +26,29 @@ fn bench_insert(c: &mut Criterion) {
     });
 }
 
-fn bench_undo_snapshot(c: &mut Criterion) {
-    c.bench_function("undo/push-snapshot-500-lines", |b| {
+fn bench_undo_edit_stack(c: &mut Criterion) {
+    // 旧实现每次插入克隆整篇文本进撤销栈；现在只记区间 Edit。
+    c.bench_function("undo/push-edit-500-lines", |b| {
         b.iter_batched(
             || make_editor(500),
             |mut editor| editor.insert_text("y"),
+            BatchSize::SmallInput,
+        )
+    });
+}
+
+fn bench_undo_redo(c: &mut Criterion) {
+    c.bench_function("undo/undo-redo-500-lines", |b| {
+        b.iter_batched(
+            || {
+                let mut editor = make_editor(500);
+                editor.insert_text("y");
+                editor
+            },
+            |mut editor| {
+                editor.undo();
+                editor.redo();
+            },
             BatchSize::SmallInput,
         )
     });
@@ -47,7 +65,8 @@ criterion_group!(
     benches,
     bench_search,
     bench_insert,
-    bench_undo_snapshot,
+    bench_undo_edit_stack,
+    bench_undo_redo,
     bench_line_lookup,
     bench_terminal_rows_clone
 );

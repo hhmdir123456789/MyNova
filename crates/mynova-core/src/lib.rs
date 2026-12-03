@@ -18,7 +18,6 @@ pub use edit::Edit;
 pub use selection::Selection;
 pub use search::Search;
 pub use history::History;
-pub use history::HistoryState;
 
 #[derive(Clone)]
 pub struct Theme {
@@ -111,22 +110,27 @@ impl Editor {
         self.current_find_index = 0;
     }
 
+    /// 插入文本（有选区时先替换选区）。撤销单元是构造好的 `Edit`。
     pub fn insert_text(&mut self, text: &str) {
         if text.is_empty() {
             return;
         }
-        self.history
-            .push_state(self.rope.to_string(), self.cursor.pos);
-        if !self.selection.is_empty() {
+        let cursor_before = self.cursor.pos;
+        let (start, removed) = if self.selection.is_empty() {
+            (self.cursor.pos, String::new())
+        } else {
             let (start, end) = self.selection.get_range();
-            self.rope.remove(start, end - start);
-            self.cursor.pos = start;
-            self.selection.clear();
-        }
-        self.rope.insert(self.cursor.pos, text);
-        self.cursor.pos += text.chars().count();
-        self.update_line_col();
-        self.selection.clear();
+            (start, self.rope.slice(start, end))
+        };
+        let inserted = text.to_string();
+        let cursor_after = start + inserted.chars().count();
+        self.commit_edit(Edit::new(
+            start,
+            removed,
+            inserted,
+            cursor_before,
+            cursor_after,
+        ));
     }
 
     pub fn delete_backward(&mut self) {
@@ -134,13 +138,13 @@ impl Editor {
             self.delete_selection();
             return;
         }
-        if self.cursor.pos > 0 {
-            self.history
-                .push_state(self.rope.to_string(), self.cursor.pos);
-            self.rope.remove(self.cursor.pos - 1, 1);
-            self.cursor.pos -= 1;
-            self.update_line_col();
+        if self.cursor.pos == 0 {
+            return;
         }
+        let start = self.cursor.pos - 1;
+        let removed = self.rope.slice(start, self.cursor.pos);
+        let cursor_before = self.cursor.pos;
+        self.commit_edit(Edit::new(start, removed, "", cursor_before, start));
     }
 
     pub fn delete_forward(&mut self) {
@@ -148,47 +152,48 @@ impl Editor {
             self.delete_selection();
             return;
         }
-        if self.cursor.pos < self.rope.len() {
-            self.history
-                .push_state(self.rope.to_string(), self.cursor.pos);
-            self.rope.remove(self.cursor.pos, 1);
-            self.update_line_col();
+        if self.cursor.pos >= self.rope.len() {
+            return;
         }
+        let start = self.cursor.pos;
+        let removed = self.rope.slice(start, start + 1);
+        let cursor_before = self.cursor.pos;
+        self.commit_edit(Edit::new(start, removed, "", cursor_before, start));
     }
 
     pub fn delete_selection(&mut self) {
         if self.selection.is_empty() {
             return;
         }
-        self.history
-            .push_state(self.rope.to_string(), self.cursor.pos);
         let (start, end) = self.selection.get_range();
-        self.rope.remove(start, end - start);
-        self.cursor.pos = start;
-        self.selection.clear();
-        self.update_line_col();
+        let removed = self.rope.slice(start, end);
+        let cursor_before = self.cursor.pos;
+        self.commit_edit(Edit::new(start, removed, "", cursor_before, start));
     }
 
     /// 删除当前整行（含行尾换行；末行则连同上一行的换行一起删）。
     pub fn delete_line(&mut self) {
-        self.history
-            .push_state(self.rope.to_string(), self.cursor.pos);
         let start = self.rope.line_start(self.cursor.pos);
         let end = self.rope.line_end(self.cursor.pos);
-        if end < self.rope.len() {
+        let (range_start, count, cursor_after) = if end < self.rope.len() {
             // 行尾有 '\n'：删 [start, end] 共 end-start+1 个字符
-            self.rope.remove(start, end - start + 1);
-            self.cursor.pos = start;
+            (start, end - start + 1, start)
         } else if start > 0 {
             // 末行没有 '\n'：连同上一行的 '\n' 一起删
-            self.rope.remove(start - 1, end - start + 1);
-            self.cursor.pos = start - 1;
+            (start - 1, end - start + 1, start - 1)
         } else {
-            self.rope.remove(start, end - start);
-            self.cursor.pos = 0;
-        }
-        self.cursor.pos = self.cursor.pos.min(self.rope.len());
-        self.update_line_col();
+            (start, end - start, 0)
+        };
+        let removed = self.rope.slice(range_start, range_start + count);
+        let cursor_before = self.cursor.pos;
+        let new_len = self.rope.len() - count;
+        self.commit_edit(Edit::new(
+            range_start,
+            removed,
+            "",
+            cursor_before,
+            cursor_after.min(new_len),
+        ));
     }
 
     pub fn indent(&mut self) {
@@ -255,34 +260,33 @@ impl Editor {
         self.cursor.col = self.rope.col_at_pos(self.cursor.pos);
     }
 
+    /// 应用一次已构造好的 Edit，并压进撤销栈。
+    /// 所有编辑入口都走这里，保证"构造 Edit → 应用 → 记录"顺序一致。
+    fn commit_edit(&mut self, edit: Edit) {
+        self.cursor.pos = edit.apply(&mut self.rope).min(self.rope.len());
+        self.history.push(edit);
+        self.selection.clear();
+        self.update_line_col();
+    }
+
     pub fn undo(&mut self) -> bool {
-        let current = HistoryState {
-            text: self.rope.to_string(),
-            cursor_pos: self.cursor.pos,
+        let Some(edit) = self.history.undo() else {
+            return false;
         };
-        if let Some(state) = self.history.undo(current) {
-            self.rope = Rope::from_str(&state.text);
-            self.cursor.pos = state.cursor_pos.min(self.rope.len());
-            self.update_line_col();
-            self.selection.clear();
-            return true;
-        }
-        false
+        self.cursor.pos = edit.revert(&mut self.rope).min(self.rope.len());
+        self.update_line_col();
+        self.selection.clear();
+        true
     }
 
     pub fn redo(&mut self) -> bool {
-        let current = HistoryState {
-            text: self.rope.to_string(),
-            cursor_pos: self.cursor.pos,
+        let Some(edit) = self.history.redo() else {
+            return false;
         };
-        if let Some(state) = self.history.redo(current) {
-            self.rope = Rope::from_str(&state.text);
-            self.cursor.pos = state.cursor_pos.min(self.rope.len());
-            self.update_line_col();
-            self.selection.clear();
-            return true;
-        }
-        false
+        self.cursor.pos = edit.apply(&mut self.rope).min(self.rope.len());
+        self.update_line_col();
+        self.selection.clear();
+        true
     }
 
     pub fn find(&mut self, query: &str) -> Vec<SearchResult> {
@@ -329,13 +333,16 @@ impl Editor {
         if end < start {
             return None;
         }
-        self.history
-            .push_state(self.rope.to_string(), self.cursor.pos);
-        self.rope.remove(start, end - start);
-        self.rope.insert(start, replacement);
-        self.cursor.pos = start + replacement.chars().count();
-        self.update_line_col();
-        self.selection.clear();
+        let removed = self.rope.slice(start, end);
+        let cursor_before = self.cursor.pos;
+        let cursor_after = start + replacement.chars().count();
+        self.commit_edit(Edit::new(
+            start,
+            removed,
+            replacement,
+            cursor_before,
+            cursor_after,
+        ));
         Some(start)
     }
 
@@ -361,20 +368,29 @@ impl Editor {
         } else {
             format!("{indent}{marker}{rest}")
         };
-        self.history
-            .push_state(self.rope.to_string(), self.cursor.pos);
-        self.rope.remove(start, end - start);
-        self.rope.insert(start, &new_line);
-        self.cursor.pos = start + indent.chars().count();
-        self.update_line_col();
-        self.selection.clear();
+        let cursor_before = self.cursor.pos;
+        let cursor_after = start + indent.chars().count();
+        self.commit_edit(Edit::new(
+            start,
+            text,
+            new_line,
+            cursor_before,
+            cursor_after,
+        ));
         true
     }
 
     pub fn replace(&mut self, query: &str, replacement: &str) -> usize {
-        self.history
-            .push_state(self.rope.to_string(), self.cursor.pos);
+        let before = self.rope.to_string();
         let count = self.rope.replace_all(query, replacement);
+        if count > 0 {
+            let after = self.rope.to_string();
+            let cursor_before = self.cursor.pos;
+            let cursor_after = self.cursor.pos.min(self.rope.len());
+            if let Some(edit) = Edit::from_texts(&before, &after, cursor_before, cursor_after) {
+                self.history.push(edit);
+            }
+        }
         self.cursor.pos = self.cursor.pos.min(self.rope.len());
         self.update_line_col();
         self.selection.clear();
