@@ -241,6 +241,8 @@ pub struct GuiApp {
     pub schemes: Vec<crate::scheme::Scheme>,
     pub scheme_selected: usize,
     pub show_schemes: bool,
+    pub diff_lines: Option<Vec<PanelLine>>,
+    pub diff_disk: Option<String>,
 }
 
 impl GuiApp {
@@ -316,6 +318,8 @@ impl GuiApp {
             schemes: Vec::new(),
             scheme_selected: 0,
             show_schemes: false,
+            diff_lines: None,
+            diff_disk: None,
         }
     }
 
@@ -376,6 +380,19 @@ impl GuiApp {
         }
     }
 
+    fn accept_disk_version(&mut self) {
+        let Some(disk) = self.diff_disk.take() else {
+            return;
+        };
+        self.editor.set_text(&disk);
+        self.is_modified = false;
+        self.diff_lines = None;
+        self.panel.visible = false;
+        self.update_title();
+        self.show_status("已接受磁盘版本（未写盘）");
+        self.window.request_redraw();
+    }
+
     pub fn apply_session(&mut self, session: &crate::settings::Session) {
         if session.dark != self.is_dark() {
             self.toggle_theme();
@@ -416,6 +433,40 @@ impl GuiApp {
                             let added = lines.iter().filter(|line| line.kind == mynova_core::DiffKind::Insert).count();
                             let removed = lines.iter().filter(|line| line.kind == mynova_core::DiffKind::Delete).count();
                             let equal = lines.iter().filter(|line| line.kind == mynova_core::DiffKind::Equal).count();
+                            self.diff_lines = Some(
+                                lines
+                                    .iter()
+                                    .map(|line| {
+                                        let (prefix, color) = match line.kind {
+                                            mynova_core::DiffKind::Insert => ("+ ", [90, 200, 120]),
+                                            mynova_core::DiffKind::Delete => ("- ", [220, 100, 100]),
+                                            mynova_core::DiffKind::Equal => ("  ", self.theme.fg),
+                                        };
+                                        PanelLine {
+                                            text: format!("{prefix}{}", line.text),
+                                            color,
+                                        }
+                                    })
+                                    .collect(),
+                            );
+                            self.diff_disk = Some(disk);
+                            self.panel.visible = true;
+                            self.show_schemes = false;
+                            self.lsp.show_diagnostics = false;
+                            self.terminal.active = false;
+                            if let Some(root) = self.sidebar.root.clone() {
+                                let scheme_id = self
+                                    .schemes
+                                    .get(self.scheme_selected)
+                                    .map(|scheme| scheme.id.clone())
+                                    .unwrap_or_default();
+                                let mut record = crate::run::RunRecord::new(
+                                    format!("run-{}", crate::scheme::unix_now()),
+                                    scheme_id,
+                                );
+                                record.output = format!("+{added} -{removed}");
+                                let _ = crate::run::save(&root, &record);
+                            }
                             self.show_status(&format!("与磁盘比较：+{added} -{removed}（相同 {equal} 行）"));
                         }
                         Err(err) => self.show_status(&format!("读取磁盘失败: {err}")),
@@ -2025,6 +2076,31 @@ impl GuiApp {
             }
         }
 
+        if self.panel.visible && self.diff_lines.is_some() {
+            match &key_event.logical_key {
+                Key::Named(NamedKey::ArrowLeft) => {
+                    self.accept_disk_version();
+                    return true;
+                }
+                Key::Named(NamedKey::ArrowRight) | Key::Named(NamedKey::Enter) => {
+                    self.diff_lines = None;
+                    self.diff_disk = None;
+                    self.panel.visible = false;
+                    self.show_status("已保留编辑器版本（未保存）");
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.diff_lines = None;
+                    self.diff_disk = None;
+                    self.panel.visible = false;
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => {}
+            }
+        }
+
         if self.panel.visible && self.show_schemes {
             match &key_event.logical_key {
                 Key::Named(NamedKey::ArrowUp) => {
@@ -3516,7 +3592,14 @@ impl GuiApp {
             }
         }
         let panel_view = if self.panel.visible {
-            if self.show_schemes {
+            if let Some(diff) = &self.diff_lines {
+                Some(PanelView {
+                    title: "与磁盘比较  ← 接受磁盘版本 / → 保留编辑器版本 / Esc 关闭".to_string(),
+                    lines: diff.clone(),
+                    bg: self.theme.gutter_bg,
+                    title_fg: self.theme.status_fg,
+                })
+            } else if self.show_schemes {
                 let mut lines: Vec<PanelLine> = self
                     .schemes
                     .iter()
