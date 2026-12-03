@@ -1,4 +1,4 @@
-use criterion::{black_box, criterion_group, criterion_main, Criterion};
+use criterion::{black_box, criterion_group, criterion_main, BatchSize, Criterion};
 use mynova_core::Editor;
 
 fn make_editor(lines: usize) -> Editor {
@@ -17,20 +17,22 @@ fn bench_search(c: &mut Criterion) {
 }
 
 fn bench_insert(c: &mut Criterion) {
-    let mut editor = make_editor(200);
     c.bench_function("edit/insert-char-200-lines", |b| {
-        b.iter(|| {
-            editor.insert_text("x");
-        })
+        b.iter_batched(
+            || make_editor(200),
+            |mut editor| editor.insert_text("x"),
+            BatchSize::SmallInput,
+        )
     });
 }
 
 fn bench_undo_snapshot(c: &mut Criterion) {
-    let mut editor = make_editor(500);
     c.bench_function("undo/push-snapshot-500-lines", |b| {
-        b.iter(|| {
-            editor.insert_text("y");
-        })
+        b.iter_batched(
+            || make_editor(500),
+            |mut editor| editor.insert_text("y"),
+            BatchSize::SmallInput,
+        )
     });
 }
 
