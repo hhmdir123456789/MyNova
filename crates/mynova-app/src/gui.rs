@@ -399,6 +399,32 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn three_way_merge(&mut self) {
+        let Some(path) = self.editor.file_path.clone() else {
+            self.show_status("当前文件还没有路径");
+            return;
+        };
+        let Ok(base) = std::fs::read_to_string(&path) else {
+            self.show_status("读取磁盘失败");
+            return;
+        };
+        let Some(theirs_path) = FileDialog::new().set_title("选择 theirs 文件").pick_file() else {
+            return;
+        };
+        let Ok(theirs) = std::fs::read_to_string(&theirs_path) else {
+            self.show_status("读取 theirs 失败");
+            return;
+        };
+        let result = mynova_core::merge3(&base, self.editor.rope.as_str(), &theirs);
+        let mut editor = Editor::new();
+        editor.set_text(&result.text());
+        editor.file_name = format!("{}.merged", self.editor.file_name);
+        editor.file_path = None;
+        self.add_tab(editor, true);
+        self.show_status(&format!("三路合并完成：{} 个冲突", result.conflicts));
+        self.window.request_redraw();
+    }
+
     fn toggle_runs(&mut self) {
         if self.show_runs && self.panel.visible {
             self.show_runs = false;
@@ -461,6 +487,7 @@ impl GuiApp {
             "方案列表" => self.toggle_schemes(),
             "新建方案" => self.create_scheme(),
             "运行记录" => self.toggle_runs(),
+            "三路合并" => self.three_way_merge(),
             "关于 MyNova" => self.show_status("MyNova 0.6.0 · Rust 单文件编辑器原型"),
             "与磁盘比较" => {
                 if let Some(path) = self.editor.file_path.clone() {
@@ -4363,6 +4390,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "方案列表",
     "新建方案",
     "运行记录",
+    "三路合并",
 ];
 
 fn palette_commands(query: &str) -> Vec<&'static str> {
@@ -4371,6 +4399,7 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("schemes", "方案列表"),
         ("new scheme", "新建方案"),
         ("runs", "运行记录"),
+        ("merge", "三路合并"),
     ];
     let query = query.to_lowercase();
     let mut names: Vec<&'static str> = PALETTE_COMMANDS

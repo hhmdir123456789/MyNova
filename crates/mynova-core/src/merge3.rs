@@ -128,7 +128,7 @@ pub fn merge3(base: &str, ours: &str, theirs: &str) -> MergeResult {
         conflicts: 0,
     };
     let mut cursor = 0usize;
-    let mut group_start = 0usize;
+
     let mut index = 0usize;
     while index < all.len() {
         let (start, mut end, side, change) = all[index];
@@ -140,7 +140,7 @@ pub fn merge3(base: &str, ours: &str, theirs: &str) -> MergeResult {
             group.push((next_side, next_change));
             index += 1;
         }
-        group_start = start;
+        let group_start = start;
         if group_start > cursor {
             result
                 .lines
