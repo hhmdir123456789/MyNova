@@ -6,6 +6,7 @@
 mod rope;
 mod cursor;
 mod diff;
+mod merge3;
 mod edit;
 mod selection;
 pub mod search;
@@ -16,6 +17,7 @@ pub use rope::Rope;
 pub use rope::SearchResult;
 pub use cursor::Cursor;
 pub use diff::{DiffKind, DiffLine, diff_lines};
+pub use merge3::{MergeResult, merge3};
 pub use edit::Edit;
 pub use selection::Selection;
 pub use search::Search;
