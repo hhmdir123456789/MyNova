@@ -194,7 +194,7 @@ pub struct HScrollbar {    pub track_x: f32,
 /// ANSI 终端视图：按行着色的文本 + 光标。
 pub struct TerminalView {
     pub title: String,
-    pub rows: Vec<Vec<(String, [u8; 3], Option<[u8; 3]>)>>,
+    pub rows: std::sync::Arc<[Vec<(String, [u8; 3], Option<[u8; 3]>)>]>,
     pub caret: Option<(usize, usize)>,
     /// 选区：((起始行, 起始列), (结束行, 结束列))，行列为视口坐标。
     pub selection: Option<((usize, usize), (usize, usize))>,

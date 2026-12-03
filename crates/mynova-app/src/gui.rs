@@ -169,7 +169,7 @@ pub struct ContextMenuState {
 pub struct TermCache {
     version: u64,
     offset: usize,
-    rows: Vec<Vec<(String, [u8; 3], Option<[u8; 3]>)>>,
+    rows: std::sync::Arc<[Vec<(String, [u8; 3], Option<[u8; 3]>)>]>,
     caret: Option<(usize, usize)>,
     start_abs: usize,
     bg: [u8; 3],
@@ -3503,7 +3503,7 @@ impl GuiApp {
                 self.term_cache = Some(TermCache {
                     version,
                     offset,
-                    rows,
+                    rows: rows.into(),
                     caret,
                     start_abs,
                     bg,
