@@ -2473,11 +2473,15 @@ impl GuiApp {
                     true
                 }
                 NamedKey::Delete => {
-                    self.editor.delete_forward();
-                    self.is_modified = true;
-                    self.update_title();
-                    self.report_cursor();
-                    true
+                    if self.sidebar.visible && self.sidebar.selected.is_some() {
+                        self.start_delete()
+                    } else {
+                        self.editor.delete_forward();
+                        self.is_modified = true;
+                        self.update_title();
+                        self.report_cursor();
+                        true
+                    }
                 }
                 NamedKey::ArrowLeft => {
                     self.move_horizontal(-1, shift);
@@ -2577,7 +2581,6 @@ impl GuiApp {
                     true
                 }
                 NamedKey::F2 => self.start_rename(),
-                NamedKey::Delete if self.sidebar.visible => self.start_delete(),
                 NamedKey::F6 => {
                     self.toggle_terminal();
                     true
