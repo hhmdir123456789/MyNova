@@ -243,6 +243,9 @@ pub struct GuiApp {
     pub show_schemes: bool,
     pub diff_lines: Option<Vec<PanelLine>>,
     pub diff_disk: Option<String>,
+    pub runs: Vec<crate::run::RunRecord>,
+    pub run_selected: usize,
+    pub show_runs: bool,
 }
 
 impl GuiApp {
@@ -320,6 +323,9 @@ impl GuiApp {
             show_schemes: false,
             diff_lines: None,
             diff_disk: None,
+            runs: Vec::new(),
+            run_selected: 0,
+            show_runs: false,
         }
     }
 
@@ -393,6 +399,36 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn toggle_runs(&mut self) {
+        if self.show_runs && self.panel.visible {
+            self.show_runs = false;
+            self.panel.visible = false;
+            self.window.request_redraw();
+            return;
+        }
+        if self.sidebar.root.is_none() {
+            self.show_status("先打开一个文件夹");
+            return;
+        }
+        self.runs = self
+            .sidebar
+            .root
+            .as_ref()
+            .map(|root| crate::run::load_all(root))
+            .unwrap_or_default();
+        if self.run_selected >= self.runs.len() {
+            self.run_selected = self.runs.len().saturating_sub(1);
+        }
+        self.show_runs = true;
+        self.panel.visible = true;
+        self.show_schemes = false;
+        self.diff_lines = None;
+        self.diff_disk = None;
+        self.lsp.show_diagnostics = false;
+        self.terminal.active = false;
+        self.window.request_redraw();
+    }
+
     pub fn apply_session(&mut self, session: &crate::settings::Session) {
         if session.dark != self.is_dark() {
             self.toggle_theme();
@@ -424,6 +460,7 @@ impl GuiApp {
             "关闭标签" => self.close_tab(),
             "方案列表" => self.toggle_schemes(),
             "新建方案" => self.create_scheme(),
+            "运行记录" => self.toggle_runs(),
             "关于 MyNova" => self.show_status("MyNova 0.6.0 · Rust 单文件编辑器原型"),
             "与磁盘比较" => {
                 if let Some(path) = self.editor.file_path.clone() {
@@ -2076,6 +2113,30 @@ impl GuiApp {
             }
         }
 
+        if self.panel.visible && self.show_runs {
+            match &key_event.logical_key {
+                Key::Named(NamedKey::ArrowUp) => {
+                    self.run_selected = self.run_selected.saturating_sub(1);
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::ArrowDown) => {
+                    if self.run_selected + 1 < self.runs.len() {
+                        self.run_selected += 1;
+                    }
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.show_runs = false;
+                    self.panel.visible = false;
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => {}
+            }
+        }
+
         if self.panel.visible && self.diff_lines.is_some() {
             match &key_event.logical_key {
                 Key::Named(NamedKey::ArrowLeft) => {
@@ -3632,6 +3693,38 @@ impl GuiApp {
                     bg: self.theme.gutter_bg,
                     title_fg: self.theme.status_fg,
                 })
+            } else if self.show_runs {
+                let mut lines: Vec<PanelLine> = self
+                    .runs
+                    .iter()
+                    .enumerate()
+                    .map(|(index, run)| {
+                        let marker = if index == self.run_selected { ">" } else { " " };
+                        PanelLine {
+                            text: format!(
+                                "{marker} [{}] {}  {}",
+                                run.status, run.id, run.output
+                            ),
+                            color: if index == self.run_selected {
+                                self.theme.selection
+                            } else {
+                                self.theme.fg
+                            },
+                        }
+                    })
+                    .collect();
+                if lines.is_empty() {
+                    lines.push(PanelLine {
+                        text: "还没有运行记录：先执行“与磁盘比较”".to_string(),
+                        color: self.theme.fg,
+                    });
+                }
+                Some(PanelView {
+                    title: format!("运行记录 ({})  ↑↓ 选择  Esc 关闭", self.runs.len()),
+                    lines,
+                    bg: self.theme.gutter_bg,
+                    title_fg: self.theme.status_fg,
+                })
             } else if self.lsp.show_diagnostics {
                 let mut lines: Vec<PanelLine> = Vec::new();
                 if let Some(client) = &self.lsp.client {
@@ -4269,6 +4362,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "与磁盘比较",
     "方案列表",
     "新建方案",
+    "运行记录",
 ];
 
 fn palette_commands(query: &str) -> Vec<&'static str> {
@@ -4276,6 +4370,7 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("compare with disk", "与磁盘比较"),
         ("schemes", "方案列表"),
         ("new scheme", "新建方案"),
+        ("runs", "运行记录"),
     ];
     let query = query.to_lowercase();
     let mut names: Vec<&'static str> = PALETTE_COMMANDS
