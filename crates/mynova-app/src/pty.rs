@@ -90,7 +90,13 @@ impl PtyTerminal {
         }
     }
 
-    pub fn snapshot(&self) -> (Vec<Vec<(String, [u8; 3])>>, (usize, usize), [u8; 3]) {
+    pub fn snapshot(
+        &self,
+    ) -> (
+        Vec<Vec<(String, [u8; 3], Option<[u8; 3]>)>>,
+        (usize, usize),
+        [u8; 3],
+    ) {
         if let Ok(screen) = self.screen.lock() {
             (
                 screen.lines(),

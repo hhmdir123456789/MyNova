@@ -154,7 +154,7 @@ pub struct HScrollbar {
 /// ANSI 终端视图：按行着色的文本 + 光标。
 pub struct TerminalView {
     pub title: String,
-    pub rows: Vec<Vec<(String, [u8; 3])>>,
+    pub rows: Vec<Vec<(String, [u8; 3], Option<[u8; 3]>)>>,
     pub caret: Option<(usize, usize)>,
     pub bg: [u8; 3],
     pub title_fg: [u8; 3],
@@ -1025,7 +1025,7 @@ impl Renderer {
                 let first = terminal
                     .rows
                     .get(start)
-                    .map(|row| row.iter().map(|(t, _)| t.clone()).collect::<String>())
+                    .map(|row| row.iter().map(|(t, _, _)| t.clone()).collect::<String>())
                     .unwrap_or_default();
                 eprintln!(
                     "TERM TEXT title='{}' max_rows={} start={} first='{}'",
@@ -1042,8 +1042,21 @@ impl Renderer {
                     .caret
                     .map(|(row, _)| row == absolute_row)
                     .unwrap_or(false);
-                for (text, color) in row {
-                    let span_start = col;
+                for (text, color, bg) in row {
+                    let span_width: f32 = text
+                        .chars()
+                        .map(|ch| self.advance_of(ch, PANEL_PX))
+                        .sum();
+                    if let Some(bg) = bg {
+                        self.push_rect(
+                            x,
+                            y,
+                            span_width,
+                            PANEL_LINE_H,
+                            self.color(*bg, 1.0),
+                            &mut vertices,
+                        );
+                    }
                     for ch in text.chars() {
                         if caret_here && terminal.caret.map(|(_, c)| c) == Some(col) {
                             self.push_rect(
@@ -1055,7 +1068,7 @@ impl Renderer {
                                 &mut vertices,
                             );
                         }
-                        let advance = self.advance_of(ch, PANEL_PX);
+                        let ch_width = self.advance_of(ch, PANEL_PX);
                         if ch != ' ' {
                             self.push_text(
                                 &ch.to_string(),
@@ -1066,10 +1079,9 @@ impl Renderer {
                                 &mut vertices,
                             );
                         }
-                        x += advance;
+                        x += ch_width;
                         col += 1;
                     }
-                    let _ = span_start;
                 }
                 if caret_here && terminal.caret.map(|(_, c)| c) == Some(col) {
                     self.push_rect(

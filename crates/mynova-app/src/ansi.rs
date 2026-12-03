@@ -1,25 +1,37 @@
 //! 极简 ANSI 终端屏幕模型
 //!
-//! 只实现"看清一台终端"必需的部分：字符网格、换行/回显、光标移动、
-//! 清屏/清行、SGR 前景/背景色、滚动。不做备用屏、鼠标上报、宽字符列宽。
+//! 支持：字符网格、宽字符（CJK 占两列）、前景/背景色、光标移动、
+//! 清屏/清行、滚动区域（DECSTBM）、备用屏（1049/1047/47）。
 //!
-//! 不变量：`cells.len() == rows * cols`；光标始终在网格内。
+//! 不变量：`cells.len() == rows * cols`；光标在网格内；`scroll_top <= row <= scroll_bottom`。
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cell {
     pub ch: char,
     pub fg: [u8; 3],
     pub bg: Option<[u8; 3]>,
+    /// 宽字符占用的第二列，渲染时跳过。
+    pub continuation: bool,
 }
 
 pub const DEFAULT_FG: [u8; 3] = [220, 220, 220];
 const DEFAULT_BG: [u8; 3] = [36, 36, 36];
 
 #[derive(Clone)]
+struct Buffer {
+    cells: Vec<Cell>,
+    row: usize,
+    col: usize,
+    scroll_top: usize,
+    scroll_bottom: usize,
+}
+
+#[derive(Clone)]
 pub struct Screen {
     pub rows: usize,
     pub cols: usize,
-    cells: Vec<Cell>,
+    buffer: Buffer,
+    saved: Option<Box<Buffer>>,
     pub row: usize,
     pub col: usize,
     fg: [u8; 3],
@@ -42,33 +54,20 @@ impl Screen {
         Self {
             rows,
             cols,
-            cells: vec![blank_cell(); rows * cols],
+            buffer: Buffer {
+                cells: vec![blank_cell(); rows * cols],
+                row: 0,
+                col: 0,
+                scroll_top: 0,
+                scroll_bottom: rows - 1,
+            },
+            saved: None,
             row: 0,
             col: 0,
             fg: DEFAULT_FG,
             bg: None,
             state: State::Ground,
         }
-    }
-
-    #[allow(dead_code)]
-    pub fn resize(&mut self, rows: usize, cols: usize) {
-        let rows = rows.max(1);
-        let cols = cols.max(1);
-        if rows == self.rows && cols == self.cols {
-            return;
-        }
-        let mut cells = vec![blank_cell(); rows * cols];
-        for row in 0..rows.min(self.rows) {
-            for col in 0..cols.min(self.cols) {
-                cells[row * cols + col] = self.cells[row * self.cols + col];
-            }
-        }
-        self.rows = rows;
-        self.cols = cols;
-        self.cells = cells;
-        self.row = self.row.min(rows - 1);
-        self.col = self.col.min(cols - 1);
     }
 
     pub fn feed(&mut self, input: &str) {
@@ -125,15 +124,29 @@ impl Screen {
     }
 
     fn put(&mut self, ch: char) {
+        let width = char_width(ch);
+        if self.col + width > self.cols {
+            self.col = 0;
+            self.newline();
+        }
         let index = self.row * self.cols + self.col;
-        if index < self.cells.len() {
-            self.cells[index] = Cell {
+        if index < self.buffer.cells.len() {
+            self.buffer.cells[index] = Cell {
                 ch,
                 fg: self.fg,
                 bg: self.bg,
+                continuation: false,
             };
+            if width == 2 && index + 1 < self.buffer.cells.len() {
+                self.buffer.cells[index + 1] = Cell {
+                    ch: ' ',
+                    fg: self.fg,
+                    bg: self.bg,
+                    continuation: true,
+                };
+            }
         }
-        self.col += 1;
+        self.col += width;
         if self.col >= self.cols {
             self.col = 0;
             self.newline();
@@ -141,23 +154,80 @@ impl Screen {
     }
 
     fn newline(&mut self) {
-        if self.row + 1 >= self.rows {
-            self.cells.drain(0..self.cols);
-            self.cells
-                .resize(self.rows * self.cols, blank_cell());
-            self.row = self.rows - 1;
-        } else {
+        if self.row == self.buffer.scroll_bottom {
+            self.scroll_region_up(1);
+        } else if self.row + 1 < self.rows {
             self.row += 1;
+        } else {
+            self.scroll_region_up(1);
+        }
+    }
+
+    fn scroll_region_up(&mut self, count: usize) {
+        let top = self.buffer.scroll_top;
+        let bottom = self.buffer.scroll_bottom.min(self.rows - 1);
+        if top >= bottom {
+            return;
+        }
+        for _ in 0..count.max(1) {
+            for row in top..bottom {
+                for col in 0..self.cols {
+                    self.buffer.cells[row * self.cols + col] =
+                        self.buffer.cells[(row + 1) * self.cols + col];
+                }
+            }
+            for col in 0..self.cols {
+                self.buffer.cells[bottom * self.cols + col] = blank_cell();
+            }
+        }
+    }
+
+    fn scroll_region_down(&mut self, count: usize) {
+        let top = self.buffer.scroll_top;
+        let bottom = self.buffer.scroll_bottom.min(self.rows - 1);
+        if top >= bottom {
+            return;
+        }
+        for _ in 0..count.max(1) {
+            for row in (top + 1..=bottom).rev() {
+                for col in 0..self.cols {
+                    self.buffer.cells[row * self.cols + col] =
+                        self.buffer.cells[(row - 1) * self.cols + col];
+                }
+            }
+            for col in 0..self.cols {
+                self.buffer.cells[top * self.cols + col] = blank_cell();
+            }
         }
     }
 
     fn handle_csi(&mut self, final_byte: char, buffer: &str) {
-        let params: Vec<Option<usize>> = buffer
+        let private = buffer.starts_with('?');
+        let body = buffer.trim_start_matches('?');
+        let params: Vec<Option<usize>> = body
             .split(';')
             .map(|part| part.parse::<usize>().ok())
             .collect();
         let first = params.first().copied().flatten().unwrap_or(1).max(1);
         let second = params.get(1).copied().flatten().unwrap_or(1).max(1);
+
+        if private {
+            match final_byte {
+                'h' => {
+                    if matches!(first, 1049 | 1047 | 47) {
+                        self.enter_alt_screen();
+                    }
+                }
+                'l' => {
+                    if matches!(first, 1049 | 1047 | 47) {
+                        self.leave_alt_screen();
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
         match final_byte {
             'A' => self.row = self.row.saturating_sub(first),
             'B' => self.row = (self.row + first).min(self.rows - 1),
@@ -172,22 +242,62 @@ impl Screen {
             'J' => self.erase_display(params.first().copied().flatten().unwrap_or(0)),
             'K' => self.erase_line(params.first().copied().flatten().unwrap_or(0)),
             'm' => self.apply_sgr(&params),
+            'r' => {
+                let top = first - 1;
+                let bottom = params
+                    .get(1)
+                    .copied()
+                    .flatten()
+                    .map(|value| value.saturating_sub(1))
+                    .unwrap_or(self.rows - 1)
+                    .min(self.rows - 1);
+                if top < bottom {
+                    self.buffer.scroll_top = top;
+                    self.buffer.scroll_bottom = bottom;
+                    self.row = 0;
+                    self.col = 0;
+                }
+            }
+            'S' => self.scroll_region_up(first),
+            'T' => self.scroll_region_down(first),
             _ => {}
+        }
+    }
+
+    fn enter_alt_screen(&mut self) {
+        if self.saved.is_some() {
+            return;
+        }
+        let keys = self.buffer.clone();
+        self.saved = Some(Box::new(keys));
+        self.buffer.cells = vec![blank_cell(); self.rows * self.cols];
+        self.buffer.scroll_top = 0;
+        self.buffer.scroll_bottom = self.rows - 1;
+        self.row = 0;
+        self.col = 0;
+    }
+
+    fn leave_alt_screen(&mut self) {
+        if let Some(saved) = self.saved.take() {
+            self.buffer = *saved;
+            self.row = self.buffer.row;
+            self.col = self.buffer.col;
         }
     }
 
     fn erase_display(&mut self, mode: usize) {
         match mode {
             2 | 3 => {
-                for cell in &mut self.cells {
+                for cell in &mut self.buffer.cells {
                     *cell = blank_cell();
                 }
                 self.row = 0;
                 self.col = 0;
             }
             0 => {
-                let start = (self.row * self.cols + self.col).min(self.cells.len());
-                for cell in &mut self.cells[start..] {
+                let start =
+                    (self.row * self.cols + self.col).min(self.buffer.cells.len());
+                for cell in &mut self.buffer.cells[start..] {
                     *cell = blank_cell();
                 }
             }
@@ -201,17 +311,17 @@ impl Screen {
         match mode {
             0 => {
                 for col in cursor_col..self.cols {
-                    self.cells[base + col] = blank_cell();
+                    self.buffer.cells[base + col] = blank_cell();
                 }
             }
             1 => {
                 for col in 0..=cursor_col.min(self.cols - 1) {
-                    self.cells[base + col] = blank_cell();
+                    self.buffer.cells[base + col] = blank_cell();
                 }
             }
             2 => {
                 for col in 0..self.cols {
-                    self.cells[base + col] = blank_cell();
+                    self.buffer.cells[base + col] = blank_cell();
                 }
             }
             _ => {}
@@ -244,23 +354,25 @@ impl Screen {
         }
     }
 
-    /// 每行的 (文本, 前景色) 片段，背景色暂不参与渲染。
-    pub fn lines(&self) -> Vec<Vec<(String, [u8; 3])>> {
+    /// 每行的 (文本, 前景色, 背景色) 片段；宽字符的第二列被跳过。
+    pub fn lines(&self) -> Vec<Vec<(String, [u8; 3], Option<[u8; 3]>)>> {
         let mut lines = Vec::with_capacity(self.rows);
         for row in 0..self.rows {
-            let mut spans: Vec<(String, [u8; 3])> = Vec::new();
+            let mut spans: Vec<(String, [u8; 3], Option<[u8; 3]>)> = Vec::new();
             for col in 0..self.cols {
-                let cell = self.cells[row * self.cols + col];
-                if let Some((text, color)) = spans.last_mut() {
-                    if *color == cell.fg {
+                let cell = self.buffer.cells[row * self.cols + col];
+                if cell.continuation {
+                    continue;
+                }
+                if let Some((text, fg, bg)) = spans.last_mut() {
+                    if *fg == cell.fg && *bg == cell.bg {
                         text.push(cell.ch);
                         continue;
                     }
                 }
-                spans.push((cell.ch.to_string(), cell.fg));
+                spans.push((cell.ch.to_string(), cell.fg, cell.bg));
             }
-            // 去掉行尾空白，避免整屏空白占满宽度
-            while let Some((text, _)) = spans.last_mut() {
+            while let Some((text, _, _)) = spans.last_mut() {
                 let trimmed = text.trim_end().len();
                 if trimmed == 0 {
                     spans.pop();
@@ -284,6 +396,29 @@ fn blank_cell() -> Cell {
         ch: ' ',
         fg: DEFAULT_FG,
         bg: None,
+        continuation: false,
+    }
+}
+
+fn char_width(ch: char) -> usize {
+    let code = ch as u32;
+    let wide = matches!(
+        code,
+        0x1100..=0x115F
+            | 0x2E80..=0xA4CF
+            | 0xAC00..=0xD7A3
+            | 0xF900..=0xFAFF
+            | 0xFE30..=0xFE4F
+            | 0xFF00..=0xFF60
+            | 0xFFE0..=0xFFE6
+            | 0x1F300..=0x1F64F
+            | 0x1F900..=0x1F9FF
+            | 0x20000..=0x3FFFD
+    );
+    if wide {
+        2
+    } else {
+        1
     }
 }
 
@@ -329,7 +464,7 @@ mod tests {
         screen.feed("hello world");
         let lines = screen.lines();
         assert_eq!(lines[0][0].0, "hello");
-        assert!(lines[1].iter().map(|(t, _)| t.as_str()).collect::<String>().starts_with(" worl"));
+        assert_eq!(lines[1][0].0, " worl");
     }
 
     #[test]
@@ -353,14 +488,50 @@ mod tests {
     }
 
     #[test]
-    fn sgr_sets_colors() {
-        let mut screen = Screen::new(2, 10);
-        screen.feed("\x1b[31mR\x1b[0mG");
+    fn sgr_sets_foreground_and_background() {
+        let mut screen = Screen::new(2, 20);
+        screen.feed("\x1b[31mR\x1b[0mG\x1b[44mB\x1b[0m");
         let line = &screen.lines()[0];
-        assert_eq!(line.len(), 2);
         assert_eq!(line[0].0, "R");
         assert_eq!(line[0].1, [205, 49, 49]);
         assert_eq!(line[1].1, DEFAULT_FG);
+        assert_eq!(line[2].2, Some([36, 114, 200])); // 44 = 蓝底
+    }
+
+    #[test]
+    fn wide_char_occupies_two_cells() {
+        let mut screen = Screen::new(3, 10);
+        screen.feed("中A");
+        assert_eq!(screen.col, 3);
+        assert!(screen.buffer.cells[1].continuation);
+        let line = &screen.lines()[0];
+        assert_eq!(line[0].0, "中A");
+    }
+
+    #[test]
+    fn alternate_screen_switch_and_restore() {
+        let mut screen = Screen::new(4, 10);
+        screen.feed("main");
+        screen.feed("\x1b[?1049h");
+        screen.feed("alt");
+        assert_eq!(screen.lines()[0][0].0, "alt");
+        screen.feed("\x1b[?1049l");
+        assert_eq!(screen.lines()[0][0].0, "main");
+    }
+
+    #[test]
+    fn scroll_region_limits_scrolling() {
+        let mut screen = Screen::new(5, 10);
+        screen.feed("a\r\nb\r\nc\r\nd\r\ne");
+        // 只看 2..4 行（1-based）滚动
+        screen.feed("\x1b[2;3r");
+        screen.feed("\x1b[3;1H");
+        screen.feed("\r\nX");
+        let lines = screen.lines();
+        assert_eq!(lines[0][0].0, "a");
+        assert_eq!(lines[1][0].0, "c");
+        assert_eq!(lines[2][0].0, "X");
+        assert_eq!(lines[3][0].0, "d");
     }
 
     #[test]
@@ -376,10 +547,10 @@ mod tests {
     fn cursor_movement_sequences() {
         let mut screen = Screen::new(5, 10);
         screen.feed("\x1b[3;4HX");
-        assert_eq!(screen.cells[(2) * 10 + 3].ch, 'X');
-        screen.feed("\x1b[1A"); // 上一行
+        assert_eq!(screen.buffer.cells[2 * 10 + 3].ch, 'X');
+        screen.feed("\x1b[1A");
         assert_eq!(screen.row, 1);
-        screen.feed("\x1b[2D"); // 左移两列
+        screen.feed("\x1b[2D");
         assert_eq!(screen.col, 2);
     }
 }

@@ -29,7 +29,7 @@
 | **PTY 终端**（持久 shell，`cd`/环境变量跨命令保留） | ✅ | `docs/editor-pty.png` |
 | 鼠标编辑（点击定位、拖拽选择、滚轮滚动） | ✅ | `docs/editor-mouse-select.png`、`docs/editor-mouse-scroll.png` |
 | 双击选词 / 三击选行 / 右键菜单（复制/剪切/粘贴/全选） | ✅ | `docs/editor-triple-click.png`、`docs/editor-context-menu.png` |
-| **ANSI 终端**（网格、SGR 颜色、光标移动、清屏、滚动） | ✅ | `docs/editor-ansi.png`、`docs/editor-ansi-clear.png` |
+| **ANSI 终端**（网格、前景/背景色、备用屏 1049、区域滚动、宽字符两列） | ✅ | `docs/editor-ansi-colors.png`、`docs/editor-ansi.png` |
 | 水平滚动条（可拖动） | ✅ | `docs/editor-hscrollbar.png` |
 | 侧栏拖宽（分隔线拖动） | ✅ | 代码 + `clamp_sidebar_width` 单测 |
 | **真实 pyright 联调**（诊断/定义/补全） | ✅ | `docs/editor-pyright.png`、`docs/editor-pyright-def.png` |
@@ -90,7 +90,7 @@ LSP：安装 `pyright`（`npm i -g pyright`）或 `pylsp`（`pip install python-
 
 ## 端到端验证记录（2026-12-04）
 
-- `cargo test --workspace` → **94 passed, 0 failed**（core 41 + editor 9 + app 44，其余 crate 0）
+- `cargo test --workspace` → **98 passed, 0 failed**（core 41 + editor 9 + app 48，其余 crate 0）
 - 启动窗口后键入 `abc`，Ctrl+S → 磁盘文件出现 `abc`
 - 键入 `abc`，Ctrl+Z，Ctrl+S → 磁盘文件回到原文，没有 `abc`
 - 打开 120 行文件，连按 3 次 PageDown → 窗口显示 `LINE 051`–`LINE 076`
@@ -186,15 +186,19 @@ crates/
 - 鼠标只支持点击/双击选词/三击选行/拖拽/滚轮：没有右键菜单之外的鼠标手势、光标形状变化
 - 右键菜单只覆盖编辑区的复制/剪切/粘贴/全选；侧栏、标签栏没有右键菜单
 - 横向滚动靠光标跟随或 Shift+滚轮，没有水平滚动条；没有横向迷你地图
-- ANSI 终端支持字符网格、SGR 前景色、光标上下左右/H/f、清屏/清行、滚动；
-  **不渲染背景色**、不支持备用屏/鼠标上报/宽字符列宽；终端固定 120×30，
+- ANSI 终端支持字符网格、SGR 前景/背景色、光标上下左右/H/f、清屏/清行、
+  滚动区域（DECSTBM `r`、`S`/`T`）、备用屏（1049/1047/47）、宽字符双列；
+  不支持鼠标上报、组合字符/Emoji 宽度是近似值；终端固定 120×30，
   面板只显示光标附近 9 行
 - 水平滚动条可点击/拖动；侧栏拖宽范围 170–420px，没有双击复位
 - 真实 pyright 是本地 `npm install` 的 Node 版，未随项目分发；用户需自行安装
 - PTY 终端：`python ansi_color.py` 输出 `RED/GREEN/CYAN` 按 SGR 上色、`2J/H` 清屏后
   只留新内容（`docs/editor-ansi.png`、`docs/editor-ansi-clear.png`）
 - 水平滚动条：长行 End 后滚动条出现在正文底部、thumb 靠右（`docs/editor-hscrollbar.png`）；
-  拖动换算有 `scroll_for_drag` 单测；侧栏拖宽有 `clamp_sidebar_width` 单测
+  拖动换算有 `scroll_for_drag` 单测；侧栏拖宽有 `clamp_sidebar_width` +
+  `sidebar_drag_sequence_hits_and_clamps` 离屏单测（±4px 命中、170–420 夹紧）
+- ANSI 增强：`ansi_v2.py` 输出红/蓝背景块、中文宽字符、亮黄，截图见
+  `docs/editor-ansi-colors.png`；备用屏/区域滚动/宽字符有 4 个单测
 - 没有自动保存 / 崩溃恢复；没有多窗口
 - 从未做过性能测量：旧文案里的"10 万行 120 FPS / 45 MB 空载"不可引用
 

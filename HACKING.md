@@ -211,10 +211,15 @@ Windows 125% 缩放下，逻辑尺寸会被放大 1.25 倍。窗口开得太大�
 ### 3.16 ANSI 屏幕与滚动条/侧栏拖宽
 
 - `mynova-app/src/ansi.rs`：`Screen` 是 `rows*cols` 的 `Cell` 网格，`feed()` 处理
-  `\r\n\b\t`、CSI（A/B/C/D/G/d/H/f/J/K/m），SGR 支持 30-37/90-97/40-47/49/0/1。
-  每行合并同色片段，`lines()` 去掉行尾空白；6 个单测覆盖换行/清屏/颜色/滚动/光标。
+  `\r\n\b\t`、CSI（A/B/C/D/G/d/H/f/J/K/m/r/S/T），SGR 支持 30-37/90-97/40-47/49/0/1，
+  备用屏 1049/1047/47，滚动区域 DECSTBM，宽字符（CJK 占两列 + continuation 标记）。
+  每行按 `(fg,bg)` 合并片段，`lines()` 去掉行尾空白；9 个单测覆盖换行/清屏/颜色/
+  背景/宽字符/备用屏/区域滚动/滚动/光标。
 - PTY 读线程直接 `screen.feed(text)`，不再按行剥离 ANSI；GUI 用 `TerminalView`
-  按片段着色绘制，光标取 `(row,col)`，面板显示光标附近 9 行（不是屏幕最底部）。
+  按片段着色绘制（先铺背景块再画字），光标取 `(row,col)`，面板显示光标附近 9 行
+  （不是屏幕最底部）。
+- 宽字符：`put()` 写主格 + 下一格 `continuation`，`lines()` 跳过第二格，
+  渲染靠字体自身 advance（约两倍宽）对齐；组合字符/Emoji 仍按近似宽度。
 - 终端输入改为 raw：字符/空格/Enter/Backspace/Tab/Esc/方向键/Home/End/Delete/PageUp/Down
   直接发字节；Ctrl+C 发 `\x03`，F6 退出焦点。
 - 水平滚动条几何在 `h_scrollbar_geometry()`，拖动换算 `scroll_for_drag()` 有单测；

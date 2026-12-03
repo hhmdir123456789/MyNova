@@ -352,7 +352,10 @@ impl GuiApp {
         }
 
         // 侧栏分隔线拖宽
-        if self.sidebar.visible && y > TOP_BAR_HEIGHT && (x - self.sidebar_width).abs() <= 4.0 {
+        if self.sidebar.visible
+            && y > TOP_BAR_HEIGHT
+            && sidebar_divider_hit(x, self.sidebar_width)
+        {
             self.sidebar_drag = true;
             return true;
         }
@@ -2414,9 +2417,34 @@ fn clamp_sidebar_width(x: f32) -> f32 {
     x.clamp(170.0, 420.0)
 }
 
+/// 鼠标是否落在侧栏分隔线上（±4px）。
+fn sidebar_divider_hit(x: f32, sidebar_width: f32) -> bool {
+    (x - sidebar_width).abs() <= 4.0
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{clamp_sidebar_width, column_at_x, scroll_for_drag, word_bounds};
+    use super::{
+        clamp_sidebar_width, column_at_x, scroll_for_drag, sidebar_divider_hit, word_bounds,
+    };
+
+    #[test]
+    fn sidebar_drag_sequence_hits_and_clamps() {
+        let mut width = 230.0;
+        // 分隔线上按下
+        assert!(sidebar_divider_hit(232.0, width));
+        assert!(!sidebar_divider_hit(260.0, width));
+        // 拖到 300 -> 宽度 300
+        width = clamp_sidebar_width(300.0);
+        assert_eq!(width, 300.0);
+        // 继续拖到屏幕外 -> 夹到 420
+        width = clamp_sidebar_width(900.0);
+        assert_eq!(width, 420.0);
+        // 反向拖回 -> 夹到 170
+        width = clamp_sidebar_width(20.0);
+        assert_eq!(width, 170.0);
+        assert!(sidebar_divider_hit(width + 3.0, width));
+    }
 
     #[test]
     fn scroll_for_drag_maps_track_to_range() {
