@@ -285,4 +285,4 @@ crates/
 - 21 文件：F2 重命名、Delete 删除确认、Ctrl+Shift+N 新建；2 秒轮询外部修改，状态栏提示；保存冲突弹"覆盖/重载/取消"。
 - 23 会话：settings.json 保存主题、标签、最近文件、窗口尺寸；不恢复窗口位置。
 - 24 命令面板：Ctrl+Shift+P 过滤/↑↓/Enter；"关于 MyNova"弹模态框；顶部菜单未做。E2E 截图 `docs/editor-palette.png`。
-- 验证债：9/11/13/14/16/17/18 只有编译与代码路径，缺专项 E2E；14 窗口 resize 未截图。
+- 验证债：9/11/13/14/16/17/18 仍缺专项 E2E；14 窗口 resize 未截图。21 外部修改 + 冲突框已 E2E（`docs/editor-conflict.png`）。
