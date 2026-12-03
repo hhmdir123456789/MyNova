@@ -220,6 +220,10 @@ Windows 125% 缩放下，逻辑尺寸会被放大 1.25 倍。窗口开得太大�
   （不是屏幕最底部）。
 - 宽字符：`put()` 写主格 + 下一格 `continuation`，`lines()` 跳过第二格，
   渲染靠字体自身 advance（约两倍宽）对齐；组合字符/Emoji 仍按近似宽度。
+- PTY 尺寸必须等于面板可见行数（`PTY_ROWS = 9`），否则 vim 的状态行落在 30 行屏幕
+  底部、面板只显示 9 行时看不到。全屏程序退出后备用屏恢复 shell。
+- DSR（`CSI 6n`）/DA（`CSI c`）必须应答，否则 vim 等 TUI 初始化时拿不到光标位置，
+  编辑位置会偏。应答由 `Screen::take_responses()` 收集，PTY 读线程直接回写。
 - 终端输入改为 raw：字符/空格/Enter/Backspace/Tab/Esc/方向键/Home/End/Delete/PageUp/Down
   直接发字节；Ctrl+C 发 `\x03`，F6 退出焦点。
 - 水平滚动条几何在 `h_scrollbar_geometry()`，拖动换算 `scroll_for_drag()` 有单测；

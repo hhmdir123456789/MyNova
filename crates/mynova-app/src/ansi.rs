@@ -37,6 +37,8 @@ pub struct Screen {
     fg: [u8; 3],
     bg: Option<[u8; 3]>,
     state: State,
+    /// 需要回写给程序端的序列（DSR/DA）。
+    responses: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -67,6 +69,7 @@ impl Screen {
             fg: DEFAULT_FG,
             bg: None,
             state: State::Ground,
+            responses: Vec::new(),
         }
     }
 
@@ -229,8 +232,7 @@ impl Screen {
         }
 
         match final_byte {
-            'A' => self.row = self.row.saturating_sub(first),
-            'B' => self.row = (self.row + first).min(self.rows - 1),
+            'A' => self.row = self.row.saturating_sub(first),            'B' => self.row = (self.row + first).min(self.rows - 1),
             'C' => self.col = (self.col + first).min(self.cols - 1),
             'D' => self.col = self.col.saturating_sub(first),
             'G' => self.col = (first - 1).min(self.cols - 1),
@@ -260,8 +262,20 @@ impl Screen {
             }
             'S' => self.scroll_region_up(first),
             'T' => self.scroll_region_down(first),
+            'n' => {
+                if first == 6 {
+                    self.responses
+                        .push(format!("\u{1b}[{};{}R", self.row + 1, self.col + 1));
+                }
+            }
+            'c' => self.responses.push("\u{1b}[?1;2c".to_string()),
             _ => {}
         }
+    }
+
+    /// 取走待回写的终端应答（DSR 光标位置、DA 设备属性）。
+    pub fn take_responses(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.responses)
     }
 
     fn enter_alt_screen(&mut self) {
@@ -532,6 +546,17 @@ mod tests {
         assert_eq!(lines[1][0].0, "c");
         assert_eq!(lines[2][0].0, "X");
         assert_eq!(lines[3][0].0, "d");
+    }
+
+    #[test]
+    fn answers_cursor_position_and_device_attribute() {
+        let mut screen = Screen::new(24, 80);
+        screen.feed("\x1b[6n");
+        assert_eq!(screen.take_responses(), vec!["\u{1b}[1;1R"]);
+        screen.feed("\x1b[3;4H\x1b[6n");
+        assert_eq!(screen.take_responses(), vec!["\u{1b}[3;4R"]);
+        screen.feed("\x1b[c");
+        assert_eq!(screen.take_responses(), vec!["\u{1b}[?1;2c"]);
     }
 
     #[test]

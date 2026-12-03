@@ -13,12 +13,14 @@ use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize}
 
 use crate::ansi::Screen;
 
-pub const PTY_ROWS: usize = 30;
+/// 终端面板实际能显示的行数（见 renderer 的 PANEL_H / PANEL_LINE_H）。
+/// PTY 按这个尺寸创建，vim/top 这类全屏程序才能把状态行放在可见区。
+pub const PTY_ROWS: usize = 9;
 pub const PTY_COLS: usize = 120;
 
 pub struct PtyTerminal {
     _master: Mutex<Box<dyn MasterPty + Send>>,
-    writer: Mutex<Box<dyn Write + Send>>,
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
     screen: Arc<Mutex<Screen>>,
     alive: Arc<AtomicBool>,
     child: Mutex<Box<dyn Child + Send + Sync>>,
@@ -50,12 +52,15 @@ impl PtyTerminal {
             .master
             .try_clone_reader()
             .context("克隆 PTY 读取端失败")?;
-        let writer = pair.master.take_writer().context("获取 PTY 写入端失败")?;
+        let writer = Arc::new(Mutex::new(
+            pair.master.take_writer().context("获取 PTY 写入端失败")?,
+        ));
 
         let screen = Arc::new(Mutex::new(Screen::new(PTY_ROWS, PTY_COLS)));
         let alive = Arc::new(AtomicBool::new(true));
         let screen_reader = screen.clone();
         let alive_reader = alive.clone();
+        let writer_reader = writer.clone();
         thread::spawn(move || {
             let mut buffer = [0u8; 4096];
             loop {
@@ -65,6 +70,13 @@ impl PtyTerminal {
                         let text = String::from_utf8_lossy(&buffer[..n]).to_string();
                         if let Ok(mut screen) = screen_reader.lock() {
                             screen.feed(&text);
+                            // 回写 DSR/DA，vim 等 TUI 依赖它定位光标
+                            for response in screen.take_responses() {
+                                if let Ok(mut writer) = writer_reader.lock() {
+                                    let _ = writer.write_all(response.as_bytes());
+                                    let _ = writer.flush();
+                                }
+                            }
                         }
                     }
                     Err(_) => break,
@@ -75,7 +87,7 @@ impl PtyTerminal {
 
         Ok(Self {
             _master: Mutex::new(pair.master),
-            writer: Mutex::new(writer),
+            writer,
             screen,
             alive,
             child: Mutex::new(child),
