@@ -1756,7 +1756,7 @@ impl GuiApp {
 
         if let Some((path, input)) = self.rename_target.clone() {
             match &key_event.logical_key {
-                Key::Character(ch) if !ctrl && !ch.is_empty() => {
+                Key::Character(ch) if !self.modifiers.control_key() && !ch.is_empty() => {
                     self.rename_target = Some((path, format!("{input}{ch}")));
                     self.window.request_redraw();
                     return true;
