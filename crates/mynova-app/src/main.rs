@@ -22,6 +22,7 @@ use winit::{
 
 struct MyApp {
     app: Option<GuiApp>,
+    selfcheck: Option<(bool, String)>,
 }
 
 impl MyApp {
@@ -64,6 +65,9 @@ impl ApplicationHandler for MyApp {
         }
         match Self::create(event_loop) {
             Ok(mut app) => {
+                if let Some((ok, distro)) = &self.selfcheck {
+                    app.set_selfcheck(*ok, distro);
+                }
                 Self::open_cli_file(&mut app);
                 app.request_redraw();
                 self.app = Some(app);
@@ -245,7 +249,10 @@ fn main() -> Result<()> {
     let event_loop = EventLoop::new().context("创建事件循环失败")?;
     event_loop.set_control_flow(ControlFlow::Wait);
 
-    let mut app = MyApp { app: None };
+    let mut app = MyApp {
+        app: None,
+        selfcheck: Some((wsl_ok, wsl_distro.clone())),
+    };
     event_loop.run_app(&mut app).context("事件循环异常退出")?;
     Ok(())
 }

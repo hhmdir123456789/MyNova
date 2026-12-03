@@ -338,7 +338,9 @@ Windows 需要 MSVC 工具链；Linux 需要 x11/wayland 开发包。
   背景压暗、确认/取消按钮，Tab/←/→ 切换，Enter 执行，Esc 取消；确认前不动文件。
 - 启动自检：`check_wsl_top()` 最多等 2 秒跑 `wsl -d <distro> -- true`，
   结果打到 stderr（管道下 stdout 会块缓冲，杀进程会丢），distro 可用
-  `MYNOVA_WSL_DISTRO` 覆盖。
+  `MYNOVA_WSL_DISTRO` 覆盖；结果同时经 `GuiApp::set_selfcheck()` 常驻状态栏右侧。
+- 模态框几何集中在 `mynova-gpu` 的 `modal_geometry()` / `ModalGeometry::button_rect()`，
+  渲染与 GUI 鼠标命中共用；点击落在按钮外时模态吞掉事件，不会误操作正文。
 - `scripts/import-wsl-alpine.ps1`：已有发行版则只做 smoke test；否则从清华镜像
   下载 minirootfs 到 `%TEMP%`，`wsl --import` 到 `C:\wsl\Alpine`，再跑 `top -b -n1`。
 - top：Windows 原生 MSYS2 procps 在 ConPTY 下静默退出；改用 WSL2 + Alpine：

@@ -153,6 +153,36 @@ pub struct ModalView {
     pub selected_bg: [u8; 3],
 }
 
+/// 模态框几何（渲染与鼠标命中测试共用）。
+#[derive(Clone, Copy, Debug)]
+pub struct ModalGeometry {
+    pub box_x: f32,
+    pub box_y: f32,
+    pub box_w: f32,
+    pub box_h: f32,
+}
+
+pub fn modal_geometry(width: f32, height: f32) -> ModalGeometry {
+    let box_w = 460.0f32.min(width - 60.0);
+    let box_h = 160.0f32;
+    ModalGeometry {
+        box_x: (width - box_w) / 2.0,
+        box_y: (height - box_h) / 2.0,
+        box_w,
+        box_h,
+    }
+}
+
+impl ModalGeometry {
+    pub fn button_rect(&self, index: usize) -> (f32, f32, f32, f32) {
+        let width = 96.0;
+        let height = 28.0;
+        let x = self.box_x + 16.0 + index as f32 * (width + 16.0);
+        let y = self.box_y + self.box_h - 44.0;
+        (x, y, width, height)
+    }
+}
+
 /// 水平滚动条几何（由 GUI 计算，渲染器只负责画）。
 #[derive(Clone, Copy, Debug)]
 pub struct HScrollbar {    pub track_x: f32,
@@ -1325,10 +1355,11 @@ impl Renderer {
                 self.color([0, 0, 0], 0.45),
                 &mut vertices,
             );
-            let box_w = 460.0f32.min(width - 60.0);
-            let box_h = 160.0f32;
-            let box_x = (width - box_w) / 2.0;
-            let box_y = (height - box_h) / 2.0;
+            let geo = modal_geometry(width, height);
+            let box_x = geo.box_x;
+            let box_y = geo.box_y;
+            let box_w = geo.box_w;
+            let box_h = geo.box_h;
             self.push_rect(
                 box_x,
                 box_y,
@@ -1363,37 +1394,37 @@ impl Renderer {
             );
             let mut button_x = box_x + 16.0;
             for (index, label) in modal.buttons.iter().enumerate() {
-                let button_w = 96.0;
-                let button_y = box_y + box_h - 44.0;
+                let (bx, by, bw, bh) = geo.button_rect(index);
                 if modal.selected == index {
                     self.push_rect(
-                        button_x,
-                        button_y,
-                        button_w,
-                        28.0,
+                        bx,
+                        by,
+                        bw,
+                        bh,
                         self.color(modal.selected_bg, 0.8),
                         &mut vertices,
                     );
                 } else {
                     self.push_rect(
-                        button_x,
-                        button_y,
-                        button_w,
-                        28.0,
+                        bx,
+                        by,
+                        bw,
+                        bh,
                         self.color(dim(modal.fg), 0.25),
                         &mut vertices,
                     );
                 }
                 self.push_text(
                     label,
-                    button_x + 16.0,
-                    button_y + 20.0,
+                    bx + 16.0,
+                    by + 20.0,
                     SMALL_PX,
                     self.color(modal.fg, 1.0),
                     &mut vertices,
                 );
-                button_x += button_w + 16.0;
+                button_x += bw + 16.0;
             }
+            let _ = button_x;
         }
 
         vertices
@@ -1618,3 +1649,22 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     return vec4<f32>(in.color.rgb, in.color.a * coverage);
 }
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::modal_geometry;
+
+    #[test]
+    fn modal_geometry_centers_and_buttons_stay_inside() {
+        let geo = modal_geometry(1000.0, 700.0);
+        assert!((geo.box_x - (1000.0 - geo.box_w) / 2.0).abs() < 0.1);
+        let (x0, y0, w0, h0) = geo.button_rect(0);
+        let (x1, _, _, _) = geo.button_rect(1);
+        assert!(x0 >= geo.box_x && x0 + w0 <= geo.box_x + geo.box_w);
+        assert!(y0 + h0 <= geo.box_y + geo.box_h);
+        assert!(x1 > x0 + w0);
+        let narrow = modal_geometry(500.0, 400.0);
+        let (nx, _, nw, _) = narrow.button_rect(1);
+        assert!(nx + nw <= narrow.box_x + narrow.box_w);
+    }
+}

@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use anyhow::Result;
 use mynova_core::{Editor, Theme};
 use mynova_gpu::{
-    CompletionView, ContextMenuView, Frame, HScrollbar, LineItem, ModalView, PanelLine,
-    PanelView, Renderer, SidebarRow, SidebarView, Span, TerminalView, PANEL_HEIGHT, PANEL_LINE_HEIGHT,
+    modal_geometry, CompletionView, ContextMenuView, Frame, HScrollbar, LineItem, ModalView,
+    PanelLine, PanelView, Renderer, SidebarRow, SidebarView, Span, TerminalView, PANEL_HEIGHT, PANEL_LINE_HEIGHT,
     PANEL_TITLE_HEIGHT, SIDEBAR_ROWS_TOP,
     STATUS_BAR_HEIGHT, TAB_START_X, TAB_WIDTH, TOP_BAR_HEIGHT, TREE_ROW_HEIGHT,
 };
@@ -197,6 +197,7 @@ pub struct GuiApp {
     pub replace_active: bool,
     pub replace_confirm: bool,
     pub confirm_selected: usize,
+    pub status_suffix: String,
 }
 
 impl GuiApp {
@@ -244,6 +245,7 @@ impl GuiApp {
             replace_active: false,
             replace_confirm: false,
             confirm_selected: 0,
+            status_suffix: String::new(),
         }
     }
 
@@ -349,6 +351,34 @@ impl GuiApp {
 
     /// 鼠标按下：侧栏、标签栏、编辑区。
     pub fn on_mouse_down(&mut self, x: f32, y: f32) -> bool {
+        if self.replace_confirm {
+            let size = self.renderer.size();
+            let geo = modal_geometry(size.width as f32, size.height as f32);
+            if std::env::var_os("MYNOVA_DEBUG_KEYS").is_some() {
+                eprintln!(
+                    "MODAL click=({x:.0},{y:.0}) size={size:?} box=({:.0},{:.0}) btn0={:?}",
+                    geo.box_x,
+                    geo.box_y,
+                    geo.button_rect(0)
+                );
+            }
+            for index in 0..2 {
+                let (bx, by, bw, bh) = geo.button_rect(index);
+                if x >= bx && x <= bx + bw && y >= by && y <= by + bh {
+                    self.confirm_selected = index;
+                    if index == 0 {
+                        self.replace_all();
+                    } else {
+                        self.replace_confirm = false;
+                        self.show_status("已取消全部替换");
+                        self.window.request_redraw();
+                    }
+                    return true;
+                }
+            }
+            // 模态期间吞掉所有其它点击
+            return true;
+        }
         if self.context_menu.is_some() && self.handle_context_menu_click(x, y) {
             return true;
         }
@@ -850,6 +880,15 @@ impl GuiApp {
         let view_w = (self.renderer.size().width as f32 - origin - 12.0).max(40.0);
         let max_scroll = (self.max_line_width(total) - view_w).max(1.0);
         self.scroll_x = scroll_for_drag(track_x, track_w, thumb_w, grab, x, max_scroll);
+        self.window.request_redraw();
+    }
+
+    pub fn set_selfcheck(&mut self, ok: bool, distro: &str) {
+        self.status_suffix = if ok {
+            format!("WSL {distro} 可用")
+        } else {
+            format!("WSL {distro} 不可用（top 需导入）")
+        };
         self.window.request_redraw();
     }
 
@@ -2385,6 +2424,12 @@ impl GuiApp {
             hint,
             self.lsp_short_status()
         );
+
+        let status = if self.status_suffix.is_empty() {
+            status
+        } else {
+            format!("{status}    |    {}", self.status_suffix)
+        };
 
         let sidebar_view = if self.sidebar.visible {
             let (view_title, view_rows, view_selected) = if self.sidebar.search_mode {
