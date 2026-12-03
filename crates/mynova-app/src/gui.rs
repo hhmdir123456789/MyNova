@@ -237,6 +237,7 @@ pub struct GuiApp {
     pub last_backup: std::time::Instant,
     pub bracket_cache: Option<(usize, usize, Option<(usize, usize)>)>,
     pub term_cache: Option<TermCache>,
+    pub restore_prompt: Option<Vec<crate::backup::BackupEntry>>,
 }
 
 impl GuiApp {
@@ -308,6 +309,7 @@ impl GuiApp {
             last_backup: std::time::Instant::now(),
             bracket_cache: None,
             term_cache: None,
+            restore_prompt: None,
         }
     }
 
@@ -344,6 +346,37 @@ impl GuiApp {
             _ => {}
         }
         self.palette = None;
+        self.window.request_redraw();
+    }
+
+    pub fn prompt_restore(&mut self) {
+        let entries = crate::backup::list_meta();
+        if entries.is_empty() {
+            return;
+        }
+        self.restore_prompt = Some(entries);
+        self.window.request_redraw();
+    }
+
+    fn restore_latest(&mut self) {
+        let Some(entries) = self.restore_prompt.take() else {
+            return;
+        };
+        let Some(entry) = entries.first() else {
+            return;
+        };
+        let Ok(text) = std::fs::read_to_string(&entry.bak) else {
+            self.show_status("备份读取失败");
+            return;
+        };
+        let mut editor = Editor::new();
+        editor.set_text(&text);
+        editor.file_name = entry.name.clone();
+        editor.file_path = entry.original.clone();
+        self.add_tab(editor, true);
+        self.is_modified = true;
+        self.update_title();
+        self.show_status("已恢复最近备份（未写盘，Ctrl+S 才会保存）");
         self.window.request_redraw();
     }
 
@@ -1904,6 +1937,21 @@ impl GuiApp {
                 Key::Named(NamedKey::Escape) => {
                     self.conflict_modal = false;
                     self.show_status("已取消保存");
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => return true,
+            }
+        }
+
+        if self.restore_prompt.is_some() {
+            match &key_event.logical_key {
+                Key::Named(NamedKey::Enter) => {
+                    self.restore_latest();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.restore_prompt = None;
                     self.window.request_redraw();
                     return true;
                 }
@@ -3553,7 +3601,25 @@ impl GuiApp {
             None
         };
 
-        let modal_view = if self.about_modal {
+        let modal_view = if let Some(entries) = &self.restore_prompt {
+            Some(ModalView {
+                title: format!("发现 {} 个未保存备份", entries.len()),
+                message: format!(
+                    "最近：{}（{}）",
+                    entries[0].name,
+                    entries[0]
+                        .original
+                        .as_ref()
+                        .map(|path| path.display().to_string())
+                        .unwrap_or_else(|| "无路径".to_string())
+                ),
+                buttons: vec!["恢复最近".to_string(), "忽略".to_string()],
+                selected: 0,
+                bg: self.theme.gutter_bg,
+                fg: self.theme.fg,
+                selected_bg: self.theme.selection,
+            })
+        } else if self.about_modal {
             Some(ModalView {
                 title: "关于 MyNova".to_string(),
                 message: "MyNova 0.6.0 · Rust 单文件编辑器原型".to_string(),

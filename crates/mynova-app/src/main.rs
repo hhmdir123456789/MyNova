@@ -91,6 +91,7 @@ impl ApplicationHandler for MyApp {
                     eprintln!("发现 {} 个崩溃备份，可在 {} 手动恢复", backups.len(), backup::dir().display());
                 }
                 Self::open_cli_file(&mut app);
+                app.prompt_restore();
                 app.request_redraw();
                 self.app = Some(app);
             }
