@@ -238,6 +238,9 @@ pub struct GuiApp {
     pub bracket_cache: Option<(usize, usize, Option<(usize, usize)>)>,
     pub term_cache: Option<TermCache>,
     pub restore_prompt: Option<Vec<crate::backup::BackupEntry>>,
+    pub schemes: Vec<crate::scheme::Scheme>,
+    pub scheme_selected: usize,
+    pub show_schemes: bool,
 }
 
 impl GuiApp {
@@ -310,6 +313,66 @@ impl GuiApp {
             bracket_cache: None,
             term_cache: None,
             restore_prompt: None,
+            schemes: Vec::new(),
+            scheme_selected: 0,
+            show_schemes: false,
+        }
+    }
+
+    fn refresh_schemes(&mut self) {
+        self.schemes = self
+            .sidebar
+            .root
+            .as_ref()
+            .map(|root| crate::scheme::load_all(root))
+            .unwrap_or_default();
+        if self.scheme_selected >= self.schemes.len() {
+            self.scheme_selected = self.schemes.len().saturating_sub(1);
+        }
+    }
+
+    fn toggle_schemes(&mut self) {
+        if self.show_schemes && self.panel.visible {
+            self.show_schemes = false;
+            self.panel.visible = false;
+            self.window.request_redraw();
+            return;
+        }
+        if self.sidebar.root.is_none() {
+            self.show_status("先打开一个文件夹");
+            return;
+        }
+        self.refresh_schemes();
+        self.show_schemes = true;
+        self.panel.visible = true;
+        self.lsp.show_diagnostics = false;
+        self.terminal.active = false;
+        self.window.request_redraw();
+    }
+
+    fn create_scheme(&mut self) {
+        let Some(root) = self.sidebar.root.clone() else {
+            self.show_status("先打开一个文件夹");
+            return;
+        };
+        let mut scheme = crate::scheme::Scheme::new(
+            format!("scheme-{}", crate::scheme::unix_now()),
+            "未命名方案",
+        );
+        scheme.goal = "（待填写目标）".to_string();
+        scheme.acceptance = vec!["cargo test --workspace".to_string()];
+        match crate::scheme::save(&root, &scheme) {
+            Ok(_) => {
+                self.refresh_schemes();
+                self.scheme_selected = 0;
+                self.show_schemes = true;
+                self.panel.visible = true;
+                self.lsp.show_diagnostics = false;
+                self.terminal.active = false;
+                self.show_status("已新建方案（draft）");
+                self.window.request_redraw();
+            }
+            Err(err) => self.show_status(&format!("保存方案失败: {err}")),
         }
     }
 
@@ -342,6 +405,8 @@ impl GuiApp {
             "终端" => self.toggle_terminal(),
             "诊断" => self.toggle_diagnostics(),
             "关闭标签" => self.close_tab(),
+            "方案列表" => self.toggle_schemes(),
+            "新建方案" => self.create_scheme(),
             "关于 MyNova" => self.show_status("MyNova 0.6.0 · Rust 单文件编辑器原型"),
             "与磁盘比较" => {
                 if let Some(path) = self.editor.file_path.clone() {
@@ -1960,6 +2025,30 @@ impl GuiApp {
             }
         }
 
+        if self.panel.visible && self.show_schemes {
+            match &key_event.logical_key {
+                Key::Named(NamedKey::ArrowUp) => {
+                    self.scheme_selected = self.scheme_selected.saturating_sub(1);
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::ArrowDown) => {
+                    if self.scheme_selected + 1 < self.schemes.len() {
+                        self.scheme_selected += 1;
+                    }
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.show_schemes = false;
+                    self.panel.visible = false;
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => {}
+            }
+        }
+
         if self.restore_prompt.is_some() {
             match &key_event.logical_key {
                 Key::Named(NamedKey::Enter) => {
@@ -3427,7 +3516,40 @@ impl GuiApp {
             }
         }
         let panel_view = if self.panel.visible {
-            if self.lsp.show_diagnostics {
+            if self.show_schemes {
+                let mut lines: Vec<PanelLine> = self
+                    .schemes
+                    .iter()
+                    .enumerate()
+                    .map(|(index, scheme)| {
+                        let marker = if index == self.scheme_selected { ">" } else { " " };
+                        PanelLine {
+                            text: format!(
+                                "{marker} [{}] {}",
+                                scheme.status.as_str(),
+                                scheme.title
+                            ),
+                            color: if index == self.scheme_selected {
+                                self.theme.selection
+                            } else {
+                                self.theme.fg
+                            },
+                        }
+                    })
+                    .collect();
+                if lines.is_empty() {
+                    lines.push(PanelLine {
+                        text: "还没有方案：命令面板 → 新建方案".to_string(),
+                        color: self.theme.fg,
+                    });
+                }
+                Some(PanelView {
+                    title: format!("方案 ({})  ↑↓ 选择  Esc 关闭", self.schemes.len()),
+                    lines,
+                    bg: self.theme.gutter_bg,
+                    title_fg: self.theme.status_fg,
+                })
+            } else if self.lsp.show_diagnostics {
                 let mut lines: Vec<PanelLine> = Vec::new();
                 if let Some(client) = &self.lsp.client {
                     if let Some(path) = self.editor.file_path.as_ref() {
@@ -4062,6 +4184,8 @@ const PALETTE_COMMANDS: &[&str] = &[
     "关闭标签",
     "关于 MyNova",
     "与磁盘比较",
+    "方案列表",
+    "新建方案",
 ];
 
 fn palette_commands(query: &str) -> Vec<&'static str> {
