@@ -18,7 +18,7 @@
 | 行号栏、光标准星、选区高亮、当前行高亮、状态栏 | ✅ | `docs/editor-dark.png`、`docs/editor-selection.png` |
 | Python 语法高亮（关键字/字符串/注释/数字/内置/装饰器） | ✅ 行级 | `docs/editor-syntax.png`；`syntax.rs` 11 个测试 |
 | 查找栏（输入即搜、全部命中高亮、Enter/Shift+Enter 跳转） | ✅ | `docs/editor-find.png`、`docs/editor-find-next.png` |
-| **替换 UI**（Ctrl+H，Tab 切换字段，Enter 单次，Shift+Enter 上一个，Ctrl+Enter 确认全部） | ✅ | `docs/editor-replace.png`、`docs/editor-replace-confirm.png` |
+| **替换 UI**（Ctrl+H，Tab 切换字段，Enter 单次，Shift+Enter 上一个，Ctrl+Enter 模态确认） | ✅ | `docs/editor-replace.png`、`docs/editor-replace-modal.png` |
 | **top 实测**（WSL Alpine，`wsl -d Alpine -- top`） | ✅ | `docs/editor-top.png` |
 | 多标签页（点击/Ctrl+Tab 切换、Ctrl+W 关闭、独立撤销历史） | ✅ | `docs/editor-tabs.png`、`docs/editor-tabs-modified.png` |
 | 文件树侧栏（打开文件夹、展开/折叠、点击打开） | ✅ | `docs/editor-tree.png` |
@@ -73,6 +73,8 @@ top（WSL）：Windows 原生 top 在 ConPTY 下不可用，用一键脚本导�
 powershell -ExecutionPolicy Bypass -File scripts\import-wsl-alpine.ps1
 # 然后在 MyNova 终端执行：wsl -d Alpine -- top
 ```
+
+启动时会做自检并打印一行 `🧪 自检: WSL Alpine 可用/不可用`（可用 `MYNOVA_WSL_DISTRO` 改发行版名）。
 
 版本控制：`git init` 已完成，提交历史见 `git log`。
 
@@ -183,7 +185,7 @@ crates/
 
 - 语法高亮只支持 Python，且是**行级**：跨行三引号字符串不会整体着色；
   没有语义分析，函数/变量名颜色是启发式的
-- 查找不支持正则、区分大小写、全词匹配；替换支持单次与全部，无"确认替换"对话框
+- 替换确认是键盘模态框：Tab/←/→ 切换按钮，Enter 确认；不支持鼠标点按钮
 - 没有文件树的新建/重命名/删除/刷新，侧栏不能拖动调宽；没有标签拖拽重排、没有关闭按钮
 - 项目搜索只搜常见文本扩展名、最多 200 条命中、不支持正则/大小写/全词；结果列表不显示上下文
 - 侧栏文件树最多 2000 行，超出的条目不会显示
@@ -229,8 +231,9 @@ crates/
   MyNova 终端执行 `wsl -d Alpine -- top`，CPU/负载/进程表正常刷新（`docs/editor-top.png`）
 - 替换：`foo bar foo` → Ctrl+H → 查找 foo → Tab → 替换 X → Enter → 保存为
   `X bar foo`；Ctrl+Enter → 保存为 `X bar X`（磁盘证据）
-- 替换确认：Ctrl+Enter 先显示"确认全部替换 2 处？"，Esc 取消后文件仍为 `foo bar foo`；
-  再 Ctrl+Enter + Enter 确认后保存为 `X bar X`（`docs/editor-replace-confirm.png`）
+- 替换确认：Ctrl+Enter 弹出居中模态框（背景压暗，确认/取消两个按钮）；
+  Tab/←/→ 切换，Enter 执行，Esc 取消。取消后文件仍为 `foo bar foo`，
+  确认后保存为 `X bar X`（`docs/editor-replace-modal.png`）
 - 跨回看选中：`absolute_text((0,0),(1,5))` 取到 `line-0\nline-1`（历史+当前屏）；
   鼠标上报：1000/1002/1003/1006 解析与 X10/SGR 编码有单测
 - 没有自动保存 / 崩溃恢复；没有多窗口

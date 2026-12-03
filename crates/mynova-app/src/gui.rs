@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use anyhow::Result;
 use mynova_core::{Editor, Theme};
 use mynova_gpu::{
-    CompletionView, ContextMenuView, Frame, HScrollbar, LineItem, PanelLine, PanelView,
-    Renderer, SidebarRow, SidebarView, Span, TerminalView, PANEL_HEIGHT, PANEL_LINE_HEIGHT,
+    CompletionView, ContextMenuView, Frame, HScrollbar, LineItem, ModalView, PanelLine,
+    PanelView, Renderer, SidebarRow, SidebarView, Span, TerminalView, PANEL_HEIGHT, PANEL_LINE_HEIGHT,
     PANEL_TITLE_HEIGHT, SIDEBAR_ROWS_TOP,
     STATUS_BAR_HEIGHT, TAB_START_X, TAB_WIDTH, TOP_BAR_HEIGHT, TREE_ROW_HEIGHT,
 };
@@ -196,6 +196,7 @@ pub struct GuiApp {
     pub replace_focus: bool,
     pub replace_active: bool,
     pub replace_confirm: bool,
+    pub confirm_selected: usize,
 }
 
 impl GuiApp {
@@ -242,6 +243,7 @@ impl GuiApp {
             replace_focus: false,
             replace_active: false,
             replace_confirm: false,
+            confirm_selected: 0,
         }
     }
 
@@ -1145,6 +1147,7 @@ impl GuiApp {
             return;
         }
         self.replace_confirm = true;
+        self.confirm_selected = 0;
         self.show_status(&format!("确认全部替换 {count} 处？Enter 确认 / Esc 取消"));
         self.window.request_redraw();
     }
@@ -1514,8 +1517,21 @@ impl GuiApp {
         if self.editor.is_find_mode {
             if self.replace_confirm {
                 match &key_event.logical_key {
+                    Key::Named(NamedKey::ArrowLeft)
+                    | Key::Named(NamedKey::ArrowRight)
+                    | Key::Named(NamedKey::Tab) => {
+                        self.confirm_selected = if self.confirm_selected == 0 { 1 } else { 0 };
+                        self.window.request_redraw();
+                        return true;
+                    }
                     Key::Named(NamedKey::Enter) => {
-                        self.replace_all();
+                        if self.confirm_selected == 0 {
+                            self.replace_all();
+                        } else {
+                            self.replace_confirm = false;
+                            self.show_status("已取消全部替换");
+                            self.window.request_redraw();
+                        }
                         return true;
                     }
                     Key::Named(NamedKey::Escape) => {
@@ -2601,6 +2617,25 @@ impl GuiApp {
             None
         };
 
+        let modal_view = if self.replace_confirm {
+            Some(ModalView {
+                title: "全部替换".to_string(),
+                message: format!(
+                    "确认将 {} 处 \"{}\" 替换为 \"{}\" ？",
+                    self.editor.find_results.len(),
+                    self.editor.find_query,
+                    self.replace_query
+                ),
+                buttons: vec!["确认".to_string(), "取消".to_string()],
+                selected: self.confirm_selected,
+                bg: self.theme.gutter_bg,
+                fg: self.theme.fg,
+                selected_bg: self.theme.selection,
+            })
+        } else {
+            None
+        };
+
         let context_view = self.context_menu.as_ref().map(|menu| ContextMenuView {
             items: CONTEXT_ITEMS.iter().map(|item| item.to_string()).collect(),
             selected: menu.selected,
@@ -2654,6 +2689,7 @@ impl GuiApp {
                 },
             ),
             terminal: terminal_view,
+            modal: modal_view,
             status,
             total_lines: total,
             lines,

@@ -142,10 +142,20 @@ pub struct ContextMenuView {
     pub selected_bg: [u8; 3],
 }
 
+/// 模态确认框（替换全部等高风险操作）。
+pub struct ModalView {
+    pub title: String,
+    pub message: String,
+    pub buttons: Vec<String>,
+    pub selected: usize,
+    pub bg: [u8; 3],
+    pub fg: [u8; 3],
+    pub selected_bg: [u8; 3],
+}
+
 /// 水平滚动条几何（由 GUI 计算，渲染器只负责画）。
 #[derive(Clone, Copy, Debug)]
-pub struct HScrollbar {
-    pub track_x: f32,
+pub struct HScrollbar {    pub track_x: f32,
     pub track_w: f32,
     pub thumb_x: f32,
     pub thumb_w: f32,
@@ -207,6 +217,7 @@ pub struct Frame {
     pub context_menu: Option<ContextMenuView>,
     pub h_scrollbar: Option<HScrollbar>,
     pub terminal: Option<TerminalView>,
+    pub modal: Option<ModalView>,
     pub status: String,
     pub total_lines: usize,
     pub lines: Vec<LineItem>,
@@ -1301,6 +1312,87 @@ impl Renderer {
                     self.color(menu.fg, 1.0),
                     &mut vertices,
                 );
+            }
+        }
+
+        if let Some(modal) = &frame.modal {
+            // 背景压暗
+            self.push_rect(
+                0.0,
+                0.0,
+                width,
+                height,
+                self.color([0, 0, 0], 0.45),
+                &mut vertices,
+            );
+            let box_w = 460.0f32.min(width - 60.0);
+            let box_h = 160.0f32;
+            let box_x = (width - box_w) / 2.0;
+            let box_y = (height - box_h) / 2.0;
+            self.push_rect(
+                box_x,
+                box_y,
+                box_w,
+                box_h,
+                self.color(modal.bg, 1.0),
+                &mut vertices,
+            );
+            self.push_rect(
+                box_x,
+                box_y,
+                box_w,
+                1.0,
+                self.color(dim(modal.fg), 1.0),
+                &mut vertices,
+            );
+            self.push_text(
+                &modal.title,
+                box_x + 16.0,
+                box_y + 24.0,
+                SMALL_PX,
+                self.color(modal.fg, 1.0),
+                &mut vertices,
+            );
+            self.push_text(
+                &modal.message,
+                box_x + 16.0,
+                box_y + 58.0,
+                SMALL_PX,
+                self.color(dim(modal.fg), 1.0),
+                &mut vertices,
+            );
+            let mut button_x = box_x + 16.0;
+            for (index, label) in modal.buttons.iter().enumerate() {
+                let button_w = 96.0;
+                let button_y = box_y + box_h - 44.0;
+                if modal.selected == index {
+                    self.push_rect(
+                        button_x,
+                        button_y,
+                        button_w,
+                        28.0,
+                        self.color(modal.selected_bg, 0.8),
+                        &mut vertices,
+                    );
+                } else {
+                    self.push_rect(
+                        button_x,
+                        button_y,
+                        button_w,
+                        28.0,
+                        self.color(dim(modal.fg), 0.25),
+                        &mut vertices,
+                    );
+                }
+                self.push_text(
+                    label,
+                    button_x + 16.0,
+                    button_y + 20.0,
+                    SMALL_PX,
+                    self.color(modal.fg, 1.0),
+                    &mut vertices,
+                );
+                button_x += button_w + 16.0;
             }
         }
 

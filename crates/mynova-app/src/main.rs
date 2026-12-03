@@ -16,8 +16,7 @@ use mynova_gpu::Renderer;
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalPosition, LogicalSize},
-    event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     window::{Window, WindowId},
 };
 
@@ -203,13 +202,45 @@ fn preferred_window_size(event_loop: &ActiveEventLoop) -> LogicalSize<f32> {
     LogicalSize::new(1200.0, 800.0)
 }
 
+/// 启动自检：WSL 发行版是否可用（top 依赖它）。最多等 2 秒。
+fn check_wsl_top() -> (bool, String) {
+    let distro = std::env::var("MYNOVA_WSL_DISTRO").unwrap_or_else(|_| "Alpine".to_string());
+    let mut child = match std::process::Command::new("wsl")
+        .args(["-d", &distro, "--", "true"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(_) => return (false, distro),
+    };
+    for _ in 0..20 {
+        match child.try_wait() {
+            Ok(Some(status)) => return (status.success(), distro),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
+            Err(_) => break,
+        }
+    }
+    let _ = child.kill();
+    (false, distro)
+}
+
 fn main() -> Result<()> {
     println!("🚀 MyNova 编辑器启动...");
+    let (wsl_ok, wsl_distro) = check_wsl_top();
+    if wsl_ok {
+        eprintln!("🧪 自检: WSL {wsl_distro} 可用（终端里可用 wsl -d {wsl_distro} -- top）");
+    } else {
+        eprintln!(
+            "🧪 自检: WSL {wsl_distro} 不可用（top 需要先运行 scripts/import-wsl-alpine.ps1）"
+        );
+    }
     println!("💡 快捷键:");
     println!("  Ctrl+N 新建  Ctrl+O 打开  Ctrl+S 保存");
     println!("  Ctrl+Z 撤销  Ctrl+Shift+Z / Ctrl+Y 重做");
     println!("  Ctrl+C 复制  Ctrl+V 粘贴  Ctrl+X 剪切  Ctrl+A 全选");
     println!("  Ctrl+F 查找  Ctrl+G 下一个  Ctrl+D 删除行  Ctrl+T 主题");
+    println!("  Ctrl+H 查找替换（Tab 切字段，Ctrl+Enter 确认全部）");
 
     let event_loop = EventLoop::new().context("创建事件循环失败")?;
     event_loop.set_control_flow(ControlFlow::Wait);
