@@ -48,6 +48,30 @@ criterion_group!(
     bench_search,
     bench_insert,
     bench_undo_snapshot,
-    bench_line_lookup
+    bench_line_lookup,
+    bench_terminal_rows_clone
 );
 criterion_main!(benches);
+
+type Row = Vec<(String, [u8; 3], Option<[u8; 3]>)>;
+
+fn rows() -> Vec<Row> {
+    (0..9)
+        .map(|_| {
+            (0..120)
+                .map(|col| (format!("{col:02}"), [220, 220, 220], None))
+                .collect()
+        })
+        .collect()
+}
+
+fn bench_terminal_rows_clone(c: &mut Criterion) {
+    let base = rows();
+    c.bench_function("terminal/rows-vec-clone-9x120", |b| {
+        b.iter(|| black_box(base.clone()))
+    });
+    let shared: std::sync::Arc<[Row]> = base.into();
+    c.bench_function("terminal/rows-arc-clone-9x120", |b| {
+        b.iter(|| black_box(shared.clone()))
+    });
+}
