@@ -274,6 +274,7 @@ pub struct Renderer {
     glyphs: HashMap<(char, u8), Glyph>,
     white_uv: [f32; 2],
     font: Font,
+    fallback: Option<Font>,
     size: PhysicalSize<u32>,
 }
 
@@ -317,6 +318,7 @@ impl Renderer {
         surface.configure(&device, &config);
 
         let font = load_font()?;
+        let fallback = load_fallback_font();
 
         let atlas = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Glyph Atlas"),
@@ -442,6 +444,7 @@ impl Renderer {
             glyphs: HashMap::new(),
             white_uv: [1.0 / ATLAS_SIZE as f32, 1.0 / ATLAS_SIZE as f32],
             font,
+            fallback,
             size: PhysicalSize::new(width, height),
         })
     }
@@ -568,7 +571,14 @@ impl Renderer {
             return Some(*glyph);
         }
 
-        let (metrics, bitmap) = self.font.rasterize(ch, px as f32);
+        let (metrics, bitmap) = if self.font.lookup_glyph_index(ch) == 0 {
+            match &self.fallback {
+                Some(fallback) => fallback.rasterize(ch, px as f32),
+                None => self.font.rasterize(ch, px as f32),
+            }
+        } else {
+            self.font.rasterize(ch, px as f32)
+        };
         let mut glyph = Glyph {
             x: 0,
             y: 0,
@@ -590,8 +600,13 @@ impl Renderer {
             self.row_height = 0;
         }
         if self.next_y + glyph.h + 1 > ATLAS_SIZE {
-            // 图集满：这帧先不画（不 panic），后续做 LRU 淘汰
-            return None;
+            // 图集满：清空后重新排版（LRU 的简化版），保证新字还能画出来
+            self.atlas_pixels.fill(0);
+            self.glyphs.clear();
+            self.next_x = 4;
+            self.next_y = 0;
+            self.row_height = 0;
+            self.upload_atlas();
         }
 
         let (gx, gy) = (self.next_x, self.next_y);
@@ -1596,8 +1611,7 @@ fn srgb_to_linear(value: u8) -> f32 {
     }
 }
 
-fn load_font() -> Result<Font> {
-    let candidates = [
+fn load_font() -> Result<Font> {    let candidates = [
         "C:\\Windows\\Fonts\\simhei.ttf",
         "C:\\Windows\\Fonts\\msyh.ttc",
         "C:\\Windows\\Fonts\\msyhbd.ttc",
@@ -1618,6 +1632,22 @@ fn load_font() -> Result<Font> {
     Err(anyhow!(
         "找不到可用字体（尝试了系统字体与 fonts/ 目录），无法绘制文本"
     ))
+}
+
+fn load_fallback_font() -> Option<Font> {
+    let candidates = [
+        "C:\\Windows\\Fonts\\seguisym.ttf",
+        "C:\\Windows\\Fonts\\seguiemj.ttf",
+        "C:\\Windows\\Fonts\\segoeui.ttf",
+    ];
+    for path in candidates {
+        if let Ok(data) = std::fs::read(path) {
+            if let Ok(font) = Font::from_bytes(data, FontSettings::default()) {
+                return Some(font);
+            }
+        }
+    }
+    None
 }
 
 const SHADER: &str = r#"
