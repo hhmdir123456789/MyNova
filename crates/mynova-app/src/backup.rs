@@ -71,6 +71,35 @@ pub fn list() -> Vec<PathBuf> {
     files.into_iter().map(|(_, path)| path).collect()
 }
 
+/// 备份条目：.bak 与 .meta.json 配对后的信息。
+#[derive(Clone, Debug)]
+pub struct BackupEntry {
+    pub bak: PathBuf,
+    pub original: Option<PathBuf>,
+    pub name: String,
+    pub saved_at: u64,
+}
+
+/// 枚举所有带 meta 的备份，按 saved_at 从新到旧。
+pub fn list_meta() -> Vec<BackupEntry> {
+    let mut entries: Vec<BackupEntry> = list()
+        .into_iter()
+        .filter_map(|bak| {
+            let meta_path = bak.with_extension("meta.json");
+            let text = std::fs::read_to_string(&meta_path).ok()?;
+            let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+            Some(BackupEntry {
+                bak,
+                original: value["original"].as_str().map(PathBuf::from),
+                name: value["name"].as_str().unwrap_or("未命名").to_string(),
+                saved_at: value["saved_at"].as_u64().unwrap_or(0),
+            })
+        })
+        .collect();
+    entries.sort_by(|a, b| b.saved_at.cmp(&a.saved_at));
+    entries
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,6 +129,11 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(metas[0].path()).unwrap()).unwrap();
         assert_eq!(meta["name"], "a.py");
         assert!(meta["original"].as_str().unwrap().contains("a.py"));
+        let entries = list_meta();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "a.py");
+        assert!(entries[0].original.is_some());
+        assert!(entries[0].saved_at > 0);
         std::env::remove_var("MYNOVA_BACKUP_DIR");
         let _ = std::fs::remove_dir_all(&dir);
     }
