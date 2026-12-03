@@ -1,7 +1,6 @@
 //! GUI 应用主模块 —— 编辑器窗口与按键处理
 
 use std::collections::HashSet;
-use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
