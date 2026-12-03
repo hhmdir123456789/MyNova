@@ -30,7 +30,11 @@ struct MyApp {
 
 impl MyApp {
     fn create(event_loop: &ActiveEventLoop) -> Result<GuiApp> {
-        let size = preferred_window_size(event_loop);
+        let session = settings::load();
+        let size = session
+            .window_size()
+            .map(|(width, height)| LogicalSize::new(width, height))
+            .unwrap_or_else(|| preferred_window_size(event_loop));
         let attributes = Window::default_attributes()
             .with_title("MyNova 编辑器")
             .with_inner_size(size)

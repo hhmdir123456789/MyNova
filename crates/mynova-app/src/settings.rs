@@ -21,7 +21,7 @@ impl Default for Session {
     }
 }
 
-pub fn path() -> PathBuf {
+impl Session {`r`n    pub fn window_size(&self) -> Option<(f32, f32)> {`r`n        if self.width > 200.0 && self.height > 100.0 {`r`n            Some((self.width, self.height))`r`n        } else {`r`n            None`r`n        }`r`n    }`r`n}`r`n`r`npub fn path() -> PathBuf {
     if let Ok(custom) = std::env::var("MYNOVA_SETTINGS") {
         return PathBuf::from(custom);
     }
@@ -80,7 +80,7 @@ pub fn save_to(path: &Path, session: &Session) -> std::io::Result<()> {
         .iter()
         .map(|path| path.to_string_lossy().to_string())
         .collect();
-    let value = json!({ "dark": session.dark, "tabs": tabs, "recent": recent });
+    let value = json!({ "dark": session.dark, "tabs": tabs, "recent": recent, "width": session.width, "height": session.height });
     std::fs::write(path, serde_json::to_string_pretty(&value).unwrap_or_default())
 }
 
