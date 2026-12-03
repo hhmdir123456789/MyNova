@@ -151,6 +151,14 @@ impl PtyTerminal {
             .unwrap_or(0)
     }
 
+    /// 当前屏幕网格 (rows, cols)。
+    pub fn screen_size(&self) -> (usize, usize) {
+        self.screen
+            .lock()
+            .map(|screen| (screen.rows, screen.cols))
+            .unwrap_or((0, 0))
+    }
+
     /// 按面板尺寸调整 PTY 与屏幕网格。
     pub fn resize(&self, rows: usize, cols: usize) {
         let rows = rows.max(2);
@@ -182,5 +190,40 @@ impl Drop for PtyTerminal {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod resize_tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// 由 MYNOVA_PTY_TEST=1 触发：真实 PTY resize 后让 cmd 用 `mode con` 报尺寸。
+    #[test]
+    fn pty_resize_reaches_child() {
+        if std::env::var("MYNOVA_PTY_TEST").is_err() {
+            return;
+        }
+        let pty = PtyTerminal::spawn().expect("spawn pty");
+        std::thread::sleep(Duration::from_millis(600));
+        pty.resize(12, 90);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(pty.screen_size(), (12, 90));
+        pty.send("mode con\r");
+        let mut text = String::new();
+        for _ in 0..60 {
+            std::thread::sleep(Duration::from_millis(100));
+            text = pty
+                .snapshot(0)
+                .0
+                .iter()
+                .map(|row| row.iter().map(|(t, _, _)| t.as_str()).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n");
+            if text.contains("90") && text.contains("12") {
+                break;
+            }
+        }
+        assert!(text.contains("90") && text.contains("12"), "mode con 输出:\n{text}");
     }
 }
