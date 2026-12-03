@@ -152,6 +152,7 @@ impl PtyTerminal {
     }
 
     /// 当前屏幕网格 (rows, cols)。
+    #[allow(dead_code)]
     pub fn screen_size(&self) -> (usize, usize) {
         self.screen
             .lock()
