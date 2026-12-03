@@ -131,6 +131,7 @@ pub struct TerminalState {
     pub done: Arc<AtomicBool>,
     pub running: bool,
     pub pty: Option<crate::pty::PtyTerminal>,
+    pub scroll_back: usize,
 }
 
 impl TerminalState {
@@ -143,6 +144,7 @@ impl TerminalState {
             done: Arc::new(AtomicBool::new(true)),
             running: false,
             pty: None,
+            scroll_back: 0,
         }
     }
 }
@@ -1099,6 +1101,25 @@ impl GuiApp {
         // 终端输入
         if self.terminal.focused {
             if let Some(pty) = &self.terminal.pty {
+                // 回看：Shift+PageUp/PageDown（普通 PageUp 仍转发给程序）
+                if shift {
+                    match &key_event.logical_key {
+                        Key::Named(NamedKey::PageUp) => {
+                            self.terminal.scroll_back += crate::pty::PTY_ROWS;
+                            self.window.request_redraw();
+                            return true;
+                        }
+                        Key::Named(NamedKey::PageDown) => {
+                            self.terminal.scroll_back = self
+                                .terminal
+                                .scroll_back
+                                .saturating_sub(crate::pty::PTY_ROWS);
+                            self.window.request_redraw();
+                            return true;
+                        }
+                        _ => {}
+                    }
+                }
                 // raw 模式：直接转发按键，shell/全屏程序自己回显
                 let payload: Option<String> = match &key_event.logical_key {
                     Key::Character(c) if ctrl && c.eq_ignore_ascii_case("c") => {
@@ -1125,6 +1146,7 @@ impl GuiApp {
                     _ => None,
                 };
                 if let Some(payload) = payload {
+                    self.terminal.scroll_back = 0;
                     pty.send(&payload);
                 }
                 self.window.request_redraw();
@@ -2183,14 +2205,23 @@ impl GuiApp {
         };
 
         let terminal_view = if self.panel.visible && self.terminal.active {
-            self.terminal.pty.as_ref().map(|pty| {                let (rows, caret, bg) = pty.snapshot();
+            self.terminal.pty.as_ref().map(|pty| {
+                let (rows, caret, bg) = pty.snapshot(self.terminal.scroll_back);
+                let hint = if self.terminal.scroll_back > 0 {
+                    format!(
+                        "  回看 {} 行（Shift+PgDn 回到底部）",
+                        self.terminal.scroll_back
+                    )
+                } else {
+                    "  Shift+PgUp 回看".to_string()
+                };
                 TerminalView {
                     title: format!(
-                        "终端（PTY {}）  F6 退出焦点  Ctrl+` 关闭",
-                        pty.shell
+                        "终端（PTY {}）{}  F6 退出焦点  Ctrl+` 关闭",
+                        pty.shell, hint
                     ),
                     rows,
-                    caret: Some(caret),
+                    caret,
                     bg,
                     title_fg: self.theme.status_fg,
                     caret_color: self.theme.cursor,

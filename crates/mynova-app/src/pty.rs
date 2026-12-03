@@ -104,19 +104,17 @@ impl PtyTerminal {
 
     pub fn snapshot(
         &self,
+        offset: usize,
     ) -> (
         Vec<Vec<(String, [u8; 3], Option<[u8; 3]>)>>,
-        (usize, usize),
+        Option<(usize, usize)>,
         [u8; 3],
     ) {
         if let Ok(screen) = self.screen.lock() {
-            (
-                screen.lines(),
-                (screen.row, screen.col),
-                screen.background(),
-            )
+            let (rows, caret) = screen.view(offset, PTY_ROWS);
+            (rows, caret, screen.background())
         } else {
-            (Vec::new(), (0, 0), [36, 36, 36])
+            (Vec::new(), None, [36, 36, 36])
         }
     }
 

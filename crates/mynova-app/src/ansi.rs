@@ -39,7 +39,11 @@ pub struct Screen {
     state: State,
     /// 需要回写给程序端的序列（DSR/DA）。
     responses: Vec<String>,
+    /// 滚出屏幕顶部的历史行（最多 HISTORY_LIMIT 行）。
+    history: Vec<Vec<Cell>>,
 }
+
+const HISTORY_LIMIT: usize = 2000;
 
 #[derive(Clone)]
 enum State {
@@ -70,6 +74,7 @@ impl Screen {
             bg: None,
             state: State::Ground,
             responses: Vec::new(),
+            history: Vec::new(),
         }
     }
 
@@ -173,6 +178,16 @@ impl Screen {
             return;
         }
         for _ in 0..count.max(1) {
+            // 只有整屏滚动才记历史；区域滚动（如编辑器状态栏）不污染回看
+            if top == 0 {
+                let removed: Vec<Cell> = (0..self.cols)
+                    .map(|col| self.buffer.cells[col])
+                    .collect();
+                self.history.push(removed);
+                if self.history.len() > HISTORY_LIMIT {
+                    self.history.remove(0);
+                }
+            }
             for row in top..bottom {
                 for col in 0..self.cols {
                     self.buffer.cells[row * self.cols + col] =
@@ -369,35 +384,74 @@ impl Screen {
     }
 
     /// 每行的 (文本, 前景色, 背景色) 片段；宽字符的第二列被跳过。
+    #[allow(dead_code)]
     pub fn lines(&self) -> Vec<Vec<(String, [u8; 3], Option<[u8; 3]>)>> {
-        let mut lines = Vec::with_capacity(self.rows);
-        for row in 0..self.rows {
-            let mut spans: Vec<(String, [u8; 3], Option<[u8; 3]>)> = Vec::new();
-            for col in 0..self.cols {
-                let cell = self.buffer.cells[row * self.cols + col];
-                if cell.continuation {
+        (0..self.rows)
+            .map(|row| self.row_spans(row))
+            .collect()
+    }
+
+    fn row_spans(&self, row: usize) -> Vec<(String, [u8; 3], Option<[u8; 3]>)> {
+        let mut spans: Vec<(String, [u8; 3], Option<[u8; 3]>)> = Vec::new();
+        for col in 0..self.cols {
+            let cell = self.buffer.cells[row * self.cols + col];
+            if cell.continuation {
+                continue;
+            }
+            if let Some((text, fg, bg)) = spans.last_mut() {
+                if *fg == cell.fg && *bg == cell.bg {
+                    text.push(cell.ch);
                     continue;
                 }
-                if let Some((text, fg, bg)) = spans.last_mut() {
-                    if *fg == cell.fg && *bg == cell.bg {
-                        text.push(cell.ch);
-                        continue;
-                    }
-                }
-                spans.push((cell.ch.to_string(), cell.fg, cell.bg));
             }
-            while let Some((text, _, _)) = spans.last_mut() {
-                let trimmed = text.trim_end().len();
-                if trimmed == 0 {
-                    spans.pop();
-                } else {
-                    text.truncate(trimmed);
-                    break;
-                }
-            }
-            lines.push(spans);
+            spans.push((cell.ch.to_string(), cell.fg, cell.bg));
         }
-        lines
+        while let Some((text, _, _)) = spans.last_mut() {
+            let trimmed = text.trim_end().len();
+            if trimmed == 0 {
+                spans.pop();
+            } else {
+                text.truncate(trimmed);
+                break;
+            }
+        }
+        spans
+    }
+
+    /// 供回看使用的视口：`offset > 0` 表示从历史里往回看多少行。
+    /// 返回 (行片段, 光标)；回看时没有光标。
+    pub fn view(
+        &self,
+        offset: usize,
+        max_rows: usize,
+    ) -> (
+        Vec<Vec<(String, [u8; 3], Option<[u8; 3]>)>>,
+        Option<(usize, usize)>,
+    ) {
+        let max_rows = max_rows.max(1);
+        let mut combined: Vec<Vec<(String, [u8; 3], Option<[u8; 3]>)>> = self
+            .history
+            .iter()
+            .map(|cells| row_spans_from(cells))
+            .collect();
+        for row in 0..self.rows {
+            combined.push(self.row_spans(row));
+        }
+        if offset == 0 {
+            let start = combined.len().saturating_sub(max_rows);
+            return (
+                combined[start..].to_vec(),
+                Some((self.row.saturating_sub(start), self.col)),
+            );
+        }
+        let end = combined.len().saturating_sub(offset.min(combined.len()));
+        let start = end.saturating_sub(max_rows);
+        (combined[start..end.max(start)].to_vec(), None)
+    }
+
+    #[allow(dead_code)]
+    pub fn history_len(&self) -> usize {
+        self.history.len()
     }
 
     pub fn background(&self) -> [u8; 3] {
@@ -405,8 +459,7 @@ impl Screen {
     }
 }
 
-fn blank_cell() -> Cell {
-    Cell {
+fn blank_cell() -> Cell {    Cell {
         ch: ' ',
         fg: DEFAULT_FG,
         bg: None,
@@ -434,6 +487,32 @@ fn char_width(ch: char) -> usize {
     } else {
         1
     }
+}
+
+fn row_spans_from(cells: &[Cell]) -> Vec<(String, [u8; 3], Option<[u8; 3]>)> {
+    let mut spans: Vec<(String, [u8; 3], Option<[u8; 3]>)> = Vec::new();
+    for cell in cells {
+        if cell.continuation {
+            continue;
+        }
+        if let Some((text, fg, bg)) = spans.last_mut() {
+            if *fg == cell.fg && *bg == cell.bg {
+                text.push(cell.ch);
+                continue;
+            }
+        }
+        spans.push((cell.ch.to_string(), cell.fg, cell.bg));
+    }
+    while let Some((text, _, _)) = spans.last_mut() {
+        let trimmed = text.trim_end().len();
+        if trimmed == 0 {
+            spans.pop();
+        } else {
+            text.truncate(trimmed);
+            break;
+        }
+    }
+    spans
 }
 
 fn is_csi_final(ch: char) -> bool {
@@ -557,6 +636,21 @@ mod tests {
         assert_eq!(screen.take_responses(), vec!["\u{1b}[3;4R"]);
         screen.feed("\x1b[c");
         assert_eq!(screen.take_responses(), vec!["\u{1b}[?1;2c"]);
+    }
+
+    #[test]
+    fn scrollback_keeps_old_lines_and_view_moves_back() {
+        let mut screen = Screen::new(3, 20);
+        for index in 0..12 {
+            screen.feed(&format!("line-{index}\r\n"));
+        }
+        assert_eq!(screen.history_len(), 10);
+        let (live, caret) = screen.view(0, 3);
+        assert!(caret.is_some());
+        assert_eq!(live[1][0].0, "line-11");
+        let (older, caret) = screen.view(3, 3);
+        assert!(caret.is_none());
+        assert_eq!(older[0][0].0, "line-7");
     }
 
     #[test]

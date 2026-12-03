@@ -31,6 +31,7 @@
 | 双击选词 / 三击选行 / 右键菜单（复制/剪切/粘贴/全选） | ✅ | `docs/editor-triple-click.png`、`docs/editor-context-menu.png` |
 | **ANSI 终端**（网格、前景/背景色、备用屏 1049、区域滚动、宽字符两列） | ✅ | `docs/editor-ansi-colors.png`、`docs/editor-ansi.png` |
 | **全屏 TUI 实测**：Git 自带 vim 9.1 在 PTY 里正常显示/编辑/保存 | ✅ | `docs/editor-vim.png` |
+| 终端历史回看（Shift+PgUp/PgDn，2000 行） | ✅ | `docs/editor-scrollback.png` |
 | 水平滚动条（可拖动） | ✅ | `docs/editor-hscrollbar.png` |
 | 侧栏拖宽（分隔线拖动） | ✅ | 代码 + `clamp_sidebar_width` 单测 |
 | **真实 pyright 联调**（诊断/定义/补全） | ✅ | `docs/editor-pyright.png`、`docs/editor-pyright-def.png` |
@@ -82,6 +83,7 @@ LSP：安装 `pyright`（`npm i -g pyright`）或 `pylsp`（`pip install python-
 | F12 | LSP 跳转到定义 |
 | Ctrl+Space | LSP 补全弹层（↑↓ 选择，Enter/Tab 插入，Esc 关闭） |
 | F6 | 终端面板聚焦 / 退出（PTY shell，Enter 执行命令） |
+| Shift+PgUp / PgDn | 终端回看历史 / 回到最新输出 |
 | Shift + 滚轮 | 横向滚动长行 |
 | Ctrl+` | 显示 / 隐藏底部输出面板 |
 | Ctrl+D | 删除当前行 |
@@ -91,7 +93,7 @@ LSP：安装 `pyright`（`npm i -g pyright`）或 `pylsp`（`pip install python-
 
 ## 端到端验证记录（2026-12-04）
 
-- `cargo test --workspace` → **99 passed, 0 failed**（core 41 + editor 9 + app 49，其余 crate 0）
+- `cargo test --workspace` → **100 passed, 0 failed**（core 41 + editor 9 + app 50，其余 crate 0）
 - 启动窗口后键入 `abc`，Ctrl+S → 磁盘文件出现 `abc`
 - 键入 `abc`，Ctrl+Z，Ctrl+S → 磁盘文件回到原文，没有 `abc`
 - 打开 120 行文件，连按 3 次 PageDown → 窗口显示 `LINE 051`–`LINE 076`
@@ -190,7 +192,7 @@ crates/
 - ANSI 终端支持字符网格、SGR 前景/背景色、光标上下左右/H/f、清屏/清行、
   滚动区域（DECSTBM `r`、`S`/`T`）、备用屏（1049/1047/47）、宽字符双列；
   不支持鼠标上报、组合字符/Emoji 宽度是近似值；终端固定 9×120（按面板高度），
-  没有历史回看
+  历史回看最多 2000 行
 - 水平滚动条可点击/拖动；侧栏拖宽范围 170–420px，没有双击复位
 - 真实 pyright 是本地 `npm install` 的 Node 版，未随项目分发；用户需自行安装
 - Windows 上没有可用的 `top`（Git 不带、WSL 无安装发行版）；全屏验证用 vim 完成
@@ -204,6 +206,8 @@ crates/
 - vim 实测：`"C:\Program Files\Git\usr\bin\vim.exe" vim_test.txt` → 文件内容、`~` 行、
   状态行、命令行全部可见；`iVIM-OK ` + `:wq` 保存后磁盘内容变化
   （`docs/editor-vim.png`）；插入列位置是 viminfo 恢复上次光标，不是终端错位
+- 回看：`scroll_demo.py` 输出 25 行后 Shift+PgUp 两次 → 标题显示"回看 18 行"，
+  面板显示 `scroll-line-00..08`（`docs/editor-scrollback.png`）；Shift+PgDn 回到底部
 - 没有自动保存 / 崩溃恢复；没有多窗口
 - 从未做过性能测量：旧文案里的"10 万行 120 FPS / 45 MB 空载"不可引用
 
