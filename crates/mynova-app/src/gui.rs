@@ -343,6 +343,22 @@ impl GuiApp {
             "诊断" => self.toggle_diagnostics(),
             "关闭标签" => self.close_tab(),
             "关于 MyNova" => self.show_status("MyNova 0.6.0 · Rust 单文件编辑器原型"),
+            "与磁盘比较" => {
+                if let Some(path) = self.editor.file_path.clone() {
+                    match std::fs::read_to_string(&path) {
+                        Ok(disk) => {
+                            let lines = mynova_core::diff_lines(&disk, self.editor.rope.as_str());
+                            let added = lines.iter().filter(|line| line.kind == mynova_core::DiffKind::Insert).count();
+                            let removed = lines.iter().filter(|line| line.kind == mynova_core::DiffKind::Delete).count();
+                            let equal = lines.iter().filter(|line| line.kind == mynova_core::DiffKind::Equal).count();
+                            self.show_status(&format!("与磁盘比较：+{added} -{removed}（相同 {equal} 行）"));
+                        }
+                        Err(err) => self.show_status(&format!("读取磁盘失败: {err}")),
+                    }
+                } else {
+                    self.show_status("当前文件还没有路径");
+                }
+            }
             _ => {}
         }
         self.palette = None;
@@ -4045,6 +4061,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "诊断",
     "关闭标签",
     "关于 MyNova",
+    "与磁盘比较",
 ];
 
 fn palette_commands(query: &str) -> Vec<&'static str> {
