@@ -67,8 +67,7 @@ impl Screen {
             cols,
             buffer: Buffer {
                 cells: vec![blank_cell(); rows * cols],
-                version: 0,
-            row: 0,
+                row: 0,
                 col: 0,
                 scroll_top: 0,
                 scroll_bottom: rows - 1,
