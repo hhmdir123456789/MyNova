@@ -1,14 +1,16 @@
-//! 会话持久化：主题、打开的文件、最近文件。窗口尺寸暂不恢复。
+//! 会话持久化：主题、打开的文件、最近文件、窗口尺寸。
 
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Session {
     pub dark: bool,
     pub tabs: Vec<PathBuf>,
     pub recent: Vec<PathBuf>,
+    pub width: f32,
+    pub height: f32,
 }
 
 impl Default for Session {
@@ -17,11 +19,23 @@ impl Default for Session {
             dark: true,
             tabs: Vec::new(),
             recent: Vec::new(),
+            width: 0.0,
+            height: 0.0,
         }
     }
 }
 
-impl Session {`r`n    pub fn window_size(&self) -> Option<(f32, f32)> {`r`n        if self.width > 200.0 && self.height > 100.0 {`r`n            Some((self.width, self.height))`r`n        } else {`r`n            None`r`n        }`r`n    }`r`n}`r`n`r`npub fn path() -> PathBuf {
+impl Session {
+    pub fn window_size(&self) -> Option<(f32, f32)> {
+        if self.width > 200.0 && self.height > 100.0 {
+            Some((self.width, self.height))
+        } else {
+            None
+        }
+    }
+}
+
+pub fn path() -> PathBuf {
     if let Ok(custom) = std::env::var("MYNOVA_SETTINGS") {
         return PathBuf::from(custom);
     }
@@ -63,6 +77,8 @@ pub fn load_from(path: &Path) -> Session {
         dark: value["dark"].as_bool().unwrap_or(true),
         tabs: strings("tabs"),
         recent: strings("recent"),
+        width: value["width"].as_f64().unwrap_or(0.0) as f32,
+        height: value["height"].as_f64().unwrap_or(0.0) as f32,
     }
 }
 
@@ -80,7 +96,13 @@ pub fn save_to(path: &Path, session: &Session) -> std::io::Result<()> {
         .iter()
         .map(|path| path.to_string_lossy().to_string())
         .collect();
-    let value = json!({ "dark": session.dark, "tabs": tabs, "recent": recent, "width": session.width, "height": session.height });
+    let value = json!({
+        "dark": session.dark,
+        "tabs": tabs,
+        "recent": recent,
+        "width": session.width,
+        "height": session.height,
+    });
     std::fs::write(path, serde_json::to_string_pretty(&value).unwrap_or_default())
 }
 
@@ -97,6 +119,8 @@ mod tests {
             dark: false,
             tabs: vec![PathBuf::from("C:/a.py")],
             recent: vec![PathBuf::from("C:/b.py"), PathBuf::from("C:/c.py")],
+            width: 1200.0,
+            height: 800.0,
         };
         save_to(&path, &session).unwrap();
         assert_eq!(load_from(&path), session);

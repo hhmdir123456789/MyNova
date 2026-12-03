@@ -342,10 +342,14 @@ impl GuiApp {
                 }
             }
         }
+        let size = self.window.inner_size();
+        let scale = self.window.scale_factor() as f32;
         crate::settings::Session {
             dark: self.is_dark(),
             tabs,
             recent: self.recent.clone(),
+            width: size.width as f32 / scale,
+            height: size.height as f32 / scale,
         }
     }
 
