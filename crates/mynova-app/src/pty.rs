@@ -108,14 +108,36 @@ impl PtyTerminal {
     ) -> (
         Vec<Vec<(String, [u8; 3], Option<[u8; 3]>)>>,
         Option<(usize, usize)>,
+        usize,
         [u8; 3],
     ) {
         if let Ok(screen) = self.screen.lock() {
-            let (rows, caret) = screen.view(offset, PTY_ROWS);
-            (rows, caret, screen.background())
+            let (rows, caret, start_abs) = screen.view(offset, PTY_ROWS);
+            (rows, caret, start_abs, screen.background())
         } else {
-            (Vec::new(), None, [36, 36, 36])
+            (Vec::new(), None, 0, [36, 36, 36])
         }
+    }
+
+    pub fn absolute_text(&self, start: (usize, usize), end: (usize, usize)) -> String {
+        self.screen
+            .lock()
+            .map(|screen| screen.absolute_text(start, end))
+            .unwrap_or_default()
+    }
+
+    pub fn mouse_mode(&self) -> u16 {
+        self.screen
+            .lock()
+            .map(|screen| screen.mouse_mode())
+            .unwrap_or(0)
+    }
+
+    pub fn encode_mouse(&self, button: u8, x: usize, y: usize, release: bool) -> String {
+        self.screen
+            .lock()
+            .map(|screen| screen.encode_mouse(button, x, y, release))
+            .unwrap_or_default()
     }
 
     pub fn alive(&self) -> bool {

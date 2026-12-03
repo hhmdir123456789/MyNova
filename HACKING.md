@@ -231,6 +231,11 @@ Windows 125% 缩放下，逻辑尺寸会被放大 1.25 倍。窗口开得太大�
   `selection_text()` 负责按字符列切片（单测覆盖跨行/越界），Ctrl+C 有选区时复制、
   无选区时仍发 `\x03`。选区高亮按单元格绘制（含宽字符 advance）。
 - 滚轮：鼠标在终端面板内时滚轮改 `scroll_back`（每格 3 行），不到编辑器滚动。
+- 跨回看选中：选区存**绝对行**（history 起点为 0），`view()` 同时返回 `start_abs`；
+  渲染时把绝对行映射回视口并裁剪，复制用 `absolute_text()`，滚到历史里也能选中。
+- 鼠标上报：`?1000h/1002h/1003h` 设模式，`?1006h` 切 SGR 编码；`encode_mouse()`
+  输出 X10 或 `ESC[<b;x;yM/m`。鼠标事件优先于文本选中，模式为 0 时才拖选。
+- 未解决：MSYS2 的 `top` 在 ConPTY 里静默退出，WSL 在线安装网络超时；top 仍不可用。
 - 终端输入改为 raw：字符/空格/Enter/Backspace/Tab/Esc/方向键/Home/End/Delete/PageUp/Down
   直接发字节；Ctrl+C 发 `\x03`，F6 退出焦点。
 - 水平滚动条几何在 `h_scrollbar_geometry()`，拖动换算 `scroll_for_drag()` 有单测；

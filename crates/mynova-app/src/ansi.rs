@@ -41,6 +41,10 @@ pub struct Screen {
     responses: Vec<String>,
     /// 滚出屏幕顶部的历史行（最多 HISTORY_LIMIT 行）。
     history: Vec<Vec<Cell>>,
+    /// 鼠标上报模式：0=关，1000=点击，1002=拖拽，1003=移动。
+    mouse_mode: u16,
+    /// 1006：SGR 扩展鼠标坐标。
+    sgr_mouse: bool,
 }
 
 const HISTORY_LIMIT: usize = 2000;
@@ -75,6 +79,8 @@ impl Screen {
             state: State::Ground,
             responses: Vec::new(),
             history: Vec::new(),
+            mouse_mode: 0,
+            sgr_mouse: false,
         }
     }
 
@@ -232,13 +238,19 @@ impl Screen {
         if private {
             match final_byte {
                 'h' => {
-                    if matches!(first, 1049 | 1047 | 47) {
-                        self.enter_alt_screen();
+                    match first {
+                        1000 | 1002 | 1003 => self.mouse_mode = first as u16,
+                        1006 => self.sgr_mouse = true,
+                        1049 | 1047 | 47 => self.enter_alt_screen(),
+                        _ => {}
                     }
                 }
                 'l' => {
-                    if matches!(first, 1049 | 1047 | 47) {
-                        self.leave_alt_screen();
+                    match first {
+                        1000 | 1002 | 1003 => self.mouse_mode = 0,
+                        1006 => self.sgr_mouse = false,
+                        1049 | 1047 | 47 => self.leave_alt_screen(),
+                        _ => {}
                     }
                 }
                 _ => {}
@@ -427,6 +439,7 @@ impl Screen {
     ) -> (
         Vec<Vec<(String, [u8; 3], Option<[u8; 3]>)>>,
         Option<(usize, usize)>,
+        usize,
     ) {
         let max_rows = max_rows.max(1);
         let mut combined: Vec<Vec<(String, [u8; 3], Option<[u8; 3]>)>> = self
@@ -442,16 +455,64 @@ impl Screen {
             return (
                 combined[start..].to_vec(),
                 Some((self.row.saturating_sub(start), self.col)),
+                start,
             );
         }
         let end = combined.len().saturating_sub(offset.min(combined.len()));
         let start = end.saturating_sub(max_rows);
-        (combined[start..end.max(start)].to_vec(), None)
+        (combined[start..end.max(start)].to_vec(), None, start)
+    }
+
+    pub fn history_len(&self) -> usize {
+        self.history.len()
+    }
+
+    pub fn mouse_mode(&self) -> u16 {
+        self.mouse_mode
     }
 
     #[allow(dead_code)]
-    pub fn history_len(&self) -> usize {
-        self.history.len()
+    pub fn sgr_mouse(&self) -> bool {
+        self.sgr_mouse
+    }
+
+    /// 编码鼠标事件（X10 或 SGR），坐标 0-based，输出 1-based。
+    pub fn encode_mouse(&self, button: u8, x: usize, y: usize, release: bool) -> String {
+        if self.sgr_mouse {
+            let letter = if release { 'm' } else { 'M' };
+            format!(
+                "\u{1b}[<{};{};{}{}",
+                button,
+                x + 1,
+                y + 1,
+                letter
+            )
+        } else {
+            let code = if release { 3 } else { button };
+            let bx = (32 + code as usize).min(255) as u8;
+            let by = (32 + x + 1).min(255) as u8;
+            let bz = (32 + y + 1).min(255) as u8;
+            let mut out = String::from("\u{1b}[M");
+            out.push(bx as char);
+            out.push(by as char);
+            out.push(bz as char);
+            out
+        }
+    }
+
+    /// 跨历史/当前屏的绝对选择文本；(行, 列) 的绝对行 = history.len() + 当前屏行。
+    pub fn absolute_text(&self, start: (usize, usize), end: (usize, usize)) -> String {
+        let mut lines: Vec<String> = self
+            .history
+            .iter()
+            .map(|cells| cells_text(cells))
+            .collect();
+        for row in 0..self.rows {
+            lines.push(cells_text(
+                &self.buffer.cells[row * self.cols..(row + 1) * self.cols],
+            ));
+        }
+        slice_selection(&lines, start, end)
     }
 
     pub fn background(&self) -> [u8; 3] {
@@ -517,6 +578,46 @@ fn row_spans_from(cells: &[Cell]) -> Vec<(String, [u8; 3], Option<[u8; 3]>)> {
 
 fn is_csi_final(ch: char) -> bool {
     ch.is_ascii_alphabetic() || ch == '@' || ch == '`' || ch == '~'
+}
+
+fn cells_text(cells: &[Cell]) -> String {
+    let mut text = String::new();
+    for cell in cells {
+        if !cell.continuation {
+            text.push(cell.ch);
+        }
+    }
+    text.trim_end().to_string()
+}
+
+fn slice_selection(
+    lines: &[String],
+    start: (usize, usize),
+    end: (usize, usize),
+) -> String {
+    if lines.is_empty() {
+        return String::new();
+    }
+    let (r0, c0) = start;
+    let (r1, c1) = end;
+    let last = r1.min(lines.len().saturating_sub(1));
+    let mut out = String::new();
+    for row in r0..=last {
+        let chars: Vec<char> = lines[row].chars().collect();
+        let begin = if row == r0 { c0.min(chars.len()) } else { 0 };
+        let finish = if row == r1 {
+            (c1 + 1).min(chars.len())
+        } else {
+            chars.len()
+        };
+        if finish > begin {
+            out.extend(&chars[begin..finish]);
+        }
+        if row < last {
+            out.push('\n');
+        }
+    }
+    out.trim_end_matches('\n').to_string()
 }
 
 fn basic_color(index: usize, bright: bool) -> [u8; 3] {
@@ -645,12 +746,45 @@ mod tests {
             screen.feed(&format!("line-{index}\r\n"));
         }
         assert_eq!(screen.history_len(), 10);
-        let (live, caret) = screen.view(0, 3);
+        let (live, caret, _) = screen.view(0, 3);
         assert!(caret.is_some());
         assert_eq!(live[1][0].0, "line-11");
-        let (older, caret) = screen.view(3, 3);
+        let (older, caret, _) = screen.view(3, 3);
         assert!(caret.is_none());
         assert_eq!(older[0][0].0, "line-7");
+    }
+
+    #[test]
+    fn mouse_modes_and_encoding() {
+        let mut screen = Screen::new(5, 10);
+        screen.feed("\x1b[?1000h\x1b[?1006h");
+        assert_eq!(screen.mouse_mode(), 1000);
+        assert_eq!(
+            screen.encode_mouse(0, 3, 2, false),
+            "\u{1b}[<0;4;3M"
+        );
+        assert_eq!(
+            screen.encode_mouse(0, 3, 2, true),
+            "\u{1b}[<0;4;3m"
+        );
+        screen.feed("\x1b[?1006l\x1b[?1002h");
+        assert_eq!(screen.mouse_mode(), 1002);
+        let x10 = screen.encode_mouse(0, 0, 0, false);
+        assert!(x10.starts_with("\u{1b}[M"));
+        screen.feed("\x1b[?1002l");
+        assert_eq!(screen.mouse_mode(), 0);
+    }
+
+    #[test]
+    fn absolute_text_spans_history() {
+        let mut screen = Screen::new(3, 20);
+        for index in 0..12 {
+            screen.feed(&format!("line-{index}\r\n"));
+        }
+        // 绝对行 0 是 history 最早的一行
+        assert_eq!(screen.absolute_text((0, 0), (1, 5)), "line-0\nline-1");
+        // 绝对行 10 对应当前屏 line-10
+        assert_eq!(screen.absolute_text((10, 0), (10, 6)), "line-10");
     }
 
     #[test]

@@ -33,6 +33,8 @@
 | **全屏 TUI 实测**：Git 自带 vim 9.1 在 PTY 里正常显示/编辑/保存 | ✅ | `docs/editor-vim.png` |
 | 终端历史回看（Shift+PgUp/PgDn，2000 行） | ✅ | `docs/editor-scrollback.png` |
 | 终端滚轮回看 + 拖选复制（Ctrl+C） | ✅ 基本 | `selection_text` 单测；鼠标路径未截图 |
+| 跨回看选中（绝对行坐标） | ✅ | `absolute_text` 单测 |
+| 鼠标上报（1000/1002/1003/1006） | ✅ 基本 | 编码/解析单测；未与真实 TUI 联调 |
 | 水平滚动条（可拖动） | ✅ | `docs/editor-hscrollbar.png` |
 | 侧栏拖宽（分隔线拖动） | ✅ | 代码 + `clamp_sidebar_width` 单测 |
 | **真实 pyright 联调**（诊断/定义/补全） | ✅ | `docs/editor-pyright.png`、`docs/editor-pyright-def.png` |
@@ -94,7 +96,7 @@ LSP：安装 `pyright`（`npm i -g pyright`）或 `pylsp`（`pip install python-
 
 ## 端到端验证记录（2026-12-04）
 
-- `cargo test --workspace` → **101 passed, 0 failed**（core 41 + editor 9 + app 51，其余 crate 0）
+- `cargo test --workspace` → **103 passed, 0 failed**（core 41 + editor 9 + app 53，其余 crate 0）
 - 启动窗口后键入 `abc`，Ctrl+S → 磁盘文件出现 `abc`
 - 键入 `abc`，Ctrl+Z，Ctrl+S → 磁盘文件回到原文，没有 `abc`
 - 打开 120 行文件，连按 3 次 PageDown → 窗口显示 `LINE 051`–`LINE 076`
@@ -192,8 +194,8 @@ crates/
 - 横向滚动靠光标跟随、Shift+滚轮或拖动正文底部滚动条；没有横向迷你地图
 - ANSI 终端支持字符网格、SGR 前景/背景色、光标上下左右/H/f、清屏/清行、
   滚动区域（DECSTBM `r`、`S`/`T`）、备用屏（1049/1047/47）、宽字符双列；
-  不支持鼠标上报、组合字符/Emoji 宽度是近似值；终端固定 9×120（按面板高度），
-  历史回看最多 2000 行
+  鼠标上报（1000/1002/1003/1006）已实现但未与真实 TUI 联调、组合字符/Emoji 宽度是近似值；
+  终端固定 9×120（按面板高度），历史回看最多 2000 行
 - 水平滚动条可点击/拖动；侧栏拖宽范围 170–420px，没有双击复位
 - 真实 pyright 是本地 `npm install` 的 Node 版，未随项目分发；用户需自行安装
 - `top` 尚未跑通：MSYS2 `procps-ng` 版在 MyNova 的 ConPTY 里静默退出；WSL 在线安装
@@ -213,7 +215,9 @@ crates/
 - 终端选中：`selection_text` 覆盖单行/跨行/越界截断 4 种情况；鼠标拖选与 Ctrl+C
   复制路径尚未截图验证（宿主窗口抢焦点）
 - top：MSYS2 `procps-ng 4.0.7` 已解包到 `top-pkg/bin`，`top --help` 可运行，
-  但在 MyNova 的 ConPTY 里执行后立即退出、无输出，**未跑通**
+  但在 MyNova 的 ConPTY 里执行后立即退出、无输出，**未跑通**（TERM=xterm、-d 1 都试过）
+- 跨回看选中：`absolute_text((0,0),(1,5))` 取到 `line-0\nline-1`（历史+当前屏）；
+  鼠标上报：1000/1002/1003/1006 解析与 X10/SGR 编码有单测
 - 没有自动保存 / 崩溃恢复；没有多窗口
 - 从未做过性能测量：旧文案里的"10 万行 120 FPS / 45 MB 空载"不可引用
 

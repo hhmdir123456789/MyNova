@@ -136,6 +136,7 @@ pub struct TerminalState {
     pub sel_anchor: Option<(usize, usize)>,
     pub selection: Option<((usize, usize), (usize, usize))>,
     pub dragging: bool,
+    pub mouse_button: u8,
 }
 
 impl TerminalState {
@@ -152,6 +153,7 @@ impl TerminalState {
             sel_anchor: None,
             selection: None,
             dragging: false,
+            mouse_button: 0,
         }
     }
 }
@@ -341,8 +343,22 @@ impl GuiApp {
             return true;
         }
 
-        // 终端面板：拖选文本
+        // 终端面板：鼠标上报优先，否则拖选文本
         if let Some(cell) = self.terminal_cell_at(x, y) {
+            if let Some((view_row, col)) = self.terminal_view_cell(x, y) {
+                let mode = self
+                    .terminal
+                    .pty
+                    .as_ref()
+                    .map(|pty| pty.mouse_mode())
+                    .unwrap_or(0);
+                if mode != 0 {
+                    self.terminal.mouse_button = 0;
+                    if self.send_terminal_mouse(view_row, col, 0, false) {
+                        return true;
+                    }
+                }
+            }
             self.terminal.sel_anchor = Some(cell);
             self.terminal.selection = Some((cell, cell));
             self.terminal.dragging = true;
@@ -550,9 +566,31 @@ impl GuiApp {
         self.h_scroll_drag = None;
         self.terminal.dragging = false;
         self.terminal.sel_anchor = None;
+        if self.terminal.mouse_button != 0 {
+            let (x, y) = self.cursor_pos;
+            if let Some((view_row, col)) = self.terminal_view_cell(x, y) {
+                let button = self.terminal.mouse_button;
+                self.send_terminal_mouse(view_row, col, button, true);
+            }
+            self.terminal.mouse_button = 0;
+        }
     }
 
     pub fn on_mouse_move(&mut self, x: f32, y: f32) {
+        if let Some((view_row, col)) = self.terminal_view_cell(x, y) {
+            let mode = self
+                .terminal
+                .pty
+                .as_ref()
+                .map(|pty| pty.mouse_mode())
+                .unwrap_or(0);
+            if mode == 1003 || (mode == 1002 && self.terminal.mouse_button != 0) {
+                let code = 32 + self.terminal.mouse_button;
+                if self.send_terminal_mouse(view_row, col, code, false) {
+                    return;
+                }
+            }
+        }
         if self.terminal.dragging {
             if let (Some(anchor), Some(cell)) =
                 (self.terminal.sel_anchor, self.terminal_cell_at(x, y))
@@ -597,8 +635,23 @@ impl GuiApp {
         if lines == 0.0 {
             return;
         }
-        // 终端面板：滚轮回看历史
-        if self.terminal_panel_hovered(300.0, self.content_bottom() + 40.0) {
+        // 终端面板：滚轮回看历史 / 鼠标上报
+        let (mx, my) = self.cursor_pos;
+        if self.terminal_panel_hovered(mx, my) {
+            if let Some((view_row, col)) = self.terminal_view_cell(mx, my) {
+                let mode = self
+                    .terminal
+                    .pty
+                    .as_ref()
+                    .map(|pty| pty.mouse_mode())
+                    .unwrap_or(0);
+                if mode != 0 {
+                    let code = if lines > 0.0 { 64 } else { 65 };
+                    if self.send_terminal_mouse(view_row, col, code, false) {
+                        return;
+                    }
+                }
+            }
             let history = self
                 .terminal
                 .pty
@@ -674,7 +727,7 @@ impl GuiApp {
         y >= top && y < bottom && x >= 0.0
     }
 
-    /// 终端面板内的 (视口行, 列)。
+    /// 终端面板内的 (绝对行, 列)。绝对行 = history 起点开始计数。
     fn terminal_cell_at(&mut self, x: f32, y: f32) -> Option<(usize, usize)> {
         if !self.terminal_panel_hovered(x, y) {
             return None;
@@ -685,28 +738,53 @@ impl GuiApp {
             return None;
         }
         let row = row as usize;
-        let rows_len = self.terminal.pty.as_ref()?.snapshot(self.terminal.scroll_back).0.len();
-        if row >= rows_len {
+        let (rows, _, start_abs, _) = self
+            .terminal
+            .pty
+            .as_ref()?
+            .snapshot(self.terminal.scroll_back);
+        if row >= rows.len() {
             return None;
         }
         let advance = self.renderer.measure_text(" ").max(1.0);
         let col = ((x - 10.0) / advance).floor().max(0.0) as usize;
-        Some((row, col))
+        Some((start_abs + row, col))
+    }
+
+    /// 鼠标上报：返回是否已把事件发给程序。
+    fn send_terminal_mouse(&mut self, view_row: usize, col: usize, button: u8, release: bool) -> bool {
+        let Some(pty) = self.terminal.pty.as_ref() else {
+            return false;
+        };
+        if pty.mouse_mode() == 0 {
+            return false;
+        }
+        let sequence = pty.encode_mouse(button, col, view_row, release);
+        pty.send(&sequence);
+        self.window.request_redraw();
+        true
+    }
+
+    fn terminal_view_cell(&mut self, x: f32, y: f32) -> Option<(usize, usize)> {
+        let (abs_row, col) = self.terminal_cell_at(x, y)?;
+        let (_, _, start_abs, _) = self
+            .terminal
+            .pty
+            .as_ref()?
+            .snapshot(self.terminal.scroll_back);
+        Some((abs_row.saturating_sub(start_abs), col))
     }
 
     fn copy_terminal_selection(&mut self) {
         let Some(((r0, c0), (r1, c1))) = self.terminal.selection else {
             return;
         };
-        let Some(pty) = self.terminal.pty.as_ref() else {
-            return;
-        };
-        let (rows, _, _) = pty.snapshot(self.terminal.scroll_back);
-        let lines: Vec<String> = rows
-            .iter()
-            .map(|row| row.iter().map(|(text, _, _)| text.as_str()).collect())
-            .collect();
-        let text = selection_text(&lines, (r0, c0), (r1, c1));
+        let text = self
+            .terminal
+            .pty
+            .as_ref()
+            .map(|pty| pty.absolute_text((r0, c0), (r1, c1)))
+            .unwrap_or_default();
         if text.is_empty() {
             self.show_status("没有选中文本");
             return;
@@ -2318,7 +2396,18 @@ impl GuiApp {
 
         let terminal_view = if self.panel.visible && self.terminal.active {
             self.terminal.pty.as_ref().map(|pty| {
-                let (rows, caret, bg) = pty.snapshot(self.terminal.scroll_back);
+                let (rows, caret, start_abs, bg) = pty.snapshot(self.terminal.scroll_back);
+                let selection_view = self.terminal.selection.and_then(|((r0, c0), (r1, c1))| {
+                    let last = start_abs + rows.len().saturating_sub(1);
+                    if rows.is_empty() || r1 < start_abs || r0 > last {
+                        return None;
+                    }
+                    let v0 = r0.max(start_abs) - start_abs;
+                    let v1 = r1.min(last) - start_abs;
+                    let c_start = if r0 < start_abs { 0 } else { c0 };
+                    let c_end = if r1 > last { usize::MAX / 2 } else { c1 };
+                    Some(((v0, c_start), (v1, c_end)))
+                });
                 let hint = if self.terminal.scroll_back > 0 {
                     format!(
                         "  回看 {} 行（Shift+PgDn 回到底部）",
@@ -2334,7 +2423,7 @@ impl GuiApp {
                     ),
                     rows,
                     caret,
-                    selection: self.terminal.selection,
+                    selection: selection_view,
                     selection_color: self.theme.selection,
                     bg,
                     title_fg: self.theme.status_fg,
@@ -2558,6 +2647,7 @@ fn scroll_for_drag(
 }
 
 /// 从终端视口的若干行里取出选区文本（按字符列，行尾自动截断）。
+#[allow(dead_code)]
 fn selection_text(
     lines: &[String],
     start: (usize, usize),
