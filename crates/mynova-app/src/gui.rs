@@ -166,6 +166,11 @@ pub struct ContextMenuState {
     pub selected: usize,
 }
 
+pub struct PaletteState {
+    pub query: String,
+    pub selected: usize,
+}
+
 pub struct GuiApp {
     pub window: Arc<Window>,
     pub renderer: Renderer,
@@ -214,6 +219,7 @@ pub struct GuiApp {
     pub rename_target: Option<(PathBuf, String)>,
     pub delete_target: Option<PathBuf>,
     pub recent: Vec<PathBuf>,
+    pub palette: Option<PaletteState>,
 }
 
 impl GuiApp {
@@ -276,6 +282,7 @@ impl GuiApp {
             rename_target: None,
             delete_target: None,
             recent: Vec::new(),
+            palette: None,
         }
     }
 
@@ -284,6 +291,34 @@ impl GuiApp {
             self.toggle_theme();
         }
         self.recent = session.recent.clone();
+        self.window.request_redraw();
+    }
+
+    fn execute_command(&mut self, name: &str) {
+        match name {
+            "新建文件" => self.new_file(),
+            "打开文件" => {
+                if let Some(path) = FileDialog::new().pick_file() {
+                    let _ = self.open_path(path);
+                }
+            }
+            "保存" => {
+                let _ = self.save_file();
+            }
+            "另存为" => {
+                let _ = self.save_file_as();
+            }
+            "查找" => self.toggle_find(),
+            "替换" => self.toggle_replace(),
+            "跳转到行" => self.goto_line = Some(String::new()),
+            "切换主题" => self.toggle_theme(),
+            "终端" => self.toggle_terminal(),
+            "诊断" => self.toggle_diagnostics(),
+            "关闭标签" => self.close_tab(),
+            "关于 MyNova" => self.show_status("MyNova 0.6.0 · Rust 单文件编辑器原型"),
+            _ => {}
+        }
+        self.palette = None;
         self.window.request_redraw();
     }
 
@@ -1790,6 +1825,39 @@ impl GuiApp {
             }
         }
 
+        if let Some(mut palette) = self.palette.take() {
+            let mut run: Option<&'static str> = None;
+            match &key_event.logical_key {
+                Key::Character(ch) if !ctrl => palette.query.push_str(ch),
+                Key::Named(NamedKey::Space) if !ctrl => palette.query.push(' '),
+                Key::Named(NamedKey::Backspace) => {
+                    palette.query.pop();
+                }
+                Key::Named(NamedKey::ArrowUp) => {
+                    palette.selected = palette.selected.saturating_sub(1);
+                }
+                Key::Named(NamedKey::ArrowDown) => palette.selected += 1,
+                Key::Named(NamedKey::Enter) => {
+                    let names = palette_commands(&palette.query);
+                    run = names.get(palette.selected).copied();
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => {}
+            }
+            if let Some(name) = run {
+                self.execute_command(name);
+            } else {
+                let len = palette_commands(&palette.query).len();
+                palette.selected = palette.selected.min(len.saturating_sub(1));
+                self.palette = Some(palette);
+                self.window.request_redraw();
+            }
+            return true;
+        }
+
         if let Some((path, input)) = self.rename_target.clone() {
             match &key_event.logical_key {
                 Key::Character(ch) if !self.modifiers.control_key() && !ch.is_empty() => {
@@ -2416,6 +2484,15 @@ impl GuiApp {
                     }
                     "f" => {
                         self.toggle_find();
+                        return true;
+                    }
+                    "p" => {
+                        if shift {
+                            self.palette = Some(PaletteState {
+                                query: String::new(),
+                                selected: 0,
+                            });
+                        }
                         return true;
                     }
                     "h" => {
@@ -3384,6 +3461,28 @@ impl GuiApp {
             None
         };
 
+        let completion_view = if let Some(palette) = &self.palette {
+            let mut items: Vec<String> = palette_commands(&palette.query)
+                .iter()
+                .map(|name| name.to_string())
+                .collect();
+            if items.is_empty() {
+                items.push("（没有匹配的命令）".to_string());
+            }
+            let selected = palette.selected.min(items.len().saturating_sub(1));
+            Some(CompletionView {
+                items,
+                selected,
+                x: 220.0,
+                y: 120.0,
+                bg: self.theme.gutter_bg,
+                fg: self.theme.fg,
+                selected_bg: self.theme.selection,
+            })
+        } else {
+            completion_view
+        };
+
         let context_view = self.context_menu.as_ref().map(|menu| ContextMenuView {
             items: CONTEXT_ITEMS.iter().map(|item| item.to_string()).collect(),
             selected: menu.selected,
@@ -3703,6 +3802,30 @@ fn parse_goto_line(input: &str, line_count: usize) -> Option<usize> {
         return None;
     }
     Some((number - 1).min(line_count - 1))
+}
+
+const PALETTE_COMMANDS: &[&str] = &[
+    "新建文件",
+    "打开文件",
+    "保存",
+    "另存为",
+    "查找",
+    "替换",
+    "跳转到行",
+    "切换主题",
+    "终端",
+    "诊断",
+    "关闭标签",
+    "关于 MyNova",
+];
+
+fn palette_commands(query: &str) -> Vec<&'static str> {
+    let query = query.to_lowercase();
+    PALETTE_COMMANDS
+        .iter()
+        .copied()
+        .filter(|name| query.is_empty() || name.to_lowercase().contains(&query))
+        .collect()
 }
 
 /// 侧栏拖宽范围。
