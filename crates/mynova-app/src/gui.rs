@@ -211,6 +211,8 @@ pub struct GuiApp {
     pub external_note: String,
     pub conflict_modal: bool,
     pub conflict_selected: usize,
+    pub rename_target: Option<(PathBuf, String)>,
+    pub delete_target: Option<PathBuf>,
 }
 
 impl GuiApp {
@@ -270,6 +272,8 @@ impl GuiApp {
             external_note: String::new(),
             conflict_modal: false,
             conflict_selected: 0,
+            rename_target: None,
+            delete_target: None,
         }
     }
 
@@ -978,6 +982,96 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn selected_tree_entry(&self) -> Option<TreeEntry> {
+        if self.sidebar.search_mode || !self.sidebar.visible {
+            return None;
+        }
+        self.sidebar
+            .entries
+            .get(self.sidebar.selected?)
+            .cloned()
+    }
+
+    fn start_rename(&mut self) -> bool {
+        let Some(entry) = self.selected_tree_entry() else {
+            self.show_status("请先在侧栏选中一个文件");
+            return false;
+        };
+        self.rename_target = Some((entry.path, entry.name));
+        self.show_status("重命名：输入新名字，Enter 确认 / Esc 取消");
+        self.window.request_redraw();
+        true
+    }
+
+    fn start_delete(&mut self) -> bool {
+        let Some(entry) = self.selected_tree_entry() else {
+            return false;
+        };
+        self.delete_target = Some(entry.path);
+        self.show_status("确认删除？Enter 删除 / Esc 取消");
+        self.window.request_redraw();
+        true
+    }
+
+    fn commit_rename(&mut self) {
+        let Some((old_path, name)) = self.rename_target.take() else {
+            return;
+        };
+        let name = name.trim();
+        if name.is_empty() {
+            self.show_status("名字不能为空");
+            return;
+        }
+        let Some(parent) = old_path.parent() else {
+            return;
+        };
+        let new_path = parent.join(name);
+        match std::fs::rename(&old_path, &new_path) {
+            Ok(()) => {
+                if self.editor.file_path.as_deref() == Some(old_path.as_path()) {
+                    self.editor.file_path = Some(new_path.clone());
+                    self.editor.file_name = name.to_string();
+                }
+                for tab in &mut self.tabs {
+                    if let Some(editor) = &mut tab.editor {
+                        if editor.file_path.as_deref() == Some(old_path.as_path()) {
+                            editor.file_path = Some(new_path.clone());
+                            editor.file_name = name.to_string();
+                        }
+                    }
+                    if tab.path.as_deref() == Some(old_path.as_path()) {
+                        tab.path = Some(new_path.clone());
+                        tab.name = name.to_string();
+                    }
+                }
+                self.rebuild_tree();
+                self.update_title();
+                self.show_status("已重命名");
+            }
+            Err(err) => self.show_status(&format!("重命名失败: {err}")),
+        }
+        self.window.request_redraw();
+    }
+
+    fn commit_delete(&mut self) {
+        let Some(path) = self.delete_target.take() else {
+            return;
+        };
+        let result = if path.is_dir() {
+            std::fs::remove_dir(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        match result {
+            Ok(()) => {
+                self.rebuild_tree();
+                self.show_status("已删除");
+            }
+            Err(err) => self.show_status(&format!("删除失败: {err}")),
+        }
+        self.window.request_redraw();
+    }
+
     pub fn set_selfcheck(&mut self, ok: bool, distro: &str) {        self.status_suffix = if ok {
             format!("WSL {distro} 可用")
         } else {
@@ -1653,6 +1747,47 @@ impl GuiApp {
                 Key::Named(NamedKey::Escape) => {
                     self.conflict_modal = false;
                     self.show_status("已取消保存");
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => return true,
+            }
+        }
+
+        if let Some((path, input)) = self.rename_target.clone() {
+            match &key_event.logical_key {
+                Key::Character(ch) if !ctrl && !ch.is_empty() => {
+                    self.rename_target = Some((path, format!("{input}{ch}")));
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Backspace) => {
+                    let mut next = input;
+                    next.pop();
+                    self.rename_target = Some((path, next));
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    self.commit_rename();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.rename_target = None;
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => return true,
+            }
+        }
+        if self.delete_target.is_some() {
+            match &key_event.logical_key {
+                Key::Named(NamedKey::Enter) => {
+                    self.commit_delete();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.delete_target = None;
                     self.window.request_redraw();
                     return true;
                 }
@@ -2405,6 +2540,8 @@ impl GuiApp {
                     self.toggle_diagnostics();
                     true
                 }
+                NamedKey::F2 => self.start_rename(),
+                NamedKey::Delete if self.sidebar.visible => self.start_delete(),
                 NamedKey::F6 => {
                     self.toggle_terminal();
                     true
@@ -2840,7 +2977,9 @@ impl GuiApp {
         }
 
         let language = if self.is_python() { "Python" } else { "Plain Text" };
-        let top_bar = if let Some(input) = &self.goto_line {
+        let top_bar = if let Some((_, input)) = &self.rename_target {
+            format!("重命名: {input}    Enter 确认 / Esc 取消")
+        } else if let Some(input) = &self.goto_line {
             format!("跳转到行: {input}    Enter 确认 / Esc 取消")
         } else if self.editor.is_find_mode {
             let total = self.editor.find_results.len();
@@ -3146,7 +3285,21 @@ impl GuiApp {
             None
         };
 
-        let modal_view = if self.conflict_modal {
+        let modal_view = if self.delete_target.is_some() {
+            Some(ModalView {
+                title: "确认删除".to_string(),
+                message: self
+                    .delete_target
+                    .as_ref()
+                    .map(|path| format!("确定删除 {} ？", path.display()))
+                    .unwrap_or_default(),
+                buttons: vec!["删除".to_string(), "取消".to_string()],
+                selected: 0,
+                bg: self.theme.gutter_bg,
+                fg: self.theme.fg,
+                selected_bg: self.theme.selection,
+            })
+        } else if self.conflict_modal {
             Some(ModalView {
                 title: "文件已被外部修改".to_string(),
                 message: "覆盖会丢弃磁盘内容，重载会丢弃本地修改。".to_string(),
