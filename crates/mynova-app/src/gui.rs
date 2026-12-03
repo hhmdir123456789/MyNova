@@ -2038,6 +2038,12 @@ impl GuiApp {
                         self.toggle_theme();
                         return true;
                     }
+                    "/" => {
+                        self.editor.toggle_line_comment("# ");
+                        self.is_modified = true;
+                        self.update_title();
+                        return true;
+                    }
                     "d" => {
                         let line_num = self.editor.cursor.line + 1;
                         self.editor.delete_line();

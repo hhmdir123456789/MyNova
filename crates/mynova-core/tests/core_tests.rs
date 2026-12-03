@@ -437,6 +437,18 @@ fn replace_current_replaces_only_active_match() {
 }
 
 #[test]
+fn comment_toggle_keeps_indent_and_is_undoable() {
+    let mut editor = Editor::new();
+    editor.insert_text("    value = 1");
+    assert!(editor.toggle_line_comment("# "));
+    assert_eq!(editor.rope.as_str(), "    # value = 1");
+    assert!(editor.toggle_line_comment("# "));
+    assert_eq!(editor.rope.as_str(), "    value = 1");
+    assert!(editor.undo());
+    assert_eq!(editor.rope.as_str(), "    # value = 1");
+}
+
+#[test]
 fn undo_memory_budget_evicts_oldest() {
     let mut history = History::new().with_max_bytes(10);
     history.push_state("aaaaaaaaaa".to_string(), 0);

@@ -107,13 +107,14 @@ powershell -ExecutionPolicy Bypass -File scripts\import-wsl-alpine.ps1
 | Shift + 滚轮 | 横向滚动长行 |
 | Ctrl+` | 显示 / 隐藏底部输出面板 |
 | Ctrl+D | 删除当前行 |
+| Ctrl+/ | 切换当前行注释（保留缩进） |
 | Ctrl+T | 深色 / 浅色主题切换 |
 | Tab / Enter | 缩进四空格 / 换行并保持缩进 |
 | PageUp / PageDown | 翻页 |
 
 ## 端到端验证记录（2026-12-04）
 
-- `cargo test --workspace` → **112 passed, 0 failed**（core 43 + editor 9 + app 59 + gpu 1，其余 crate 0）
+- `cargo test --workspace` → **113 passed, 0 failed**（core 44 + editor 9 + app 59 + gpu 1，其余 crate 0）
 - 启动窗口后键入 `abc`，Ctrl+S → 磁盘文件出现 `abc`
 - 键入 `abc`，Ctrl+Z，Ctrl+S → 磁盘文件回到原文，没有 `abc`
 - 打开 120 行文件，连按 3 次 PageDown → 窗口显示 `LINE 051`–`LINE 076`

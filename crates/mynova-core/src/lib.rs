@@ -329,6 +329,38 @@ impl Editor {
         Some(start)
     }
 
+    /// 切换当前行注释：有缩进时保留缩进，已注释则去掉标记。
+    pub fn toggle_line_comment(&mut self, marker: &str) -> bool {
+        if marker.is_empty() {
+            return false;
+        }
+        let line = self.cursor.line;
+        let start = self.rope.line_start_of(line);
+        let end = self.rope.line_end_of(line);
+        let text = self.rope.slice(start, end);
+        let indent: String = text
+            .chars()
+            .take_while(|ch| *ch == ' ' || *ch == '\t')
+            .collect();
+        let rest: String = text.chars().skip(indent.chars().count()).collect();
+        let new_line = if rest.starts_with(marker) {
+            format!(
+                "{indent}{}",
+                rest.chars().skip(marker.chars().count()).collect::<String>()
+            )
+        } else {
+            format!("{indent}{marker}{rest}")
+        };
+        self.history
+            .push_state(self.rope.to_string(), self.cursor.pos);
+        self.rope.remove(start, end - start);
+        self.rope.insert(start, &new_line);
+        self.cursor.pos = start + indent.chars().count();
+        self.update_line_col();
+        self.selection.clear();
+        true
+    }
+
     pub fn replace(&mut self, query: &str, replacement: &str) -> usize {
         self.history
             .push_state(self.rope.to_string(), self.cursor.pos);
