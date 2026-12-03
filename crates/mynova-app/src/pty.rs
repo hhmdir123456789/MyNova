@@ -112,7 +112,7 @@ impl PtyTerminal {
         [u8; 3],
     ) {
         if let Ok(screen) = self.screen.lock() {
-            let (rows, caret, start_abs) = screen.view(offset, PTY_ROWS);
+            let (rows, caret, start_abs) = screen.view(offset, screen.rows);
             (rows, caret, start_abs, screen.background())
         } else {
             (Vec::new(), None, 0, [36, 36, 36])
@@ -149,6 +149,23 @@ impl PtyTerminal {
             .lock()
             .map(|screen| screen.history_len())
             .unwrap_or(0)
+    }
+
+    /// 按面板尺寸调整 PTY 与屏幕网格。
+    pub fn resize(&self, rows: usize, cols: usize) {
+        let rows = rows.max(2);
+        let cols = cols.max(20);
+        if let Ok(master) = self._master.lock() {
+            let _ = master.resize(PtySize {
+                rows: rows as u16,
+                cols: cols as u16,
+                pixel_width: 0,
+                pixel_height: 0,
+            });
+        }
+        if let Ok(mut screen) = self.screen.lock() {
+            screen.resize(rows, cols);
+        }
     }
 }
 

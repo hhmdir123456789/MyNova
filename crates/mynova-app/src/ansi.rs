@@ -90,6 +90,28 @@ impl Screen {
         }
     }
 
+    /// 调整网格尺寸（保留左上角内容，光标/滚动区夹紧）。
+    pub fn resize(&mut self, rows: usize, cols: usize) {
+        let rows = rows.max(1);
+        let cols = cols.max(1);
+        if rows == self.rows && cols == self.cols {
+            return;
+        }
+        let mut cells = vec![blank_cell(); rows * cols];
+        for row in 0..rows.min(self.rows) {
+            for col in 0..cols.min(self.cols) {
+                cells[row * cols + col] = self.buffer.cells[row * self.cols + col];
+            }
+        }
+        self.rows = rows;
+        self.cols = cols;
+        self.buffer.cells = cells;
+        self.buffer.scroll_top = 0;
+        self.buffer.scroll_bottom = rows - 1;
+        self.row = self.row.min(rows - 1);
+        self.col = self.col.min(cols - 1);
+    }
+
     fn feed_char(&mut self, ch: char) {
         let state = self.state.clone();
         self.state = State::Ground;
@@ -505,14 +527,22 @@ impl Screen {
         let mut lines: Vec<String> = self
             .history
             .iter()
-            .map(|cells| cells_text(cells))
+            .map(|cells| cells_text_for_copy(cells).trim_end().to_string())
             .collect();
         for row in 0..self.rows {
-            lines.push(cells_text(
-                &self.buffer.cells[row * self.cols..(row + 1) * self.cols],
-            ));
+            lines.push(
+                cells_text_for_copy(
+                    &self.buffer.cells[row * self.cols..(row + 1) * self.cols],
+                )
+                .trim_end()
+                .to_string(),
+            );
         }
+        // \u{1} 是宽字符第二列的占位，保证列号与屏幕列一致，复制时剔除
         slice_selection(&lines, start, end)
+            .replace('\u{1}', "")
+            .trim_end()
+            .to_string()
     }
 
     pub fn background(&self) -> [u8; 3] {
@@ -580,14 +610,18 @@ fn is_csi_final(ch: char) -> bool {
     ch.is_ascii_alphabetic() || ch == '@' || ch == '`' || ch == '~'
 }
 
-fn cells_text(cells: &[Cell]) -> String {
+
+/// 复制用：保留宽字符第二列占位，使字符下标与屏幕列一一对应。
+fn cells_text_for_copy(cells: &[Cell]) -> String {
     let mut text = String::new();
     for cell in cells {
-        if !cell.continuation {
+        if cell.continuation {
+            text.push('\u{1}');
+        } else {
             text.push(cell.ch);
         }
     }
-    text.trim_end().to_string()
+    text
 }
 
 fn slice_selection(
@@ -785,6 +819,16 @@ mod tests {
         assert_eq!(screen.absolute_text((0, 0), (1, 5)), "line-0\nline-1");
         // 绝对行 10 对应当前屏 line-10
         assert_eq!(screen.absolute_text((10, 0), (10, 6)), "line-10");
+    }
+
+    #[test]
+    fn absolute_text_handles_wide_char_cells() {
+        let mut screen = Screen::new(2, 10);
+        screen.feed("中A");
+        // 只选宽字符占的两列
+        assert_eq!(screen.absolute_text((0, 0), (0, 1)), "中");
+        // 选宽字符 + ASCII
+        assert_eq!(screen.absolute_text((0, 0), (0, 2)), "中A");
     }
 
     #[test]

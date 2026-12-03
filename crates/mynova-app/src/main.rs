@@ -97,8 +97,7 @@ impl ApplicationHandler for MyApp {
                 }
             }
             WindowEvent::Resized(size) => {
-                app.renderer.resize(size);
-                app.request_redraw();
+                app.on_window_resized(size);
             }
             WindowEvent::ScaleFactorChanged { .. } => {
                 app.on_scale_changed();

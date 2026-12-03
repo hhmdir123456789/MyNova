@@ -916,8 +916,31 @@ impl GuiApp {
     pub fn on_scale_changed(&mut self) {
         let size = self.window.inner_size();
         self.renderer.resize(size);
+        self.resize_terminal();
         self.ensure_cursor_visible();
         self.window.request_redraw();
+    }
+
+    pub fn on_window_resized(&mut self, size: winit::dpi::PhysicalSize<u32>) {
+        self.renderer.resize(size);
+        self.resize_terminal();
+        self.ensure_cursor_visible();
+        self.window.request_redraw();
+    }
+
+    /// 按当前面板尺寸把 PTY 调成对应行列。
+    fn resize_terminal(&mut self) {
+        let Some(pty) = &self.terminal.pty else {
+            return;
+        };
+        let rows = ((PANEL_HEIGHT - PANEL_TITLE_HEIGHT) / PANEL_LINE_HEIGHT)
+            .floor()
+            .max(2.0) as usize;
+        let advance = self.renderer.measure_text(" ").max(1.0);
+        let cols = ((self.renderer.size().width as f32 - 20.0) / advance)
+            .floor()
+            .max(20.0) as usize;
+        pty.resize(rows, cols);
     }
 
     fn modified_tab_count(&self) -> usize {
@@ -2424,6 +2447,7 @@ impl GuiApp {
                     Ok(pty) => {
                         self.show_status(&format!("PTY 终端：{}", pty.shell));
                         self.terminal.pty = Some(pty);
+                        self.resize_terminal();
                     }
                     Err(err) => {
                         self.show_status(&format!("PTY 不可用，回退命令面板：{err}"));
