@@ -15,5 +15,5 @@ jobs:
             libwayland-dev libgl1-mesa-dev
       - name: 构建全部 crate
         run: cargo build --workspace
-      - name: 运行测试（core 41 + editor 9 + app 53）
+      - name: 运行测试（core 42 + editor 9 + app 53）
         run: cargo test --workspace

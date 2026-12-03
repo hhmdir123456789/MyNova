@@ -289,6 +289,26 @@ impl Editor {
         Some(self.find_results[self.current_find_index].clone())
     }
 
+    /// 替换当前选中的那一处命中（只替换 `current_find_index` 指向的一处）。
+    pub fn replace_current(&mut self, replacement: &str) -> bool {
+        let Some(result) = self.find_results.get(self.current_find_index).cloned() else {
+            return false;
+        };
+        let start = result.start.min(self.rope.len());
+        let end = result.end.min(self.rope.len());
+        if end < start {
+            return false;
+        }
+        self.history
+            .push_state(self.rope.to_string(), self.cursor.pos);
+        self.rope.remove(start, end - start);
+        self.rope.insert(start, replacement);
+        self.cursor.pos = start + replacement.chars().count();
+        self.update_line_col();
+        self.selection.clear();
+        true
+    }
+
     pub fn replace(&mut self, query: &str, replacement: &str) -> usize {
         self.history
             .push_state(self.rope.to_string(), self.cursor.pos);

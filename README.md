@@ -18,6 +18,8 @@
 | 行号栏、光标准星、选区高亮、当前行高亮、状态栏 | ✅ | `docs/editor-dark.png`、`docs/editor-selection.png` |
 | Python 语法高亮（关键字/字符串/注释/数字/内置/装饰器） | ✅ 行级 | `docs/editor-syntax.png`；`syntax.rs` 11 个测试 |
 | 查找栏（输入即搜、全部命中高亮、Enter/Shift+Enter 跳转） | ✅ | `docs/editor-find.png`、`docs/editor-find-next.png` |
+| **替换 UI**（Ctrl+H，Tab 切换字段，Enter 单次，Ctrl+Enter 全部） | ✅ | `docs/editor-replace.png` |
+| **top 实测**（WSL Alpine，`wsl -d Alpine -- top`） | ✅ | `docs/editor-top.png` |
 | 多标签页（点击/Ctrl+Tab 切换、Ctrl+W 关闭、独立撤销历史） | ✅ | `docs/editor-tabs.png`、`docs/editor-tabs-modified.png` |
 | 文件树侧栏（打开文件夹、展开/折叠、点击打开） | ✅ | `docs/editor-tree.png` |
 | 项目搜索（跨文件 grep、结果显示在侧栏、Enter 跳转） | ✅ | `docs/editor-search.png` |
@@ -75,6 +77,7 @@ LSP：安装 `pyright`（`npm i -g pyright`）或 `pylsp`（`pip install python-
 | Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y | 撤销 / 重做 / 重做 |
 | Ctrl+C / V / X / A | 复制 / 粘贴 / 剪切 / 全选 |
 | Ctrl+F / Ctrl+G | 打开查找栏 / 查找下一个（Esc 退出） |
+| Ctrl+H | 查找 + 替换（Tab 切字段，Enter 替换当前，Ctrl+Enter 全部） |
 | Enter / Shift+Enter（查找栏内） | 下一个 / 上一个命中 |
 | Ctrl+Tab / Ctrl+Shift+Tab | 下一个 / 上一个标签页 |
 | Ctrl+W | 关闭当前标签页 |
@@ -96,7 +99,7 @@ LSP：安装 `pyright`（`npm i -g pyright`）或 `pylsp`（`pip install python-
 
 ## 端到端验证记录（2026-12-04）
 
-- `cargo test --workspace` → **103 passed, 0 failed**（core 41 + editor 9 + app 53，其余 crate 0）
+- `cargo test --workspace` → **104 passed, 0 failed**（core 42 + editor 9 + app 53，其余 crate 0）
 - 启动窗口后键入 `abc`，Ctrl+S → 磁盘文件出现 `abc`
 - 键入 `abc`，Ctrl+Z，Ctrl+S → 磁盘文件回到原文，没有 `abc`
 - 打开 120 行文件，连按 3 次 PageDown → 窗口显示 `LINE 051`–`LINE 076`
@@ -173,7 +176,7 @@ crates/
 
 - 语法高亮只支持 Python，且是**行级**：跨行三引号字符串不会整体着色；
   没有语义分析，函数/变量名颜色是启发式的
-- 查找不支持正则、区分大小写、全词匹配；替换只有核心层 API，UI 未接入
+- 查找不支持正则、区分大小写、全词匹配；替换支持单次与全部，无"确认替换"对话框
 - 没有文件树的新建/重命名/删除/刷新，侧栏不能拖动调宽；没有标签拖拽重排、没有关闭按钮
 - 项目搜索只搜常见文本扩展名、最多 200 条命中、不支持正则/大小写/全词；结果列表不显示上下文
 - 侧栏文件树最多 2000 行，超出的条目不会显示
@@ -198,8 +201,7 @@ crates/
   终端固定 9×120（按面板高度），历史回看最多 2000 行
 - 水平滚动条可点击/拖动；侧栏拖宽范围 170–420px，没有双击复位
 - 真实 pyright 是本地 `npm install` 的 Node 版，未随项目分发；用户需自行安装
-- `top` 尚未跑通：MSYS2 `procps-ng` 版在 MyNova 的 ConPTY 里静默退出；WSL 在线安装
-  因网络超时失败，需要换网络或装 WSL 发行版后再试
+- top 需要 WSL：`wsl -d Alpine -- top`；Windows 原生 MSYS2 版在 ConPTY 下仍不可用
 - PTY 终端：`python ansi_color.py` 输出 `RED/GREEN/CYAN` 按 SGR 上色、`2J/H` 清屏后
   只留新内容（`docs/editor-ansi.png`、`docs/editor-ansi-clear.png`）
 - 水平滚动条：长行 End 后滚动条出现在正文底部、thumb 靠右（`docs/editor-hscrollbar.png`）；
@@ -216,6 +218,10 @@ crates/
   复制路径尚未截图验证（宿主窗口抢焦点）
 - top：MSYS2 `procps-ng 4.0.7` 已解包到 `top-pkg/bin`，`top --help` 可运行，
   但在 MyNova 的 ConPTY 里执行后立即退出、无输出，**未跑通**（TERM=xterm、-d 1 都试过）
+- top（WSL）：Tsinghua 镜像下载 Alpine minrootfs（3.5MB）→ `wsl --import Alpine` →
+  MyNova 终端执行 `wsl -d Alpine -- top`，CPU/负载/进程表正常刷新（`docs/editor-top.png`）
+- 替换：`foo bar foo` → Ctrl+H → 查找 foo → Tab → 替换 X → Enter → 保存为
+  `X bar foo`；Ctrl+Enter → 保存为 `X bar X`（磁盘证据）
 - 跨回看选中：`absolute_text((0,0),(1,5))` 取到 `line-0\nline-1`（历史+当前屏）；
   鼠标上报：1000/1002/1003/1006 解析与 X10/SGR 编码有单测
 - 没有自动保存 / 崩溃恢复；没有多窗口

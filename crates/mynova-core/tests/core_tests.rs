@@ -423,3 +423,14 @@ fn editor_ime_commit_advances_char_cursor() {
     assert_eq!(editor.cursor.col, 4);
     assert_eq!(editor.rope.to_string(), "中文输入");
 }
+
+#[test]
+fn replace_current_replaces_only_active_match() {
+    let mut editor = Editor::new();
+    editor.insert_text("foo bar foo");
+    editor.find("foo");
+    assert!(editor.replace_current("X"));
+    assert_eq!(editor.rope.as_str(), "X bar foo");
+    assert!(editor.undo());
+    assert_eq!(editor.rope.as_str(), "foo bar foo");
+}

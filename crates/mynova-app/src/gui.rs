@@ -192,6 +192,9 @@ pub struct GuiApp {
     pub sidebar_width: f32,
     pub sidebar_drag: bool,
     pub h_scroll_drag: Option<f32>,
+    pub replace_query: String,
+    pub replace_focus: bool,
+    pub replace_active: bool,
 }
 
 impl GuiApp {
@@ -234,6 +237,9 @@ impl GuiApp {
             sidebar_width: 230.0,
             sidebar_drag: false,
             h_scroll_drag: None,
+            replace_query: String::new(),
+            replace_focus: false,
+            replace_active: false,
         }
     }
 
@@ -1052,6 +1058,8 @@ impl GuiApp {
 
     pub fn toggle_find(&mut self) {
         self.editor.is_find_mode = !self.editor.is_find_mode;
+        self.replace_active = false;
+        self.replace_focus = false;
         if self.editor.is_find_mode {
             self.editor.find_query.clear();
             self.editor.find_results.clear();
@@ -1061,6 +1069,62 @@ impl GuiApp {
             self.editor.find_results.clear();
             self.show_status("退出查找");
         }
+        self.window.request_redraw();
+    }
+
+    /// Ctrl+H：打开带替换输入框的查找栏。
+    pub fn toggle_replace(&mut self) {
+        if !self.editor.is_find_mode {
+            self.editor.is_find_mode = true;
+            self.editor.find_query.clear();
+        }
+        self.editor.find_results.clear();
+        self.editor.current_find_index = 0;
+        self.replace_active = true;
+        self.replace_focus = false;
+        self.show_status("替换：先输入查找内容，Tab 切到替换，Enter 替换并下一个，Ctrl+Enter 全部");
+        self.window.request_redraw();
+    }
+
+    fn replace_one(&mut self) {
+        if self.editor.find_query.is_empty() {
+            self.show_status("请输入要查找的文本");
+            return;
+        }
+        if self.editor.find_results.is_empty() {
+            let query = self.editor.find_query.clone();
+            self.editor.find(&query);
+        }
+        let replacement = self.replace_query.clone();
+        if !self.editor.replace_current(&replacement) {
+            self.show_status("没有可替换的匹配");
+            return;
+        }
+        self.is_modified = true;
+        self.update_title();
+        let query = self.editor.find_query.clone();
+        self.editor.find(&query);
+        if let Some(first) = self.editor.find_results.first().cloned() {
+            self.select_range(first.start, first.end);
+        }
+        let remaining = self.editor.find_results.len();
+        self.show_status(&format!("已替换 1 处，剩余 {remaining} 处"));
+        self.window.request_redraw();
+    }
+
+    fn replace_all(&mut self) {
+        if self.editor.find_query.is_empty() {
+            self.show_status("请输入要查找的文本");
+            return;
+        }
+        let query = self.editor.find_query.clone();
+        let replacement = self.replace_query.clone();
+        let count = self.editor.replace(&query, &replacement);
+        self.is_modified = true;
+        self.update_title();
+        self.editor.find(&query);
+        self.editor.selection.clear();
+        self.show_status(&format!("已全部替换 {count} 处"));
         self.window.request_redraw();
     }
 
@@ -1425,8 +1489,45 @@ impl GuiApp {
             }
         }
 
-        // 查找栏：输入进查询串，而不是正文
+        // 查找/替换栏：输入进字段，而不是正文
         if self.editor.is_find_mode {
+            if self.replace_active && self.replace_focus {
+                match &key_event.logical_key {
+                    Key::Character(c) if !ctrl => {
+                        self.replace_query.push_str(c);
+                        self.window.request_redraw();
+                        return true;
+                    }
+                    Key::Named(NamedKey::Space) if !ctrl => {
+                        self.replace_query.push(' ');
+                        self.window.request_redraw();
+                        return true;
+                    }
+                    Key::Named(NamedKey::Backspace) => {
+                        self.replace_query.pop();
+                        self.window.request_redraw();
+                        return true;
+                    }
+                    Key::Named(NamedKey::Tab) => {
+                        self.replace_focus = false;
+                        self.window.request_redraw();
+                        return true;
+                    }
+                    Key::Named(NamedKey::Enter) if ctrl => {
+                        self.replace_all();
+                        return true;
+                    }
+                    Key::Named(NamedKey::Enter) => {
+                        self.replace_one();
+                        return true;
+                    }
+                    Key::Named(NamedKey::Escape) => {
+                        self.toggle_find();
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
             match &key_event.logical_key {
                 Key::Character(c) if !ctrl => {
                     self.editor.find_query.push_str(c);
@@ -1444,6 +1545,15 @@ impl GuiApp {
                     self.editor.find_query.pop();
                     self.update_find();
                     self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Tab) if self.replace_active => {
+                    self.replace_focus = true;
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Enter) if ctrl && self.replace_active => {
+                    self.replace_all();
                     return true;
                 }
                 Key::Named(NamedKey::Enter) => {
@@ -1617,6 +1727,10 @@ impl GuiApp {
                     }
                     "f" => {
                         self.toggle_find();
+                        return true;
+                    }
+                    "h" => {
+                        self.toggle_replace();
                         return true;
                     }
                     "g" => {
@@ -2168,7 +2282,13 @@ impl GuiApp {
             } else {
                 self.editor.current_find_index + 1
             };
-            if self.editor.find_query.is_empty() {
+            if self.replace_active {
+                let marker = if self.replace_focus { "替换>" } else { "查找>" };
+                format!(
+                    "{marker} 查找: {}  |  替换: {}   {current}/{total}   Tab 切换  Enter 替换  Ctrl+Enter 全部",
+                    self.editor.find_query, self.replace_query
+                )
+            } else if self.editor.find_query.is_empty() {
                 format!("查找：键入内容    {language}")
             } else {
                 format!(
