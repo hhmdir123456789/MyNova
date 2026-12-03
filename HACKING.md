@@ -328,6 +328,17 @@ Windows 需要 MSVC 工具链；Linux 需要 x11/wayland 开发包。
 - **M4c 终端命令面板**：F6 聚焦、Enter 执行 shell、输出复用底部面板；
   端到端 `echo terminal-ok` + 编辑器空格回归（`a b` 落盘）。
 
+### 3.19 查找替换与 WSL top
+
+- core 新增 `replace_current()`：只替换 `current_find_index` 指向的一处，单步可撤销；
+  `replace()` 仍是全文替换。
+- GUI 字段 `replace_query/replace_active/replace_focus`；Ctrl+H 打开并聚焦查找，
+  Tab 在查找/替换间切换，Enter 单次替换并重新 `find()`，Ctrl+Enter 全部替换。
+  顶栏用 `查找>` / `替换>` 标记焦点，避免字体缺字。
+- top：Windows 原生 MSYS2 procps 在 ConPTY 下静默退出；改用 WSL2 + Alpine：
+  `wsl --import Alpine C:\wsl\Alpine alpine-minirootfs.tar.gz`，终端里
+  `wsl -d Alpine -- top` 即可（`docs/editor-top.png`）。Alpine 自带 busybox top。
+
 ### 3.18 后续五项增强（上一轮完成）
 
 1. **横向滚动**：`Frame.scroll_x` + 字形/选区裁剪 + 光标横向跟随（End 长行截图）。
