@@ -333,8 +333,11 @@ Windows 需要 MSVC 工具链；Linux 需要 x11/wayland 开发包。
 - core 新增 `replace_current()`：只替换 `current_find_index` 指向的一处，单步可撤销；
   `replace()` 仍是全文替换。
 - GUI 字段 `replace_query/replace_active/replace_focus`；Ctrl+H 打开并聚焦查找，
-  Tab 在查找/替换间切换，Enter 单次替换并重新 `find()`，Ctrl+Enter 全部替换。
-  顶栏用 `查找>` / `替换>` 标记焦点，避免字体缺字。
+  Tab 在查找/替换间切换，Enter 单次替换并重新 `find()`，Shift+Enter 上一个，
+  Ctrl+Enter 进入 `replace_confirm` 状态（Enter 确认、Esc 取消，其余按键被吞掉），
+  确认后才执行全文替换。
+- `scripts/import-wsl-alpine.ps1`：已有发行版则只做 smoke test；否则从清华镜像
+  下载 minirootfs 到 `%TEMP%`，`wsl --import` 到 `C:\wsl\Alpine`，再跑 `top -b -n1`。
 - top：Windows 原生 MSYS2 procps 在 ConPTY 下静默退出；改用 WSL2 + Alpine：
   `wsl --import Alpine C:\wsl\Alpine alpine-minirootfs.tar.gz`，终端里
   `wsl -d Alpine -- top` 即可（`docs/editor-top.png`）。Alpine 自带 busybox top。

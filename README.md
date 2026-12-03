@@ -18,7 +18,7 @@
 | 行号栏、光标准星、选区高亮、当前行高亮、状态栏 | ✅ | `docs/editor-dark.png`、`docs/editor-selection.png` |
 | Python 语法高亮（关键字/字符串/注释/数字/内置/装饰器） | ✅ 行级 | `docs/editor-syntax.png`；`syntax.rs` 11 个测试 |
 | 查找栏（输入即搜、全部命中高亮、Enter/Shift+Enter 跳转） | ✅ | `docs/editor-find.png`、`docs/editor-find-next.png` |
-| **替换 UI**（Ctrl+H，Tab 切换字段，Enter 单次，Ctrl+Enter 全部） | ✅ | `docs/editor-replace.png` |
+| **替换 UI**（Ctrl+H，Tab 切换字段，Enter 单次，Shift+Enter 上一个，Ctrl+Enter 确认全部） | ✅ | `docs/editor-replace.png`、`docs/editor-replace-confirm.png` |
 | **top 实测**（WSL Alpine，`wsl -d Alpine -- top`） | ✅ | `docs/editor-top.png` |
 | 多标签页（点击/Ctrl+Tab 切换、Ctrl+W 关闭、独立撤销历史） | ✅ | `docs/editor-tabs.png`、`docs/editor-tabs-modified.png` |
 | 文件树侧栏（打开文件夹、展开/折叠、点击打开） | ✅ | `docs/editor-tree.png` |
@@ -67,6 +67,13 @@ LSP：安装 `pyright`（`npm i -g pyright`）或 `pylsp`（`pip install python-
 用于协议自测（固定返回两条诊断和一处定义）。真实 pyright 已用 Node 版
 （`node .../pyright/langserver.index.js --stdio`）验证过诊断/定义/补全。
 
+top（WSL）：Windows 原生 top 在 ConPTY 下不可用，用一键脚本导入 Alpine：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\import-wsl-alpine.ps1
+# 然后在 MyNova 终端执行：wsl -d Alpine -- top
+```
+
 版本控制：`git init` 已完成，提交历史见 `git log`。
 
 ### 快捷键
@@ -77,7 +84,7 @@ LSP：安装 `pyright`（`npm i -g pyright`）或 `pylsp`（`pip install python-
 | Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y | 撤销 / 重做 / 重做 |
 | Ctrl+C / V / X / A | 复制 / 粘贴 / 剪切 / 全选 |
 | Ctrl+F / Ctrl+G | 打开查找栏 / 查找下一个（Esc 退出） |
-| Ctrl+H | 查找 + 替换（Tab 切字段，Enter 替换当前，Ctrl+Enter 全部） |
+| Ctrl+H | 查找 + 替换（Tab 切字段，Enter 替换当前，Shift+Enter 上一个，Ctrl+Enter 确认全部） |
 | Enter / Shift+Enter（查找栏内） | 下一个 / 上一个命中 |
 | Ctrl+Tab / Ctrl+Shift+Tab | 下一个 / 上一个标签页 |
 | Ctrl+W | 关闭当前标签页 |
@@ -222,6 +229,8 @@ crates/
   MyNova 终端执行 `wsl -d Alpine -- top`，CPU/负载/进程表正常刷新（`docs/editor-top.png`）
 - 替换：`foo bar foo` → Ctrl+H → 查找 foo → Tab → 替换 X → Enter → 保存为
   `X bar foo`；Ctrl+Enter → 保存为 `X bar X`（磁盘证据）
+- 替换确认：Ctrl+Enter 先显示"确认全部替换 2 处？"，Esc 取消后文件仍为 `foo bar foo`；
+  再 Ctrl+Enter + Enter 确认后保存为 `X bar X`（`docs/editor-replace-confirm.png`）
 - 跨回看选中：`absolute_text((0,0),(1,5))` 取到 `line-0\nline-1`（历史+当前屏）；
   鼠标上报：1000/1002/1003/1006 解析与 X10/SGR 编码有单测
 - 没有自动保存 / 崩溃恢复；没有多窗口

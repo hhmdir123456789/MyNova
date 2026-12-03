@@ -195,6 +195,7 @@ pub struct GuiApp {
     pub replace_query: String,
     pub replace_focus: bool,
     pub replace_active: bool,
+    pub replace_confirm: bool,
 }
 
 impl GuiApp {
@@ -240,6 +241,7 @@ impl GuiApp {
             replace_query: String::new(),
             replace_focus: false,
             replace_active: false,
+            replace_confirm: false,
         }
     }
 
@@ -1060,6 +1062,7 @@ impl GuiApp {
         self.editor.is_find_mode = !self.editor.is_find_mode;
         self.replace_active = false;
         self.replace_focus = false;
+        self.replace_confirm = false;
         if self.editor.is_find_mode {
             self.editor.find_query.clear();
             self.editor.find_results.clear();
@@ -1082,7 +1085,8 @@ impl GuiApp {
         self.editor.current_find_index = 0;
         self.replace_active = true;
         self.replace_focus = false;
-        self.show_status("替换：先输入查找内容，Tab 切到替换，Enter 替换并下一个，Ctrl+Enter 全部");
+        self.replace_confirm = false;
+        self.show_status("替换：先输入查找内容，Tab 切到替换，Enter 替换并下一个，Shift+Enter 上一个，Ctrl+Enter 全部");
         self.window.request_redraw();
     }
 
@@ -1117,6 +1121,7 @@ impl GuiApp {
             self.show_status("请输入要查找的文本");
             return;
         }
+        self.replace_confirm = false;
         let query = self.editor.find_query.clone();
         let replacement = self.replace_query.clone();
         let count = self.editor.replace(&query, &replacement);
@@ -1125,6 +1130,22 @@ impl GuiApp {
         self.editor.find(&query);
         self.editor.selection.clear();
         self.show_status(&format!("已全部替换 {count} 处"));
+        self.window.request_redraw();
+    }
+
+    /// Ctrl+Enter：先请求确认，避免误替换全文。
+    fn request_replace_all(&mut self) {
+        if self.editor.find_query.is_empty() {
+            self.show_status("请输入要查找的文本");
+            return;
+        }
+        let count = self.editor.find_results.len();
+        if count == 0 {
+            self.show_status("没有匹配项");
+            return;
+        }
+        self.replace_confirm = true;
+        self.show_status(&format!("确认全部替换 {count} 处？Enter 确认 / Esc 取消"));
         self.window.request_redraw();
     }
 
@@ -1491,6 +1512,21 @@ impl GuiApp {
 
         // 查找/替换栏：输入进字段，而不是正文
         if self.editor.is_find_mode {
+            if self.replace_confirm {
+                match &key_event.logical_key {
+                    Key::Named(NamedKey::Enter) => {
+                        self.replace_all();
+                        return true;
+                    }
+                    Key::Named(NamedKey::Escape) => {
+                        self.replace_confirm = false;
+                        self.show_status("已取消全部替换");
+                        self.window.request_redraw();
+                        return true;
+                    }
+                    _ => return true,
+                }
+            }
             if self.replace_active && self.replace_focus {
                 match &key_event.logical_key {
                     Key::Character(c) if !ctrl => {
@@ -1514,7 +1550,11 @@ impl GuiApp {
                         return true;
                     }
                     Key::Named(NamedKey::Enter) if ctrl => {
-                        self.replace_all();
+                        self.request_replace_all();
+                        return true;
+                    }
+                    Key::Named(NamedKey::Enter) if shift => {
+                        self.goto_match(false);
                         return true;
                     }
                     Key::Named(NamedKey::Enter) => {
@@ -1553,7 +1593,7 @@ impl GuiApp {
                     return true;
                 }
                 Key::Named(NamedKey::Enter) if ctrl && self.replace_active => {
-                    self.replace_all();
+                    self.request_replace_all();
                     return true;
                 }
                 Key::Named(NamedKey::Enter) => {
@@ -2283,11 +2323,18 @@ impl GuiApp {
                 self.editor.current_find_index + 1
             };
             if self.replace_active {
-                let marker = if self.replace_focus { "替换>" } else { "查找>" };
-                format!(
-                    "{marker} 查找: {}  |  替换: {}   {current}/{total}   Tab 切换  Enter 替换  Ctrl+Enter 全部",
-                    self.editor.find_query, self.replace_query
-                )
+                if self.replace_confirm {
+                    format!(
+                        "确认全部替换 {} 处？  Enter 确认  /  Esc 取消",
+                        self.editor.find_results.len()
+                    )
+                } else {
+                    let marker = if self.replace_focus { "替换>" } else { "查找>" };
+                    format!(
+                        "{marker} 查找: {}  |  替换: {}   {current}/{total}   Tab 切换  Enter 替换  Shift+Enter 上一个  Ctrl+Enter 全部",
+                        self.editor.find_query, self.replace_query
+                    )
+                }
             } else if self.editor.find_query.is_empty() {
                 format!("查找：键入内容    {language}")
             } else {
