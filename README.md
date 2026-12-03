@@ -18,6 +18,10 @@
 | 行号栏、光标准星、选区高亮、当前行高亮、状态栏 | ✅ | `docs/editor-dark.png`、`docs/editor-selection.png` |
 | Python 语法高亮（关键字/字符串/注释/数字/内置/装饰器） | ✅ 行级 | `docs/editor-syntax.png`；`syntax.rs` 11 个测试 |
 | 查找栏（输入即搜、全部命中高亮、Enter/Shift+Enter 跳转） | ✅ | `docs/editor-find.png`、`docs/editor-find-next.png` |
+| 编码/换行保留（UTF-8/BOM/UTF-16/GBK，LF/CRLF） | ✅ | `fileio` 单测 + GBK 落盘字节一致 |
+| 原子保存 + 外部修改拒绝 + 大文件/二进制拦截 | ✅ | `fileio` 单测 |
+| 关闭未保存提示（保存并退出/不保存/取消） | ✅ | `docs/editor-close-prompt.png` |
+| 撤销内存预算（步数 + 64MB 上限淘汰） | ✅ | `undo_memory_budget_evicts_oldest` |
 | **替换 UI**（Ctrl+H，Tab 切换字段，Enter 单次，Shift+Enter 上一个，Ctrl+Enter 模态确认） | ✅ | `docs/editor-replace.png`、`docs/editor-replace-modal.png` || **top 实测**（WSL Alpine，`wsl -d Alpine -- top`） | ✅ | `docs/editor-top.png` |
 | 多标签页（点击/Ctrl+Tab 切换、Ctrl+W 关闭、独立撤销历史） | ✅ | `docs/editor-tabs.png`、`docs/editor-tabs-modified.png` |
 | 文件树侧栏（打开文件夹、展开/折叠、点击打开） | ✅ | `docs/editor-tree.png` |
@@ -107,7 +111,7 @@ powershell -ExecutionPolicy Bypass -File scripts\import-wsl-alpine.ps1
 
 ## 端到端验证记录（2026-12-04）
 
-- `cargo test --workspace` → **105 passed, 0 failed**（core 42 + editor 9 + app 53 + gpu 1，其余 crate 0）
+- `cargo test --workspace` → **111 passed, 0 failed**（core 43 + editor 9 + app 58 + gpu 1，其余 crate 0）
 - 启动窗口后键入 `abc`，Ctrl+S → 磁盘文件出现 `abc`
 - 键入 `abc`，Ctrl+Z，Ctrl+S → 磁盘文件回到原文，没有 `abc`
 - 打开 120 行文件，连按 3 次 PageDown → 窗口显示 `LINE 051`–`LINE 076`
@@ -185,7 +189,10 @@ crates/
 - 语法高亮只支持 Python，且是**行级**：跨行三引号字符串不会整体着色；
   没有语义分析，函数/变量名颜色是启发式的
 - 替换确认是键盘/鼠标模态框：Tab/←/→ 切换，Enter 确认，鼠标点按钮；Esc 取消
-- 启动自检最多阻塞 2 秒，只检查 WSL/top，不检查 pyright/字体
+- 编码检测按 BOM/UTF-8/GBK 判定，未知编码会退回 GBK（可能乱码）；暂不支持手动选编码
+- 外部修改时保存会被拒绝（提示重开或另存），没有"覆盖/重载"选择框
+- 超过 20MB 或含 NUL 的文件拒绝打开；关闭时"保存并退出"对没有路径的新文件会报错并取消
+- 撤销仍是整篇快照，只是加了 64MB 内存上限；大文件仍可能很快耗尽预算
 - 没有文件树的新建/重命名/删除/刷新，侧栏不能拖动调宽；没有标签拖拽重排、没有关闭按钮
 - 项目搜索只搜常见文本扩展名、最多 200 条命中、不支持正则/大小写/全词；结果列表不显示上下文
 - 侧栏文件树最多 2000 行，超出的条目不会显示
@@ -236,6 +243,9 @@ crates/
   取消后文件仍为 `foo bar foo`，确认后保存为 `X bar X`
   （`docs/editor-replace-modal.png`；鼠标路径已实测）
 - 启动自检同时常驻状态栏右侧：`WSL Alpine 可用 / 不可用（top 需导入）`
+- P0 数据安全：GBK + CRLF 文件打开后 Ctrl+S，18 字节内容与保存前**逐字节一致**；
+  关闭有未保存修改的窗口会弹三按钮模态框，Esc 取消后进程仍存活；
+  原子保存/外部修改拒绝/二进制检测/undo 内存上限均有单测
 - 跨回看选中：`absolute_text((0,0),(1,5))` 取到 `line-0\nline-1`（历史+当前屏）；
   鼠标上报：1000/1002/1003/1006 解析与 X10/SGR 编码有单测
 - 没有自动保存 / 崩溃恢复；没有多窗口
