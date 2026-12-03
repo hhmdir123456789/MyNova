@@ -403,6 +403,7 @@ impl GuiApp {
 
         // 终端面板：鼠标上报优先，否则拖选文本
         if let Some(cell) = self.terminal_cell_at(x, y) {
+            self.terminal.focused = true;
             if let Some((view_row, col)) = self.terminal_view_cell(x, y) {
                 let mode = self
                     .terminal
@@ -486,6 +487,7 @@ impl GuiApp {
 
         // 编辑区：单击定位 / 双击选词 / 三击选行
         if let Some(pos) = self.editor_hit(x, y) {
+            self.terminal.focused = false;
             self.completion = None;
             self.context_menu = None;
             let now = std::time::Instant::now();
@@ -901,11 +903,20 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
-    pub fn set_selfcheck(&mut self, ok: bool, distro: &str) {        self.status_suffix = if ok {
+    pub fn set_selfcheck(&mut self, ok: bool, distro: &str) {
+        self.status_suffix = if ok {
             format!("WSL {distro} 可用")
         } else {
             format!("WSL {distro} 不可用（top 需导入）")
         };
+        self.window.request_redraw();
+    }
+
+    /// 跨显示器/缩放变化：重建 surface 配置并按新尺寸重新布局。
+    pub fn on_scale_changed(&mut self) {
+        let size = self.window.inner_size();
+        self.renderer.resize(size);
+        self.ensure_cursor_visible();
         self.window.request_redraw();
     }
 
@@ -1493,6 +1504,7 @@ impl GuiApp {
         }
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
+        let alt = self.modifiers.alt_key();
 
         if self.status_timer > 0 {
             self.status_timer -= 1;
@@ -1576,6 +1588,17 @@ impl GuiApp {
                     }
                 }
                 // raw 模式：直接转发按键，shell/全屏程序自己回显
+                if ctrl
+                    && matches!(&key_event.logical_key, Key::Character(ch) if ch.eq_ignore_ascii_case("v"))
+                {
+                    let text = self.clipboard.clone();
+                    if !text.is_empty() {
+                        self.terminal.scroll_back = 0;
+                        pty.send(&text);
+                    }
+                    self.window.request_redraw();
+                    return true;
+                }
                 let ctrl_c = matches!(
                     &key_event.logical_key,
                     Key::Character(ch) if ctrl && ch.eq_ignore_ascii_case("c")
@@ -2145,6 +2168,15 @@ impl GuiApp {
                 _ => false,
             },
             Key::Character(ch) => {
+                // AltGr（Ctrl+Alt）是字符输入，不是快捷键
+                if ctrl && alt {
+                    if !ch.is_empty() && !ch.chars().any(|c| c.is_control()) {
+                        self.editor.insert_text(ch);
+                        self.is_modified = true;
+                        self.update_title();
+                        return true;
+                    }
+                }
                 if ctrl {
                     return false;
                 }

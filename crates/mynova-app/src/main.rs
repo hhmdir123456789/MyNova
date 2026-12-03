@@ -100,6 +100,9 @@ impl ApplicationHandler for MyApp {
                 app.renderer.resize(size);
                 app.request_redraw();
             }
+            WindowEvent::ScaleFactorChanged { .. } => {
+                app.on_scale_changed();
+            }
             WindowEvent::ModifiersChanged(modifiers) => {
                 app.set_modifiers(modifiers.state());
             }

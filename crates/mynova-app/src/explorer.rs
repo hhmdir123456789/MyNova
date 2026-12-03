@@ -77,7 +77,11 @@ fn walk(
     };
     let mut items: Vec<_> = read_dir
         .filter_map(|entry| entry.ok())
-        .filter(|entry| should_show(&entry.path()))
+        .filter(|entry| {
+            // 跳过符号链接，避免目录环/重复遍历
+            let is_symlink = entry.file_type().map(|t| t.is_symlink()).unwrap_or(false);
+            !is_symlink && should_show(&entry.path())
+        })
         .collect();
 
     items.sort_by(|a, b| {
@@ -151,7 +155,11 @@ fn search_dir(dir: &Path, query: &str, max_hits: usize, hits: &mut Vec<SearchHit
     };
     let mut items: Vec<_> = read_dir
         .filter_map(|entry| entry.ok())
-        .filter(|entry| should_show(&entry.path()))
+        .filter(|entry| {
+            // 跳过符号链接，避免目录环/重复遍历
+            let is_symlink = entry.file_type().map(|t| t.is_symlink()).unwrap_or(false);
+            !is_symlink && should_show(&entry.path())
+        })
         .collect();
     items.sort_by(|a, b| a.file_name().to_string_lossy().cmp(&b.file_name().to_string_lossy()));
 

@@ -156,6 +156,14 @@ impl Drop for PtyTerminal {
     fn drop(&mut self) {
         if let Ok(mut child) = self.child.lock() {
             let _ = child.kill();
+            // 给子进程一点时间退出并回收，避免僵尸/句柄泄漏
+            for _ in 0..10 {
+                match child.try_wait() {
+                    Ok(Some(_)) => break,
+                    Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+                    Err(_) => break,
+                }
+            }
         }
     }
 }
