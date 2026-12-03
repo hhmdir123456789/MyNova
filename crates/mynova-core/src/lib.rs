@@ -5,6 +5,7 @@
 
 mod rope;
 mod cursor;
+mod conflict;
 mod diff;
 mod merge3;
 mod edit;
@@ -16,6 +17,7 @@ pub mod grapheme;
 pub use rope::Rope;
 pub use rope::SearchResult;
 pub use cursor::Cursor;
+pub use conflict::{ConflictChoice, ConflictHunk, conflict_hunks, resolve_conflicts};
 pub use diff::{DiffKind, DiffLine, diff_lines};
 pub use merge3::{MergeResult, merge3};
 pub use edit::Edit;
