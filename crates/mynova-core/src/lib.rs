@@ -5,6 +5,7 @@
 
 mod rope;
 mod cursor;
+mod diff;
 mod edit;
 mod selection;
 pub mod search;
@@ -14,6 +15,7 @@ pub mod grapheme;
 pub use rope::Rope;
 pub use rope::SearchResult;
 pub use cursor::Cursor;
+pub use diff::{DiffKind, DiffLine, diff_lines};
 pub use edit::Edit;
 pub use selection::Selection;
 pub use search::Search;
