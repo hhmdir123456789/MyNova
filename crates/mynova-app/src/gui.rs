@@ -209,6 +209,8 @@ pub struct GuiApp {
     pub find_whole_word: bool,
     pub last_watch: std::time::Instant,
     pub external_note: String,
+    pub conflict_modal: bool,
+    pub conflict_selected: usize,
 }
 
 impl GuiApp {
@@ -266,6 +268,8 @@ impl GuiApp {
             find_whole_word: false,
             last_watch: std::time::Instant::now(),
             external_note: String::new(),
+            conflict_modal: false,
+            conflict_selected: 0,
         }
     }
 
@@ -371,6 +375,18 @@ impl GuiApp {
 
     /// 鼠标按下：侧栏、标签栏、编辑区。
     pub fn on_mouse_down(&mut self, x: f32, y: f32) -> bool {
+        if self.conflict_modal {
+            let size = self.renderer.size();
+            let geo = modal_geometry(size.width as f32, size.height as f32);
+            for index in 0..3 {
+                let (bx, by, bw, bh) = geo.button_rect(index);
+                if x >= bx && x <= bx + bw && y >= by && y <= by + bh {
+                    self.apply_conflict(index);
+                    return true;
+                }
+            }
+            return true;
+        }
         if self.close_confirm {
             let size = self.renderer.size();
             let geo = modal_geometry(size.width as f32, size.height as f32);
@@ -918,6 +934,50 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn apply_conflict(&mut self, action: usize) {
+        self.conflict_modal = false;
+        let Some(path) = self.editor.file_path.clone() else {
+            return;
+        };
+        match action {
+            0 => {
+                // 覆盖：跳过 mtime 校验强制写入
+                match crate::fileio::write_file(
+                    &path,
+                    self.editor.rope.as_str(),
+                    self.editor.encoding,
+                    self.editor.line_ending,
+                    None,
+                ) {
+                    Ok(mtime) => {
+                        self.editor.disk_modified = Some(mtime);
+                        self.is_modified = false;
+                        self.update_title();
+                        self.show_status("已覆盖外部修改");
+                    }
+                    Err(err) => self.show_status(&format!("覆盖失败: {err}")),
+                }
+            }
+            1 => {
+                // 重载：丢弃本地修改，读回磁盘内容
+                match crate::fileio::read_file(&path) {
+                    Ok(loaded) => {
+                        self.editor.set_text(&loaded.text);
+                        self.editor.encoding = loaded.encoding;
+                        self.editor.line_ending = loaded.line_ending;
+                        self.editor.disk_modified = loaded.modified;
+                        self.is_modified = false;
+                        self.update_title();
+                        self.show_status("已从磁盘重载");
+                    }
+                    Err(err) => self.show_status(&format!("重载失败: {err}")),
+                }
+            }
+            _ => self.show_status("已取消保存"),
+        }
+        self.window.request_redraw();
+    }
+
     pub fn set_selfcheck(&mut self, ok: bool, distro: &str) {        self.status_suffix = if ok {
             format!("WSL {distro} 可用")
         } else {
@@ -1259,13 +1319,24 @@ impl GuiApp {
         if std::env::var_os("MYNOVA_DEBUG_KEYS").is_some() {
             eprintln!("SAVE {} ({} chars)", path.display(), self.editor.rope.len());
         }
-        let mtime = crate::fileio::write_file(
+        let result = crate::fileio::write_file(
             &path,
             self.editor.rope.as_str(),
             self.editor.encoding,
             self.editor.line_ending,
             self.editor.disk_modified,
-        )?;
+        );
+        let mtime = match result {
+            Ok(mtime) => mtime,
+            Err(err) if format!("{err}").contains("外部修改") => {
+                self.conflict_modal = true;
+                self.conflict_selected = 0;
+                self.show_status("文件已被外部修改：覆盖 / 重载 / 取消");
+                self.window.request_redraw();
+                return Ok(());
+            }
+            Err(err) => return Err(err),
+        };
         self.editor.disk_modified = Some(mtime);
         self.is_modified = false;
         self.update_title();
@@ -1563,6 +1634,30 @@ impl GuiApp {
         }
         if key_event.state != ElementState::Pressed {
             return false;
+        }
+
+        if self.conflict_modal {
+            match &key_event.logical_key {
+                Key::Named(NamedKey::ArrowLeft)
+                | Key::Named(NamedKey::ArrowRight)
+                | Key::Named(NamedKey::Tab) => {
+                    self.conflict_selected = (self.conflict_selected + 1) % 3;
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    let action = self.conflict_selected;
+                    self.apply_conflict(action);
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.conflict_modal = false;
+                    self.show_status("已取消保存");
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => return true,
+            }
         }
 
         if let Some(input) = self.goto_line.clone() {
@@ -3051,7 +3146,17 @@ impl GuiApp {
             None
         };
 
-        let modal_view = if self.close_confirm {
+        let modal_view = if self.conflict_modal {
+            Some(ModalView {
+                title: "文件已被外部修改".to_string(),
+                message: "覆盖会丢弃磁盘内容，重载会丢弃本地修改。".to_string(),
+                buttons: vec!["覆盖".to_string(), "重载".to_string(), "取消".to_string()],
+                selected: self.conflict_selected,
+                bg: self.theme.gutter_bg,
+                fg: self.theme.fg,
+                selected_bg: self.theme.selection,
+            })
+        } else if self.close_confirm {
             Some(ModalView {
                 title: "退出 MyNova".to_string(),
                 message: format!(
