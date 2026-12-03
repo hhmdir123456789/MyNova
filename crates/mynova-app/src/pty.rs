@@ -126,6 +126,10 @@ impl PtyTerminal {
             .unwrap_or_default()
     }
 
+    pub fn screen_version(&self) -> u64 {
+        self.screen.lock().map(|screen| screen.version).unwrap_or(0)
+    }
+
     pub fn mouse_mode(&self) -> u16 {
         self.screen
             .lock()

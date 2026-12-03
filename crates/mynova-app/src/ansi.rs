@@ -32,6 +32,7 @@ pub struct Screen {
     pub cols: usize,
     buffer: Buffer,
     saved: Option<Box<Buffer>>,
+    pub version: u64,
     pub row: usize,
     pub col: usize,
     fg: [u8; 3],
@@ -66,12 +67,14 @@ impl Screen {
             cols,
             buffer: Buffer {
                 cells: vec![blank_cell(); rows * cols],
-                row: 0,
+                version: 0,
+            row: 0,
                 col: 0,
                 scroll_top: 0,
                 scroll_bottom: rows - 1,
             },
             saved: None,
+            version: 0,
             row: 0,
             col: 0,
             fg: DEFAULT_FG,
@@ -88,6 +91,7 @@ impl Screen {
         for ch in input.chars() {
             self.feed_char(ch);
         }
+        self.version = self.version.wrapping_add(1);
     }
 
     /// 调整网格尺寸（保留左上角内容，光标/滚动区夹紧）。
@@ -105,6 +109,7 @@ impl Screen {
         }
         self.rows = rows;
         self.cols = cols;
+        self.version = self.version.wrapping_add(1);
         self.buffer.cells = cells;
         self.buffer.scroll_top = 0;
         self.buffer.scroll_bottom = rows - 1;
@@ -689,7 +694,9 @@ mod tests {
     #[test]
     fn writes_plain_text_and_wraps() {
         let mut screen = Screen::new(3, 5);
+        let before = screen.version;
         screen.feed("hello world");
+        assert!(screen.version > before);
         let lines = screen.lines();
         assert_eq!(lines[0][0].0, "hello");
         assert_eq!(lines[1][0].0, " worl");
