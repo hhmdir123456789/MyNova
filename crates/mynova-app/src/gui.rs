@@ -224,6 +224,7 @@ pub struct GuiApp {
     pub delete_target: Option<PathBuf>,
     pub recent: Vec<PathBuf>,
     pub palette: Option<PaletteState>,
+    pub about_modal: bool,
 }
 
 impl GuiApp {
@@ -291,6 +292,7 @@ impl GuiApp {
             delete_target: None,
             recent: Vec::new(),
             palette: None,
+            about_modal: false,
         }
     }
 
@@ -1877,6 +1879,17 @@ impl GuiApp {
                 }
                 _ => return true,
             }
+        }
+
+        if self.about_modal {
+            match &key_event.logical_key {
+                Key::Named(NamedKey::Enter) | Key::Named(NamedKey::Escape) => {
+                    self.about_modal = false;
+                    self.window.request_redraw();
+                }
+                _ => {}
+            }
+            return true;
         }
 
         if let Some(mut palette) = self.palette.take() {
@@ -3467,7 +3480,17 @@ impl GuiApp {
             None
         };
 
-        let modal_view = if self.delete_target.is_some() {
+        let modal_view = if self.about_modal {
+            Some(ModalView {
+                title: "关于 MyNova".to_string(),
+                message: "MyNova 0.6.0 · Rust 单文件编辑器原型".to_string(),
+                buttons: vec!["确定".to_string()],
+                selected: 0,
+                bg: self.theme.gutter_bg,
+                fg: self.theme.fg,
+                selected_bg: self.theme.selection,
+            })
+        } else if self.delete_target.is_some() {
             Some(ModalView {
                 title: "确认删除".to_string(),
                 message: self
