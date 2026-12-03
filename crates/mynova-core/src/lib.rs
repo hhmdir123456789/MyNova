@@ -5,7 +5,6 @@
 
 mod rope;
 mod cursor;
-mod edit;
 mod selection;
 pub mod search;
 mod history;
@@ -14,7 +13,6 @@ pub mod grapheme;
 pub use rope::Rope;
 pub use rope::SearchResult;
 pub use cursor::Cursor;
-pub use edit::Edit;
 pub use selection::Selection;
 pub use search::Search;
 pub use history::History;
