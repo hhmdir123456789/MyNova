@@ -12,11 +12,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: 安装 Linux 窗口系统依赖
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libx11-xcb-dev libxcb1-dev \
             libwayland-dev libgl1-mesa-dev
       - name: 构建全部 crate
         run: cargo build --workspace
-      - name: 运行测试（core 44 + editor 9 + app 61 + gpu 1）
+      - name: 运行测试（core 46 + editor 9 + app 64 + gpu 1）
         run: cargo test --workspace
