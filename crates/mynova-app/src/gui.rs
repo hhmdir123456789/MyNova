@@ -1828,8 +1828,8 @@ impl GuiApp {
         if let Some(mut palette) = self.palette.take() {
             let mut run: Option<&'static str> = None;
             match &key_event.logical_key {
-                Key::Character(ch) if !ctrl => palette.query.push_str(ch),
-                Key::Named(NamedKey::Space) if !ctrl => palette.query.push(' '),
+                Key::Character(ch) if !self.modifiers.control_key() => palette.query.push_str(ch),
+                Key::Named(NamedKey::Space) if !self.modifiers.control_key() => palette.query.push(' '),
                 Key::Named(NamedKey::Backspace) => {
                     palette.query.pop();
                 }
