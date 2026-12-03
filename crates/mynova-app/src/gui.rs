@@ -3245,15 +3245,6 @@ fn matching_brackets(text: &str, pos: usize) -> Option<(usize, usize)> {
         return None;
     };
     let found = chars[index];
-    let (open, close, forward) = match found {
-        '(' => ('(', ')', true),
-        ')' => ('(', ')', false),
-        '[' => ('[', ']', true),
-        ']' => ('[', ']', false),
-        '{' => ('{', '}', true),
-        '}' => ('{', '}', false),
-        _ => return None,
-    };
     let pair_of = |ch: char| match ch {
         '(' => ')',
         '[' => ']',
