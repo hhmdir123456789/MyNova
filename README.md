@@ -92,6 +92,7 @@ powershell -ExecutionPolicy Bypass -File scripts\import-wsl-alpine.ps1
 | Ctrl+C / V / X / A | 复制 / 粘贴 / 剪切 / 全选 |
 | Ctrl+F | 打开查找栏（Enter 下一个 / Shift+Enter 上一个） |
 | Ctrl+G | 跳转到行（输入行号，Enter 确认 / Esc 取消） |
+| 括号匹配 | 光标处/前一个括号高亮（全文栈匹配，≤20 万字符） |
 | Ctrl+H | 查找 + 替换（Tab 切字段，Enter 替换当前，Shift+Enter 上一个，Ctrl+Enter 确认全部） |
 | Enter / Shift+Enter（查找栏内） | 下一个 / 上一个命中 |
 | Ctrl+Tab / Ctrl+Shift+Tab | 下一个 / 上一个标签页 |
@@ -115,7 +116,7 @@ powershell -ExecutionPolicy Bypass -File scripts\import-wsl-alpine.ps1
 
 ## 端到端验证记录（2026-12-04）
 
-- `cargo test --workspace` → **114 passed, 0 failed**（core 44 + editor 9 + app 60 + gpu 1，其余 crate 0）
+- `cargo test --workspace` → **115 passed, 0 failed**（core 44 + editor 9 + app 61 + gpu 1，其余 crate 0）
 - 启动窗口后键入 `abc`，Ctrl+S → 磁盘文件出现 `abc`
 - 键入 `abc`，Ctrl+Z，Ctrl+S → 磁盘文件回到原文，没有 `abc`
 - 打开 120 行文件，连按 3 次 PageDown → 窗口显示 `LINE 051`–`LINE 076`

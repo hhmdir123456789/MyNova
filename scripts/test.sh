@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# 真实测试清单：core 44 + editor 9 + app 60 + gpu 1 = 114。
+# 真实测试清单：core 44 + editor 9 + app 61 + gpu 1 = 115。
 # 其他 crate 目前是占位，没有测试。
 cargo test --workspace

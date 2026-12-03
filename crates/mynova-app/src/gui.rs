@@ -2626,7 +2626,7 @@ impl GuiApp {
             Some(self.editor.selection.get_range())
         };
 
-        let matches: Vec<(usize, usize)> = if self.editor.is_find_mode {
+        let mut matches: Vec<(usize, usize)> = if self.editor.is_find_mode {
             self.editor
                 .find_results
                 .iter()
@@ -2635,6 +2635,17 @@ impl GuiApp {
         } else {
             Vec::new()
         };
+        if !self.editor.is_find_mode
+            && self.editor.rope.len() <= 200_000
+            && !self.editor.rope.is_empty()
+        {
+            if let Some((left, right)) =
+                matching_brackets(self.editor.rope.as_str(), self.editor.cursor.pos)
+            {
+                matches.push((left, left + 1));
+                matches.push((right, right + 1));
+            }
+        }
 
         let language = if self.is_python() { "Python" } else { "Plain Text" };
         let top_bar = if let Some(input) = &self.goto_line {
@@ -3219,6 +3230,75 @@ fn selection_text(
     out.trim_end_matches('\n').to_string()
 }
 
+/// 光标处/前一个字符的括号配对（字符下标，0-based）。
+fn matching_brackets(text: &str, pos: usize) -> Option<(usize, usize)> {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.is_empty() {
+        return None;
+    }
+    let is_bracket = |ch: char| matches!(ch, '(' | ')' | '[' | ']' | '{' | '}');
+    let index = if pos < chars.len() && is_bracket(chars[pos]) {
+        pos
+    } else if pos > 0 && is_bracket(chars[pos - 1]) {
+        pos - 1
+    } else {
+        return None;
+    };
+    let found = chars[index];
+    let (open, close, forward) = match found {
+        '(' => ('(', ')', true),
+        ')' => ('(', ')', false),
+        '[' => ('[', ']', true),
+        ']' => ('[', ']', false),
+        '{' => ('{', '}', true),
+        '}' => ('{', '}', false),
+        _ => return None,
+    };
+    let pair_of = |ch: char| match ch {
+        '(' => ')',
+        '[' => ']',
+        '{' => '}',
+        ')' => '(',
+        ']' => '[',
+        '}' => '{',
+        _ => ch,
+    };
+    let open_side = matches!(found, '(' | '[' | '{');
+    let mut stack = vec![found];
+    if open_side {
+        for i in index + 1..chars.len() {
+            let ch = chars[i];
+            if matches!(ch, '(' | '[' | '{') {
+                stack.push(ch);
+            } else if matches!(ch, ')' | ']' | '}') {
+                let Some(top) = stack.pop() else { return None };
+                if pair_of(top) != ch {
+                    return None;
+                }
+                if stack.is_empty() {
+                    return Some((index, i));
+                }
+            }
+        }
+    } else {
+        for i in (0..index).rev() {
+            let ch = chars[i];
+            if matches!(ch, ')' | ']' | '}') {
+                stack.push(ch);
+            } else if matches!(ch, '(' | '[' | '{') {
+                let Some(top) = stack.pop() else { return None };
+                if pair_of(top) != ch {
+                    return None;
+                }
+                if stack.is_empty() {
+                    return Some((i, index));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// 解析跳行输入：1-based，越界夹到最后一行；0/空/非数字无效。
 fn parse_goto_line(input: &str, line_count: usize) -> Option<usize> {
     let number: usize = input.trim().parse().ok()?;
@@ -3241,9 +3321,19 @@ fn sidebar_divider_hit(x: f32, sidebar_width: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        clamp_sidebar_width, column_at_x, parse_goto_line, scroll_for_drag, selection_text,
-        sidebar_divider_hit, word_bounds,
+        clamp_sidebar_width, column_at_x, matching_brackets, parse_goto_line, scroll_for_drag,
+        selection_text, sidebar_divider_hit, word_bounds,
     };
+
+    #[test]
+    fn bracket_matching_handles_nesting_and_cursor_sides() {
+        assert_eq!(matching_brackets("a(b)c", 1), Some((1, 3)));
+        assert_eq!(matching_brackets("a(b)c", 2), Some((1, 3)));
+        assert_eq!(matching_brackets("a(b)c", 3), Some((1, 3)));
+        assert_eq!(matching_brackets("{[x]}", 0), Some((0, 4)));
+        assert_eq!(matching_brackets("(a]b)", 0), None);
+        assert_eq!(matching_brackets("abc", 1), None);
+    }
 
     #[test]
     fn goto_line_parses_and_clamps() {
