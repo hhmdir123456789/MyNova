@@ -1,0 +1,105 @@
+//! 会话持久化：主题、打开的文件、最近文件。窗口尺寸暂不恢复。
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Value};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Session {
+    pub dark: bool,
+    pub tabs: Vec<PathBuf>,
+    pub recent: Vec<PathBuf>,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            dark: true,
+            tabs: Vec::new(),
+            recent: Vec::new(),
+        }
+    }
+}
+
+pub fn path() -> PathBuf {
+    if let Ok(custom) = std::env::var("MYNOVA_SETTINGS") {
+        return PathBuf::from(custom);
+    }
+    let base = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("MyNova").join("settings.json")
+}
+
+pub fn load() -> Session {
+    load_from(&path())
+}
+
+pub fn save(session: &Session) {
+    let _ = save_to(&path(), session);
+}
+
+pub fn load_from(path: &Path) -> Session {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Session::default();
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return Session::default();
+    };
+    let strings = |key: &str| -> Vec<PathBuf> {
+        value[key]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(PathBuf::from)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    Session {
+        dark: value["dark"].as_bool().unwrap_or(true),
+        tabs: strings("tabs"),
+        recent: strings("recent"),
+    }
+}
+
+pub fn save_to(path: &Path, session: &Session) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tabs: Vec<String> = session
+        .tabs
+        .iter()
+        .map(|path| path.to_string_lossy().to_string())
+        .collect();
+    let recent: Vec<String> = session
+        .recent
+        .iter()
+        .map(|path| path.to_string_lossy().to_string())
+        .collect();
+    let value = json!({ "dark": session.dark, "tabs": tabs, "recent": recent });
+    std::fs::write(path, serde_json::to_string_pretty(&value).unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("mynova-session-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let session = Session {
+            dark: false,
+            tabs: vec![PathBuf::from("C:/a.py")],
+            recent: vec![PathBuf::from("C:/b.py"), PathBuf::from("C:/c.py")],
+        };
+        save_to(&path, &session).unwrap();
+        assert_eq!(load_from(&path), session);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

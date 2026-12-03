@@ -213,6 +213,7 @@ pub struct GuiApp {
     pub conflict_selected: usize,
     pub rename_target: Option<(PathBuf, String)>,
     pub delete_target: Option<PathBuf>,
+    pub recent: Vec<PathBuf>,
 }
 
 impl GuiApp {
@@ -274,7 +275,39 @@ impl GuiApp {
             conflict_selected: 0,
             rename_target: None,
             delete_target: None,
+            recent: Vec::new(),
         }
+    }
+
+    pub fn apply_session(&mut self, session: &crate::settings::Session) {
+        if session.dark != self.is_dark() {
+            self.toggle_theme();
+        }
+        self.recent = session.recent.clone();
+        self.window.request_redraw();
+    }
+
+    pub fn session_snapshot(&self) -> crate::settings::Session {
+        let mut tabs = Vec::new();
+        if let Some(path) = &self.editor.file_path {
+            tabs.push(path.clone());
+        }
+        for (index, tab) in self.tabs.iter().enumerate() {
+            if index != self.active {
+                if let Some(path) = &tab.path {
+                    tabs.push(path.clone());
+                }
+            }
+        }
+        crate::settings::Session {
+            dark: self.is_dark(),
+            tabs,
+            recent: self.recent.clone(),
+        }
+    }
+
+    pub fn save_session(&self) {
+        crate::settings::save(&self.session_snapshot());
     }
 
     // ── 标签页 ──────────────────────────────────────────────────
@@ -1392,7 +1425,7 @@ impl GuiApp {
             self.editor = editor;
             self.is_modified = false;
             self.tabs[0].name = file_name;
-            self.tabs[0].path = Some(path);
+            self.tabs[0].path = Some(path.clone());
             self.tabs[0].modified = false;
             self.tabs[0].editor = None;
             self.active = 0;
@@ -1402,6 +1435,9 @@ impl GuiApp {
             self.add_tab(editor, false);
         }
         self.scroll_x = 0.0;
+        self.recent.retain(|recent| recent != &path);
+        self.recent.insert(0, path.clone());
+        self.recent.truncate(10);
         self.show_status("已打开");
         Ok(())
     }

@@ -7,6 +7,7 @@ mod gui;
 mod lsp;
 mod pty;
 mod runner;
+mod settings;
 mod syntax;
 
 use std::sync::Arc;
@@ -24,6 +25,7 @@ use winit::{
 struct MyApp {
     app: Option<GuiApp>,
     selfcheck: Option<(bool, String)>,
+    session: Option<settings::Session>,
 }
 
 impl MyApp {
@@ -68,6 +70,16 @@ impl ApplicationHandler for MyApp {
             Ok(mut app) => {
                 if let Some((ok, distro)) = &self.selfcheck {
                     app.set_selfcheck(*ok, distro);
+                }
+                if let Some(session) = &self.session {
+                    app.apply_session(session);
+                    if std::env::args_os().len() == 1 {
+                        for path in session.tabs.clone() {
+                            if path.exists() {
+                                let _ = app.open_path(path);
+                            }
+                        }
+                    }
                 }
                 Self::open_cli_file(&mut app);
                 app.request_redraw();
@@ -191,6 +203,7 @@ impl ApplicationHandler for MyApp {
             if let Some(client) = &app.lsp.client {
                 client.shutdown();
             }
+            app.save_session();
         }
     }
 }
@@ -263,6 +276,7 @@ fn main() -> Result<()> {
     let mut app = MyApp {
         app: None,
         selfcheck: Some((wsl_ok, wsl_distro.clone())),
+        session: Some(settings::load()),
     };
     event_loop.run_app(&mut app).context("事件循环异常退出")?;
     Ok(())
