@@ -10,9 +10,9 @@ use std::sync::{Arc, Mutex};
 use anyhow::Result;
 use mynova_core::{Editor, Theme};
 use mynova_gpu::{
-    CompletionView, Frame, LineItem, PanelLine, PanelView, Renderer, SidebarRow,
-    SidebarView, Span, PANEL_HEIGHT, SIDEBAR_ROWS_TOP, SIDEBAR_WIDTH, STATUS_BAR_HEIGHT,
-    TAB_START_X, TAB_WIDTH, TOP_BAR_HEIGHT, TREE_ROW_HEIGHT,
+    CompletionView, ContextMenuView, Frame, LineItem, PanelLine, PanelView, Renderer,
+    SidebarRow, SidebarView, Span, PANEL_HEIGHT, SIDEBAR_ROWS_TOP, SIDEBAR_WIDTH,
+    STATUS_BAR_HEIGHT, TAB_START_X, TAB_WIDTH, TOP_BAR_HEIGHT, TREE_ROW_HEIGHT,
 };
 use rfd::FileDialog;
 
@@ -29,6 +29,8 @@ use winit::{
 const TEXT_FILTERS: &[&str] = &[
     "txt", "rs", "py", "js", "html", "css", "json", "toml", "md",
 ];
+
+const CONTEXT_ITEMS: [&str; 4] = ["复制", "剪切", "粘贴", "全选"];
 
 /// 非活动标签的快照。
 ///
@@ -128,6 +130,7 @@ pub struct TerminalState {
     pub history: Arc<Mutex<Vec<OutputLine>>>,
     pub done: Arc<AtomicBool>,
     pub running: bool,
+    pub pty: Option<crate::pty::PtyTerminal>,
 }
 
 impl TerminalState {
@@ -139,8 +142,15 @@ impl TerminalState {
             history: Arc::new(Mutex::new(Vec::new())),
             done: Arc::new(AtomicBool::new(true)),
             running: false,
+            pty: None,
         }
     }
+}
+
+pub struct ContextMenuState {
+    pub x: f32,
+    pub y: f32,
+    pub selected: usize,
 }
 
 pub struct GuiApp {
@@ -164,6 +174,10 @@ pub struct GuiApp {
     pub terminal: TerminalState,
     pub mouse_anchor: Option<usize>,
     pub mouse_dragging: bool,
+    pub scroll_x: f32,
+    pub context_menu: Option<ContextMenuState>,
+    pub last_click: Option<(std::time::Instant, f32, f32)>,
+    pub click_count: u8,
 }
 
 impl GuiApp {
@@ -199,6 +213,10 @@ impl GuiApp {
             terminal: TerminalState::new(),
             mouse_anchor: None,
             mouse_dragging: false,
+            scroll_x: 0.0,
+            context_menu: None,
+            last_click: None,
+            click_count: 0,
         }
     }
 
@@ -242,6 +260,7 @@ impl GuiApp {
         self.editor = editor;
         self.is_modified = self.tabs[index].modified;
         self.active = index;
+        self.scroll_x = 0.0;
         self.update_title();
         self.window.request_redraw();
     }
@@ -277,6 +296,7 @@ impl GuiApp {
         self.editor = self.tabs[next].editor.take().unwrap_or_else(Editor::new);
         self.is_modified = self.tabs[next].modified;
         self.active = next;
+        self.scroll_x = 0.0;
         self.update_title();
         self.window.request_redraw();
     }
@@ -302,6 +322,9 @@ impl GuiApp {
 
     /// 鼠标按下：侧栏、标签栏、编辑区。
     pub fn on_mouse_down(&mut self, x: f32, y: f32) -> bool {
+        if self.context_menu.is_some() && self.handle_context_menu_click(x, y) {
+            return true;
+        }
         // 侧栏优先：文件树/搜索结果行
         if self.sidebar.visible && x < SIDEBAR_WIDTH {
             if y >= SIDEBAR_ROWS_TOP {
@@ -334,16 +357,137 @@ impl GuiApp {
             return true;
         }
 
-        // 编辑区：点击定位 + 开始拖拽选择
+        // 编辑区：单击定位 / 双击选词 / 三击选行
         if let Some(pos) = self.editor_hit(x, y) {
             self.completion = None;
+            self.context_menu = None;
+            let now = std::time::Instant::now();
+            let mut count = 1u8;
+            if let Some((time, last_x, last_y)) = self.last_click {
+                if now.duration_since(time) < std::time::Duration::from_millis(500)
+                    && (x - last_x).abs() < 8.0
+                    && (y - last_y).abs() < 8.0
+                {
+                    count = (self.click_count + 1).min(3);
+                }
+            }
+            self.last_click = Some((now, x, y));
+            self.click_count = count;
+            if std::env::var_os("MYNOVA_DEBUG_KEYS").is_some() {
+                eprintln!("CLICK count={count} pos={pos} ({x:.0},{y:.0})");
+            }
             self.editor.move_cursor_to(pos);
-            self.mouse_anchor = Some(pos);
-            self.mouse_dragging = true;
+
+            if count >= 3 {
+                let start = self.editor.rope.line_start(pos);
+                let end = self.editor.rope.line_end(pos);
+                if end > start {
+                    self.editor.selection.start = start;
+                    self.editor.selection.end = end;
+                }
+            } else if count == 2 {
+                let start = self.editor.rope.line_start(pos);
+                let end = self.editor.rope.line_end(pos);
+                let text = self.editor.rope.slice(start, end);
+                let (word_start, word_end) = word_bounds(&text, pos - start);
+                if word_end > word_start {
+                    self.editor.move_cursor_to(start + word_end);
+                    self.editor.selection.start = start + word_start;
+                    self.editor.selection.end = start + word_end;
+                }
+            } else {
+                self.mouse_anchor = Some(pos);
+                self.mouse_dragging = true;
+            }
             self.window.request_redraw();
             return true;
         }
         false
+    }
+
+    pub fn on_mouse_right_down(&mut self, x: f32, y: f32) -> bool {
+        if let Some(pos) = self.editor_hit(x, y) {
+            // 右键点在已有选区内时保留选区，否则收起菜单前会先清掉要复制的内容
+            let (start, end) = self.editor.selection.get_range();
+            let inside_selection =
+                !self.editor.selection.is_empty() && pos >= start && pos <= end;
+            if !inside_selection {
+                self.editor.move_cursor_to(pos);
+            }
+            self.context_menu = Some(ContextMenuState {
+                x,
+                y,
+                selected: 0,
+            });
+            self.window.request_redraw();
+            return true;
+        }
+        false
+    }
+
+    fn context_menu_geometry(&self) -> Option<(f32, f32, f32, f32)> {
+        let menu = self.context_menu.as_ref()?;
+        let width = 140.0;
+        let row_h = 24.0;
+        let pad = 3.0;
+        let height = CONTEXT_ITEMS.len() as f32 * row_h + pad * 2.0;
+        let panel_h = if self.panel.visible { PANEL_HEIGHT } else { 0.0 };
+        let bottom = self.renderer.size().height as f32 - STATUS_BAR_HEIGHT - panel_h;
+        let max_x = self.renderer.size().width as f32 - width - 4.0;
+        let max_y = (bottom - height).max(TOP_BAR_HEIGHT + 2.0);
+        let x = menu.x.min(max_x).max(4.0);
+        let y = menu.y.clamp(TOP_BAR_HEIGHT + 2.0, max_y);
+        Some((x, y, width, height))
+    }
+
+    fn handle_context_menu_click(&mut self, x: f32, y: f32) -> bool {
+        let Some((menu_x, menu_y, width, height)) = self.context_menu_geometry() else {
+            return false;
+        };
+        if x >= menu_x && x <= menu_x + width && y >= menu_y && y <= menu_y + height {
+            let row_h = 24.0;
+            let pad = 3.0;
+            let index = ((y - menu_y - pad) / row_h).floor().max(0.0) as usize;
+            if index < CONTEXT_ITEMS.len() {
+                self.run_context_action(index);
+            }
+            return true;
+        }
+        self.context_menu = None;
+        false
+    }
+
+    fn run_context_action(&mut self, index: usize) {
+        match index {
+            0 => {
+                self.clipboard = self.editor.get_selected_text();
+                if !self.clipboard.is_empty() {
+                    self.show_status("已复制");
+                }
+            }
+            1 => {
+                self.clipboard = self.editor.get_selected_text();
+                self.editor.delete_selection();
+                self.is_modified = true;
+                self.update_title();
+                self.show_status("已剪切");
+            }
+            2 => {
+                let text = self.clipboard.clone();
+                if !text.is_empty() {
+                    self.editor.insert_text(&text);
+                    self.is_modified = true;
+                    self.update_title();
+                    self.show_status("已粘贴");
+                }
+            }
+            3 => {
+                self.editor.select_all();
+                self.show_status("全选");
+            }
+            _ => {}
+        }
+        self.context_menu = None;
     }
 
     pub fn on_mouse_up(&mut self) {
@@ -371,6 +515,12 @@ impl GuiApp {
 
     pub fn on_mouse_wheel(&mut self, lines: f32) {
         if lines == 0.0 {
+            return;
+        }
+        if self.modifiers.shift_key() {
+            let delta = lines.round() * 40.0;
+            self.scroll_x = (self.scroll_x - delta).max(0.0);
+            self.window.request_redraw();
             return;
         }
         let total = self.editor.rope.line_count();
@@ -404,7 +554,7 @@ impl GuiApp {
             .chars()
             .map(|ch| self.renderer.char_advance(ch))
             .collect();
-        let col = column_at_x(&advances, x - origin);
+        let col = column_at_x(&advances, x - origin + self.scroll_x);
         Some(start + col)
     }
 
@@ -568,6 +718,7 @@ impl GuiApp {
         } else {
             self.add_tab(editor, false);
         }
+        self.scroll_x = 0.0;
         self.show_status("已打开");
         Ok(())
     }
@@ -608,6 +759,7 @@ impl GuiApp {
         let mut editor = Editor::new();
         editor.file_name = format!("未命名 {}", self.tabs.len() + 1);
         self.add_tab(editor, false);
+        self.scroll_x = 0.0;
         self.show_status("新建文件");
     }
 
@@ -783,9 +935,68 @@ impl GuiApp {
             }
         }
 
+        // 右键菜单按键
+        if self.context_menu.is_some() {
+            let mut action = 0u8;
+            if let Some(menu) = self.context_menu.as_mut() {
+                match &key_event.logical_key {
+                    Key::Named(NamedKey::ArrowDown) => {
+                        menu.selected = (menu.selected + 1) % CONTEXT_ITEMS.len();
+                        action = 1;
+                    }
+                    Key::Named(NamedKey::ArrowUp) => {
+                        menu.selected =
+                            (menu.selected + CONTEXT_ITEMS.len() - 1) % CONTEXT_ITEMS.len();
+                        action = 1;
+                    }
+                    Key::Named(NamedKey::Enter) => {
+                        action = 2;
+                    }
+                    Key::Named(NamedKey::Escape) => {
+                        action = 3;
+                    }
+                    _ => {
+                        action = 4;
+                    }
+                }
+            }
+            match action {
+                1 => {
+                    self.window.request_redraw();
+                    return true;
+                }
+                2 => {
+                    let index = self
+                        .context_menu
+                        .as_ref()
+                        .map(|menu| menu.selected)
+                        .unwrap_or(0);
+                    self.run_context_action(index);
+                    self.window.request_redraw();
+                    return true;
+                }
+                3 => {
+                    self.context_menu = None;
+                    self.window.request_redraw();
+                    return true;
+                }
+                4 => {
+                    self.context_menu = None;
+                }
+                _ => {}
+            }
+        }
+
         // 终端输入
         if self.terminal.focused {
             match &key_event.logical_key {
+                Key::Character(c) if ctrl && c.eq_ignore_ascii_case("c") => {
+                    if let Some(pty) = &self.terminal.pty {
+                        pty.send("\u{3}");
+                    }
+                    self.window.request_redraw();
+                    return true;
+                }
                 Key::Character(c) if !ctrl => {
                     self.terminal.input.push_str(c);
                     self.window.request_redraw();
@@ -1454,13 +1665,37 @@ impl GuiApp {
             self.terminal.focused = true;
             self.panel.visible = true;
             self.lsp.show_diagnostics = false;
-            self.show_status("终端：输入命令，Enter 执行，Esc 退出");
+            if self.terminal.pty.is_none() {
+                match crate::pty::PtyTerminal::spawn() {
+                    Ok(pty) => {
+                        self.show_status(&format!("PTY 终端：{}", pty.shell));
+                        self.terminal.pty = Some(pty);
+                    }
+                    Err(err) => {
+                        self.show_status(&format!("PTY 不可用，回退命令面板：{err}"));
+                    }
+                }
+            } else {
+                self.show_status("终端：输入命令，Enter 执行，Esc 退出");
+            }
         }
         self.ensure_cursor_visible();
         self.window.request_redraw();
     }
 
     fn run_terminal_command(&mut self) {
+        if let Some(pty) = &self.terminal.pty {
+            let command = self.terminal.input.clone();
+            let payload = if command.is_empty() {
+                "\r".to_string()
+            } else {
+                format!("{command}\r")
+            };
+            pty.send(&payload);
+            self.terminal.input.clear();
+            self.window.request_redraw();
+            return;
+        }
         let command = self.terminal.input.trim().to_string();
         if command.is_empty() {
             return;
@@ -1485,6 +1720,9 @@ impl GuiApp {
     }
 
     pub fn terminal_running(&self) -> bool {
+        if self.terminal.active && self.terminal.pty.is_some() {
+            return true;
+        }
         self.terminal.running
     }
 
@@ -1701,12 +1939,15 @@ impl GuiApp {
                     title_fg: self.theme.status_fg,
                 })
             } else if self.terminal.active {
-                let history = self
-                    .terminal
-                    .history
-                    .lock()
-                    .map(|guard| guard.clone())
-                    .unwrap_or_default();
+                let history = if let Some(pty) = &self.terminal.pty {
+                    pty.output()
+                } else {
+                    self.terminal
+                        .history
+                        .lock()
+                        .map(|guard| guard.clone())
+                        .unwrap_or_default()
+                };
                 let mut lines: Vec<PanelLine> = history
                     .iter()
                     .map(|line| PanelLine {
@@ -1718,13 +1959,17 @@ impl GuiApp {
                     text: format!("> {}", self.terminal.input),
                     color: [120, 200, 255],
                 });
-                let title = if self.terminal.running {
-                    "终端（运行中）".to_string()
+                let mode = if let Some(pty) = &self.terminal.pty {
+                    if pty.alive() {
+                        format!("PTY {}", pty.shell)
+                    } else {
+                        format!("PTY {}（已退出）", pty.shell)
+                    }
                 } else {
-                    "终端  F6 聚焦/退出  Ctrl+` 关闭".to_string()
+                    "命令面板".to_string()
                 };
                 Some(PanelView {
-                    title,
+                    title: format!("终端（{mode}）  F6 聚焦/退出  Ctrl+` 关闭"),
                     lines,
                     bg: self.theme.gutter_bg,
                     title_fg: self.theme.status_fg,
@@ -1766,6 +2011,7 @@ impl GuiApp {
                 row,
                 total,
                 self.sidebar.visible,
+                self.scroll_x,
             ))
         } else {
             None
@@ -1782,6 +2028,16 @@ impl GuiApp {
             }),
             _ => None,
         };
+
+        let context_view = self.context_menu.as_ref().map(|menu| ContextMenuView {
+            items: CONTEXT_ITEMS.iter().map(|item| item.to_string()).collect(),
+            selected: menu.selected,
+            x: menu.x,
+            y: menu.y,
+            bg: self.theme.gutter_bg,
+            fg: self.theme.fg,
+            selected_bg: self.theme.selection,
+        });
 
         let frame = Frame {
             bg: self.theme.bg,
@@ -1810,6 +2066,8 @@ impl GuiApp {
             sidebar: sidebar_view,
             panel: panel_view,
             completion: completion_view,
+            scroll_x: self.scroll_x,
+            context_menu: context_view,
             status,
             total_lines: total,
             lines,
@@ -1876,7 +2134,7 @@ impl GuiApp {
             .collect()
     }
 
-    /// 保证光标所在行在可视区域内（滚动跟随）。
+    /// 保证光标所在行/列在可视区域内（滚动跟随）。
     pub fn ensure_cursor_visible(&mut self) {
         let visible = self.visible_lines().max(1);
         let line = self.editor.cursor.line;
@@ -1885,6 +2143,22 @@ impl GuiApp {
         } else if line >= self.editor.scroll_offset + visible {
             self.editor.scroll_offset = line + 1 - visible;
         }
+
+        // 横向：光标列超出文本区时滚动
+        let total = self.editor.rope.line_count();
+        let start = self.editor.rope.line_start(self.editor.cursor.pos);
+        let end = self.editor.rope.line_end(self.editor.cursor.pos);
+        let line_text = self.editor.rope.slice(start, end);
+        let prefix: String = line_text.chars().take(self.editor.cursor.col).collect();
+        let prefix_w = self.renderer.measure_text(&prefix);
+        let origin = self.renderer.text_origin_x(self.sidebar.visible, total);
+        let area_w = (self.renderer.size().width as f32 - origin - 24.0).max(80.0);
+        if prefix_w - self.scroll_x > area_w {
+            self.scroll_x = prefix_w - area_w;
+        } else if prefix_w < self.scroll_x {
+            self.scroll_x = prefix_w;
+        }
+        self.scroll_x = self.scroll_x.max(0.0);
     }
 
     pub fn request_redraw(&self) {
@@ -1907,9 +2181,45 @@ fn column_at_x(advances: &[f32], x: f32) -> usize {
     advances.len()
 }
 
+/// 双击选词：返回 (start, end) 字符下标；点在非单词字符上返回空区间。
+fn word_bounds(text: &str, col: usize) -> (usize, usize) {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.is_empty() {
+        return (0, 0);
+    }
+    let col = col.min(chars.len() - 1);
+    let is_word = |ch: char| ch.is_alphanumeric() || ch == '_';
+    if !is_word(chars[col]) {
+        return (col, col);
+    }
+    let mut start = col;
+    let mut end = col;
+    while start > 0 && is_word(chars[start - 1]) {
+        start -= 1;
+    }
+    while end < chars.len() && is_word(chars[end]) {
+        end += 1;
+    }
+    (start, end)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::column_at_x;
+    use super::{column_at_x, word_bounds};
+
+    #[test]
+    fn word_bounds_selects_ascii_word() {
+        assert_eq!(word_bounds("foo bar", 5), (4, 7));
+        assert_eq!(word_bounds("foo bar", 0), (0, 3));
+        assert_eq!(word_bounds("foo bar", 3), (3, 3));
+    }
+
+    #[test]
+    fn word_bounds_handles_underscore_and_chinese() {
+        assert_eq!(word_bounds("_x1", 1), (0, 3));
+        assert_eq!(word_bounds("中文 测试", 0), (0, 2));
+        assert_eq!(word_bounds("", 0), (0, 0));
+    }
 
     #[test]
     fn column_at_x_picks_nearest_boundary() {

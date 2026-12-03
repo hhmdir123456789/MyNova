@@ -131,6 +131,17 @@ pub struct CompletionView {
     pub selected_bg: [u8; 3],
 }
 
+/// 右键上下文菜单。
+pub struct ContextMenuView {
+    pub items: Vec<String>,
+    pub selected: usize,
+    pub x: f32,
+    pub y: f32,
+    pub bg: [u8; 3],
+    pub fg: [u8; 3],
+    pub selected_bg: [u8; 3],
+}
+
 /// 侧栏视图模型。
 pub struct SidebarView {
     pub title: String,
@@ -162,6 +173,9 @@ pub struct Frame {
     pub sidebar: Option<SidebarView>,
     pub panel: Option<PanelView>,
     pub completion: Option<CompletionView>,
+    /// 横向滚动的像素偏移（0 = 行首）
+    pub scroll_x: f32,
+    pub context_menu: Option<ContextMenuView>,
     pub status: String,
     pub total_lines: usize,
     pub lines: Vec<LineItem>,
@@ -566,6 +580,11 @@ impl Renderer {
         text.chars().map(|ch| self.advance_of(ch, px)).sum()
     }
 
+    /// 文本宽度（正文字号），用于横向滚动与补全定位。
+    pub fn measure_text(&mut self, text: &str) -> f32 {
+        self.text_width(text, BODY_PX)
+    }
+
     /// 正文字体行高（鼠标命中和光标定位共用）。
     pub fn body_line_height(&self) -> f32 {
         self.line_height(BODY_PX)
@@ -611,6 +630,7 @@ impl Renderer {
         row_in_view: usize,
         total_lines: usize,
         sidebar: bool,
+        scroll_x: f32,
     ) -> (f32, f32) {
         let space = self
             .glyph(' ', BODY_PX)
@@ -620,7 +640,7 @@ impl Renderer {
         let gutter_w = GUTTER_PAD * 2.0 + digits as f32 * space;
         let sidebar_w = if sidebar { SIDEBAR_W } else { 0.0 };
         let prefix: String = line_text.chars().take(col).collect();
-        let x = sidebar_w + gutter_w + PAD_X + self.text_width(&prefix, BODY_PX);
+        let x = sidebar_w + gutter_w + PAD_X + self.text_width(&prefix, BODY_PX) - scroll_x;
         let line_h = self.line_height(BODY_PX);
         let y = TOP_H + PAD_TOP + row_in_view as f32 * line_h + line_h;
         (x, y)
@@ -641,7 +661,8 @@ impl Renderer {
         let gutter_w = GUTTER_PAD * 2.0 + digits as f32 * space;
         let sidebar_w = if frame.sidebar.is_some() { SIDEBAR_W } else { 0.0 };
         let gutter_x = sidebar_w;
-        let text_x = sidebar_w + gutter_w + PAD_X;
+        let text_left = sidebar_w + gutter_w + 1.0;
+        let text_x = sidebar_w + gutter_w + PAD_X - frame.scroll_x.max(0.0);
 
         let mut vertices = Vec::new();
 
@@ -820,41 +841,52 @@ impl Renderer {
                             .iter()
                             .any(|(start, end)| char_index >= *start && char_index < *end)
                     {
-                        self.push_rect(
-                            pen_x,
-                            y_top + 1.0,
-                            advance.max(1.0),
-                            line_h - 2.0,
-                            self.color(frame.match_bg, 0.35),
-                            &mut vertices,
-                        );
+                        let clip_start = pen_x.max(text_left);
+                        let clip_end = (pen_x + advance.max(1.0)).min(width);
+                        if clip_end > clip_start {
+                            self.push_rect(
+                                clip_start,
+                                y_top + 1.0,
+                                clip_end - clip_start,
+                                line_h - 2.0,
+                                self.color(frame.match_bg, 0.35),
+                                &mut vertices,
+                            );
+                        }
                     }
                     if let Some((start, end)) = frame.selection {
                         if char_index >= start && char_index < end {
-                            self.push_rect(
-                                pen_x,
-                                y_top + 1.0,
-                                advance.max(1.0),
-                                line_h - 2.0,
-                                self.color(frame.selection_bg, 0.4),
-                                &mut vertices,
-                            );
+                            let clip_start = pen_x.max(text_left);
+                            let clip_end = (pen_x + advance.max(1.0)).min(width);
+                            if clip_end > clip_start {
+                                self.push_rect(
+                                    clip_start,
+                                    y_top + 1.0,
+                                    clip_end - clip_start,
+                                    line_h - 2.0,
+                                    self.color(frame.selection_bg, 0.4),
+                                    &mut vertices,
+                                );
+                            }
                         }
                     }
                     if ch != '\t' && ch != '\r' {
                         if let Some(glyph) = self.glyph(ch, BODY_PX) {
                             if glyph.w > 0 && glyph.h > 0 {
                                 let x0 = pen_x + glyph.xmin as f32;
-                                let y0 = baseline - (glyph.ymin as f32 + glyph.h as f32);
-                                self.push_glyph_quad(
-                                    x0,
-                                    y0,
-                                    glyph.w as f32,
-                                    glyph.h as f32,
-                                    glyph,
-                                    span_color,
-                                    &mut vertices,
-                                );
+                                let x1 = x0 + glyph.w as f32;
+                                if x1 > text_left && x0 < width {
+                                    let y0 = baseline - (glyph.ymin as f32 + glyph.h as f32);
+                                    self.push_glyph_quad(
+                                        x0,
+                                        y0,
+                                        glyph.w as f32,
+                                        glyph.h as f32,
+                                        glyph,
+                                        span_color,
+                                        &mut vertices,
+                                    );
+                                }
                             }
                         }
                     }
@@ -878,14 +910,16 @@ impl Renderer {
                             walked += 1;
                         }
                     }
-                    self.push_rect(
-                        x,
-                        y_top + 1.0,
-                        2.0,
-                        line_h - 2.0,
-                        self.color(frame.cursor_color, 0.95),
-                        &mut vertices,
-                    );
+                    if x >= text_left && x <= width {
+                        self.push_rect(
+                            x,
+                            y_top + 1.0,
+                            2.0,
+                            line_h - 2.0,
+                            self.color(frame.cursor_color, 0.95),
+                            &mut vertices,
+                        );
+                    }
                 }
             }
         }
@@ -1011,6 +1045,56 @@ impl Renderer {
                         &mut vertices,
                     );
                 }
+            }
+        }
+
+        // 右键菜单（画在补全之上）
+        if let Some(menu) = &frame.context_menu {
+            let menu_w = 140.0;
+            let row_h = 24.0;
+            let pad = 3.0;
+            let menu_h = menu.items.len() as f32 * row_h + pad * 2.0;
+            let x = menu.x.min(width - menu_w - 4.0).max(4.0);
+            let y = menu
+                .y
+                .min((content_bottom - menu_h).max(TOP_H + 2.0))
+                .max(TOP_H + 2.0);
+            self.push_rect(
+                x,
+                y,
+                menu_w,
+                menu_h,
+                self.color(menu.bg, 0.99),
+                &mut vertices,
+            );
+            self.push_rect(
+                x,
+                y,
+                menu_w,
+                1.0,
+                self.color(dim(menu.fg), 1.0),
+                &mut vertices,
+            );
+            for (index, item) in menu.items.iter().enumerate() {
+                let row_y = y + pad + index as f32 * row_h;
+                if menu.selected == index {
+                    self.push_rect(
+                        x + 1.0,
+                        row_y,
+                        menu_w - 2.0,
+                        row_h,
+                        self.color(menu.selected_bg, 0.75),
+                        &mut vertices,
+                    );
+                }
+                self.push_text(
+                    item,
+                    x + 10.0,
+                    row_y + row_h / 2.0 + self.ascent(SMALL_PX) / 2.0,
+                    SMALL_PX,
+                    self.color(menu.fg, 1.0),
+                    &mut vertices,
+                );
             }
         }
 

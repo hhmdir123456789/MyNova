@@ -3,6 +3,7 @@
 mod explorer;
 mod gui;
 mod lsp;
+mod pty;
 mod runner;
 mod syntax;
 
@@ -113,18 +114,22 @@ impl ApplicationHandler for MyApp {
                 app.on_mouse_move(x, y);
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                if button == MouseButton::Left {
-                    match state {
-                        ElementState::Pressed => {
-                            let (x, y) = app.cursor_pos;
-                            if app.on_mouse_down(x, y) {
-                                app.request_redraw();
-                            }
-                        }
-                        ElementState::Released => {
-                            app.on_mouse_up();
+                let (x, y) = app.cursor_pos;
+                match (button, state) {
+                    (MouseButton::Left, ElementState::Pressed) => {
+                        if app.on_mouse_down(x, y) {
+                            app.request_redraw();
                         }
                     }
+                    (MouseButton::Left, ElementState::Released) => {
+                        app.on_mouse_up();
+                    }
+                    (MouseButton::Right, ElementState::Pressed) => {
+                        if app.on_mouse_right_down(x, y) {
+                            app.request_redraw();
+                        }
+                    }
+                    _ => {}
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {

@@ -198,6 +198,27 @@ Windows 125% 缩放下，逻辑尺寸会被放大 1.25 倍。窗口开得太大�
 - 滚轮：`3 行/格`，`scroll_offset` 夹在 `0..total-visible`，不移动光标。
 - 面板/侧栏/标签的命中与正文共用渲染器导出的常量，改布局只改一处。
 
+### 3.14 PTY 终端
+
+- `mynova-app/src/pty.rs` 用 `portable-pty` 启动持久 shell（Windows `cmd.exe`，Unix `/bin/sh`）。
+  读线程按行写入共享缓冲；`F6` 聚焦后字符进输入行，Enter 发 `命令\r`，Ctrl+C 发 `\u{3}`。
+- ANSI 序列由 `strip_ansi()` 剥离（CSI/OSC/退格），只保留可见文本。**不是** ANSI 仿真器：
+  没有光标寻址/颜色/全屏程序；这一条写进了 README 限制。
+- `cmd.exe` 会先打印版权横幅与提示符，属于正常输出；`cd` 能保持是因为同一个 shell 进程。
+- 若 PTY 创建失败会自动回退到旧的"每条命令一个进程"的命令面板。
+- 终端面板可见时会以 `WaitUntil(160ms)` 轮询重绘（PTY 输出没有 winit 事件）。
+
+### 3.15 横向滚动、双击/三击与右键菜单
+
+- 横向滚动：`Frame.scroll_x` 参与正文 `text_x`，行号/侧栏不动；字形与选区矩形按
+  `text_left..width` 裁剪。光标横向跟随在 `ensure_cursor_visible()` 里算：
+  前缀宽度超过文本区就滚，向左移动时回滚。
+- 双击（500ms、8px 内）选词：`word_bounds()` 按 Unicode 字母/数字/下划线切词；
+  三击选整行；再点一次回到单击。鼠标抖动容忍 8px，否则测试环境里的 1–2px 漂移会破坏计数。
+- 右键菜单（`ContextMenuView`）：F8 之外的浮层，固定四项；键盘 ↑↓/Enter/Esc 或鼠标点击。
+  右键点在已有选区内时**不要**调用 `move_cursor_to()`，否则"复制"会复制空内容。
+- 菜单动作只做复制/剪切/粘贴/全选，覆盖在 `run_context_action()`。
+
 ## 4. 构建 / 运行 / 测试
 
 ```bash
@@ -222,8 +243,9 @@ Windows 需要 MSVC 工具链；Linux 需要 x11/wayland 开发包。
   - `crates/mynova-app/src/syntax.rs` 的 `#[cfg(test)] mod tests`（11 条：词法着色）
   - `crates/mynova-app/src/explorer.rs` 的 `#[cfg(test)] mod tests`（8 条：文件树/搜索）
   - `crates/mynova-app/src/runner.rs` 的 `#[cfg(test)] mod tests`（6 条：进程输出/退出码/shell 包装）
-  - `crates/mynova-app/src/lsp.rs` 的 `#[cfg(test)] mod tests`（6 条：URI/UTF-16/分帧/诊断/补全解析）
-  - `crates/mynova-app/src/gui.rs` 的 `#[cfg(test)] mod tests`（2 条：鼠标列命中）
+  - `crates/mynova-app/src/lsp.rs` 的 `#[cfg(test)] mod tests`（7 条：URI/UTF-16/分帧/诊断/补全/引号清洗）
+  - `crates/mynova-app/src/gui.rs` 的 `#[cfg(test)] mod tests`（4 条：鼠标列命中 + 选词）
+  - `crates/mynova-app/src/pty.rs` 的 `#[cfg(test)] mod tests`（2 条：ANSI 剥离）
 - 测试失败先怀疑实现，再怀疑测试期望（本次修复中确实有 3 条测试期望写错）。
 
 ## 6. 已知坑
@@ -244,6 +266,8 @@ Windows 需要 MSVC 工具链；Linux 需要 x11/wayland 开发包。
 | LSP 诊断一直显示 0 | 诊断通知不会触发事件，需 `awaiting_diagnostics` 轮询，见 3.10 |
 | Ctrl+Space 弹层不出现 | LSP 还没连上或没在 `about_to_wait` 轮询 `lsp_starting`，见 3.10/3.11 |
 | 终端里空格丢失、命令粘连 | 空格是 `Named(Space)`，见 3.12 |
+| 右键"复制"复制不到选区 | 右键时先 `move_cursor_to` 把选区清了，见 3.15 |
+| PTY 里 vim/top 花屏 | 只剥离 ANSI、不做 ANSI 仿真，见 3.14 |
 | 字形缺字 | 图集 1024² 满；目前策略是跳过不画（不 panic），后续做 LRU 淘汰 |
 | `cargo` 报 `invalid type: sequence` | `Cargo.toml` 的 `default-members` 掉进了 `[workspace.dependencies]` |
 
@@ -269,10 +293,20 @@ Windows 需要 MSVC 工具链；Linux 需要 x11/wayland 开发包。
 - **M4c 终端命令面板**：F6 聚焦、Enter 执行 shell、输出复用底部面板；
   端到端 `echo terminal-ok` + 编辑器空格回归（`a b` 落盘）。
 
-M1–M4 的交付项均已实现并有构建/测试/截图或磁盘证据。后续增强（非本轮目标）：
+### 3.16 后续五项增强（本轮完成）
 
-1. 真正的 PTY 终端（ANSI、交互式程序、`cd` 保持）。
-2. 排版缓存与图集 LRU；长行横向滚动；侧栏拖宽。
-3. 真实 pyright 的端到端联调（当前 mock 服务端验证协议）。
+1. **横向滚动**：`Frame.scroll_x` + 字形/选区裁剪 + 光标横向跟随（End 长行截图）。
+2. **双击/三击/右键菜单**：`word_bounds`、整行选择、复制/剪切/粘贴/全选；
+   菜单复制→粘贴→保存后行出现两次（磁盘证据）。
+3. **PTY 终端**：`portable-pty` 持久 shell；`cd C:\` 后 `%CD%` 仍为 `C:\`（截图）。
+4. **真实 pyright**：npm 安装 Node 版 langserver；真实诊断 2 条、F12 跳转、
+   Ctrl+Space 真实补全（截图）。
+5. **git**：`git init` + 基线提交，后续改动按提交记录可回滚。
+
+M1–M4 的交付项均已实现并有构建/测试/截图或磁盘证据。后续增强：
+
+1. ANSI 仿真（真正可用的 vim/top）。
+2. 排版缓存与图集 LRU；水平滚动条；侧栏拖宽。
+3. 代码操作（重命名、格式化）、运行配置、调试器。
 
 任何一项动工前，先写预期行为（测试），再写实现；渲染类改动必须附截图。

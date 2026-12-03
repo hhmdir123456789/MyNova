@@ -387,7 +387,7 @@ fn store_diagnostics(
                 line,
                 col: utf16_to_chars(&text, character),
                 severity: item["severity"].as_u64().unwrap_or(1) as u8,
-                message: item["message"].as_str().unwrap_or("").to_string(),
+                message: sanitize_message(item["message"].as_str().unwrap_or("")),
             });
         }
     }
@@ -529,6 +529,19 @@ fn parse_completion(result: &Value) -> Vec<CompletionItem> {
         .collect()
 }
 
+/// 诊断文本里的弯引号/省略号换成 ASCII，避免字体缺字显示成方框。
+fn sanitize_message(message: &str) -> String {
+    message
+        .chars()
+        .map(|ch| match ch {
+            '\u{2018}' | '\u{2019}' => '\'',
+            '\u{201C}' | '\u{201D}' => '"',
+            '\u{2026}' => '.',
+            _ => ch,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -594,8 +607,7 @@ mod tests {
     }
 
     #[test]
-    fn completion_parses_array_and_item_list() {
-        let array = json!([
+    fn completion_parses_array_and_item_list() {        let array = json!([
             {"label": "print", "insertText": "print()"},
             {"label": "range"}
         ]);
@@ -610,5 +622,13 @@ mod tests {
         let items = parse_completion(&list);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].label, "Point");
+    }
+
+    #[test]
+    fn diagnostic_message_sanitizes_smart_quotes() {
+        assert_eq!(
+            sanitize_message("\u{201C}two\u{201D} isn\u{2019}t \u{2026}"),
+            "\"two\" isn't ."
+        );
     }
 }

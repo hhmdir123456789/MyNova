@@ -26,7 +26,11 @@
 | LSP 定义跳转（F12） | ✅ | `docs/editor-lsp-definition.png` |
 | LSP 补全弹层（Ctrl+Space，↑↓ 选择、Enter/Tab 插入） | ✅ | `docs/editor-completion.png` |
 | 终端命令面板（F6 聚焦，Enter 执行 shell 命令，Esc 退出） | ✅ | `docs/editor-terminal.png` |
+| **PTY 终端**（持久 shell，`cd`/环境变量跨命令保留） | ✅ | `docs/editor-pty.png` |
 | 鼠标编辑（点击定位、拖拽选择、滚轮滚动） | ✅ | `docs/editor-mouse-select.png`、`docs/editor-mouse-scroll.png` |
+| 双击选词 / 三击选行 / 右键菜单（复制/剪切/粘贴/全选） | ✅ | `docs/editor-triple-click.png`、`docs/editor-context-menu.png` |
+| 横向滚动（长行，Shift+滚轮 / 光标跟随） | ✅ | `docs/editor-hscroll.png` |
+| **真实 pyright 联调**（诊断/定义/补全） | ✅ | `docs/editor-pyright.png`、`docs/editor-pyright-def.png` |
 | 光标移动 / Shift 选择 | ✅ | 方向键、Home/End、PageUp/PageDown |
 | 撤销 / 重做 | ✅ | 端到端：键入 → Ctrl+Z → 保存后文件还原 |
 | 替换 | ✅ 核心层 | 测试覆盖；UI 尚未接入 |
@@ -51,7 +55,10 @@ cargo test --workspace
 
 LSP：安装 `pyright`（`npm i -g pyright`）或 `pylsp`（`pip install python-lsp-server`）后
 自动发现；也可 `MYNOVA_LSP="python -m pylsp"` 指定。仓库里的 `tools/mock_lsp.py`
-用于协议自测（固定返回两条诊断和一处定义）。
+用于协议自测（固定返回两条诊断和一处定义）。真实 pyright 已用 Node 版
+（`node .../pyright/langserver.index.js --stdio`）验证过诊断/定义/补全。
+
+版本控制：`git init` 已完成，提交历史见 `git log`。
 
 ### 快捷键
 
@@ -71,7 +78,8 @@ LSP：安装 `pyright`（`npm i -g pyright`）或 `pylsp`（`pip install python-
 | F8 | LSP 诊断面板（当前文件） |
 | F12 | LSP 跳转到定义 |
 | Ctrl+Space | LSP 补全弹层（↑↓ 选择，Enter/Tab 插入，Esc 关闭） |
-| F6 | 终端面板聚焦 / 退出（Enter 执行命令） |
+| F6 | 终端面板聚焦 / 退出（PTY shell，Enter 执行命令） |
+| Shift + 滚轮 | 横向滚动长行 |
 | Ctrl+` | 显示 / 隐藏底部输出面板 |
 | Ctrl+D | 删除当前行 |
 | Ctrl+T | 深色 / 浅色主题切换 |
@@ -80,7 +88,7 @@ LSP：安装 `pyright`（`npm i -g pyright`）或 `pylsp`（`pip install python-
 
 ## 端到端验证记录（2026-12-04）
 
-- `cargo test --workspace` → **83 passed, 0 failed**（core 41 + editor 9 + app 33，其余 crate 0）
+- `cargo test --workspace` → **88 passed, 0 failed**（core 41 + editor 9 + app 38，其余 crate 0）
 - 启动窗口后键入 `abc`，Ctrl+S → 磁盘文件出现 `abc`
 - 键入 `abc`，Ctrl+Z，Ctrl+S → 磁盘文件回到原文，没有 `abc`
 - 打开 120 行文件，连按 3 次 PageDown → 窗口显示 `LINE 051`–`LINE 076`
@@ -116,6 +124,15 @@ LSP：安装 `pyright`（`npm i -g pyright`）或 `pylsp`（`pip install python-
 - 鼠标编辑：点击第 4 行第 2 列后输入 `Z` 并保存 → 文件第 4 行变成
   `pZrint("中文输出测试")`（磁盘证据）；拖拽选中第 1–7 行（`docs/editor-mouse-select.png`）；
   滚轮下滚 2 格 → 首行从 1 变成 7（`docs/editor-mouse-scroll.png`）
+- 双击/三击/右键：双击选中 `print`；三击选中整行（`docs/editor-triple-click.png`）；
+  右键菜单 → 复制 → Ctrl+End → 粘贴 → 保存，文件里该行出现 **2 次**（磁盘证据）
+- 横向滚动：超长行按 End → 视图滚到行尾，左侧文本被裁剪（`docs/editor-hscroll.png`）
+- PTY 终端：F6 → `cd C:\` → `echo %CD%` → 输出 `C:\`，证明 shell 持久、`cd` 未被重置
+  （`docs/editor-pty.png`）
+- 真实 pyright：`MYNOVA_LSP="node .../langserver.index.js --stdio"` →
+  状态栏 `LSP node · 2 诊断`，F8 显示 `Argument of type ...` 与 `"undefined_name" is not defined`；
+  F12 从第 5 行 `add` 跳到 `def add`（`docs/editor-pyright.png`、`docs/editor-pyright-def.png`）；
+  Ctrl+Space 弹出 `__name__/__loader__/...` 真实补全列表
 - 截图：`docs/editor-syntax.png`、`docs/editor-find.png`、`docs/editor-selection.png`、
   `docs/editor-long.png`
 
@@ -164,8 +181,12 @@ crates/
 - 每帧重新生成可见行顶点，无排版缓存；只画可见行
 - 字形图集 1024×1024，装满后新字不画（不 panic）
 - 撤销历史上限 200 步，编辑粒度是每次按键
-- 鼠标只支持点击/拖拽/滚轮：没有双击选词、三击选行、右键菜单、光标形状变化
-- 没有横向滚动：超长行右侧仍会被裁掉
+- 鼠标只支持点击/双击选词/三击选行/拖拽/滚轮：没有右键菜单之外的鼠标手势、光标形状变化
+- 右键菜单只覆盖编辑区的复制/剪切/粘贴/全选；侧栏、标签栏没有右键菜单
+- 横向滚动靠光标跟随或 Shift+滚轮，没有水平滚动条；没有横向迷你地图
+- PTY 终端只做**行级文本**：ANSI 控制序列被剥离，不实现光标寻址/颜色/全屏程序
+  （`vim`、`top` 这类不能正常用）
+- 真实 pyright 是本地 `npm install` 的 Node 版，未随项目分发；用户需自行安装
 - 没有自动保存 / 崩溃恢复；没有多窗口
 - 从未做过性能测量：旧文案里的"10 万行 120 FPS / 45 MB 空载"不可引用
 
