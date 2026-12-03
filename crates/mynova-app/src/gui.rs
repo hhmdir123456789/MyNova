@@ -166,6 +166,15 @@ pub struct ContextMenuState {
     pub selected: usize,
 }
 
+pub struct TermCache {
+    version: u64,
+    offset: usize,
+    rows: Vec<Vec<(String, [u8; 3], Option<[u8; 3]>)>>,
+    caret: Option<(usize, usize)>,
+    start_abs: usize,
+    bg: [u8; 3],
+}
+
 pub struct PaletteState {
     pub query: String,
     pub selected: usize,
@@ -227,6 +236,7 @@ pub struct GuiApp {
     pub about_modal: bool,
     pub last_backup: std::time::Instant,
     pub bracket_cache: Option<(usize, usize, Option<(usize, usize)>)>,
+    pub term_cache: Option<TermCache>,
 }
 
 impl GuiApp {
@@ -297,6 +307,7 @@ impl GuiApp {
             about_modal: false,
             last_backup: std::time::Instant::now(),
             bracket_cache: None,
+            term_cache: None,
         }
     }
 
@@ -3474,10 +3485,39 @@ impl GuiApp {
             _ => None,
         };
 
-        let terminal_view = if self.panel.visible && self.terminal.active {
-            self.terminal.pty.as_ref().map(|pty| {
-                let (rows, caret, start_abs, bg) = pty.snapshot(self.terminal.scroll_back);
-                let selection_view = self.terminal.selection.and_then(|((r0, c0), (r1, c1))| {
+        let terminal_view = if self.panel.visible
+            && self.terminal.active
+            && self.terminal.pty.is_some()
+        {
+            let pty = self.terminal.pty.as_ref().unwrap();
+            let version = pty.screen_version();
+            let offset = self.terminal.scroll_back;
+            let shell = pty.shell.clone();
+            let stale = self
+                .term_cache
+                .as_ref()
+                .map(|cache| cache.version != version || cache.offset != offset)
+                .unwrap_or(true);
+            if stale {
+                let (rows, caret, start_abs, bg) = pty.snapshot(offset);
+                self.term_cache = Some(TermCache {
+                    version,
+                    offset,
+                    rows,
+                    caret,
+                    start_abs,
+                    bg,
+                });
+            }
+            let cache = self.term_cache.as_ref().unwrap();
+            let rows = cache.rows.clone();
+            let caret = cache.caret;
+            let start_abs = cache.start_abs;
+            let bg = cache.bg;
+            let selection_view = self
+                .terminal
+                .selection
+                .and_then(|((r0, c0), (r1, c1))| {
                     let last = start_abs + rows.len().saturating_sub(1);
                     if rows.is_empty() || r1 < start_abs || r0 > last {
                         return None;
@@ -3488,27 +3528,26 @@ impl GuiApp {
                     let c_end = if r1 > last { usize::MAX / 2 } else { c1 };
                     Some(((v0, c_start), (v1, c_end)))
                 });
-                let hint = if self.terminal.scroll_back > 0 {
-                    format!(
-                        "  回看 {} 行（Shift+PgDn 回到底部）",
-                        self.terminal.scroll_back
-                    )
-                } else {
-                    "  Shift+PgUp 回看".to_string()
-                };
-                TerminalView {
-                    title: format!(
-                        "终端（PTY {}）{}  F6 退出焦点  Ctrl+` 关闭",
-                        pty.shell, hint
-                    ),
-                    rows,
-                    caret,
-                    selection: selection_view,
-                    selection_color: self.theme.selection,
-                    bg,
-                    title_fg: self.theme.status_fg,
-                    caret_color: self.theme.cursor,
-                }
+            let hint = if self.terminal.scroll_back > 0 {
+                format!(
+                    "  回看 {} 行（Shift+PgDn 回到底部）",
+                    self.terminal.scroll_back
+                )
+            } else {
+                "  Shift+PgUp 回看".to_string()
+            };
+            Some(TerminalView {
+                title: format!(
+                    "终端（PTY {}）{}  F6 退出焦点  Ctrl+` 关闭",
+                    shell, hint
+                ),
+                rows,
+                caret,
+                selection: selection_view,
+                selection_color: self.theme.selection,
+                bg,
+                title_fg: self.theme.status_fg,
+                caret_color: self.theme.cursor,
             })
         } else {
             None
