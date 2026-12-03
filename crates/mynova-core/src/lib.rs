@@ -6,7 +6,7 @@
 mod rope;
 mod cursor;
 mod selection;
-mod search;
+pub mod search;
 mod history;
 pub mod grapheme;
 
