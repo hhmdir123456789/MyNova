@@ -2,6 +2,7 @@
 
 mod ansi;
 mod explorer;
+mod fileio;
 mod gui;
 mod lsp;
 mod pty;
@@ -91,7 +92,9 @@ impl ApplicationHandler for MyApp {
 
         match event {
             WindowEvent::CloseRequested => {
-                event_loop.exit();
+                if app.request_close() {
+                    event_loop.exit();
+                }
             }
             WindowEvent::Resized(size) => {
                 app.renderer.resize(size);
@@ -110,6 +113,9 @@ impl ApplicationHandler for MyApp {
                 if event.state == ElementState::Pressed && app.handle_key_event(event) {
                     app.ensure_cursor_visible();
                     app.request_redraw();
+                }
+                if app.take_exit_request() {
+                    event_loop.exit();
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -134,6 +140,9 @@ impl ApplicationHandler for MyApp {
                         }
                     }
                     _ => {}
+                }
+                if app.take_exit_request() {
+                    event_loop.exit();
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {

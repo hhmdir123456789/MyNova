@@ -4,6 +4,7 @@
 //! 撤销重做、搜索替换。全部用公开 API，不依赖内部实现细节。
 
 use mynova_core::grapheme::Line;
+use mynova_core::History;
 use mynova_core::{Editor, Rope};
 
 // ── Rope：索引单位 ──────────────────────────────────────────────
@@ -429,8 +430,19 @@ fn replace_current_replaces_only_active_match() {
     let mut editor = Editor::new();
     editor.insert_text("foo bar foo");
     editor.find("foo");
-    assert!(editor.replace_current("X"));
+    assert!(editor.replace_current("X").is_some());
     assert_eq!(editor.rope.as_str(), "X bar foo");
     assert!(editor.undo());
     assert_eq!(editor.rope.as_str(), "foo bar foo");
+}
+
+#[test]
+fn undo_memory_budget_evicts_oldest() {
+    let mut history = History::new().with_max_bytes(10);
+    history.push_state("aaaaaaaaaa".to_string(), 0);
+    history.push_state("bbbbbbbbbb".to_string(), 0);
+    history.push_state("cccccccccc".to_string(), 0);
+    // 10 字节预算只能留最近一次快照
+    assert_eq!(history.len(), 1);
+    assert_eq!(history.bytes(), 10);
 }

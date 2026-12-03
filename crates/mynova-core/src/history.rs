@@ -15,6 +15,8 @@ pub struct History {
     undo_stack: Vec<HistoryState>,
     redo_stack: Vec<HistoryState>,
     max_size: usize,
+    max_bytes: usize,
+    bytes: usize,
 }
 
 impl History {
@@ -23,6 +25,8 @@ impl History {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             max_size: 200,
+            max_bytes: 64 * 1024 * 1024,
+            bytes: 0,
         }
     }
 
@@ -31,21 +35,29 @@ impl History {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             max_size: max_size.max(1),
+            max_bytes: 64 * 1024 * 1024,
+            bytes: 0,
         }
     }
 
     /// 记录编辑前的状态；任何新编辑都会清空 redo 栈。
+    /// 同时按"步数 + 内存"双重上限淘汰最旧状态。
     pub fn push_state(&mut self, text: String, cursor_pos: usize) {
-        if self.undo_stack.len() >= self.max_size {
-            self.undo_stack.remove(0);
-        }
+        self.bytes = self.bytes.saturating_add(text.len());
         self.undo_stack.push(HistoryState { text, cursor_pos });
         self.redo_stack.clear();
+        while self.undo_stack.len() > 1
+            && (self.undo_stack.len() > self.max_size || self.bytes > self.max_bytes)
+        {
+            let removed = self.undo_stack.remove(0);
+            self.bytes = self.bytes.saturating_sub(removed.text.len());
+        }
     }
 
     /// 撤销：弹出上一个状态，并把 `current` 存进 redo 栈。
     pub fn undo(&mut self, current: HistoryState) -> Option<HistoryState> {
         let previous = self.undo_stack.pop()?;
+        self.bytes = self.bytes.saturating_sub(previous.text.len());
         self.redo_stack.push(current);
         Some(previous)
     }
@@ -53,6 +65,7 @@ impl History {
     /// 重做：弹出 redo 状态，并把 `current` 存回 undo 栈。
     pub fn redo(&mut self, current: HistoryState) -> Option<HistoryState> {
         let next = self.redo_stack.pop()?;
+        self.bytes = self.bytes.saturating_add(current.text.len());
         self.undo_stack.push(current);
         Some(next)
     }
@@ -60,6 +73,20 @@ impl History {
     pub fn clear(&mut self) {
         self.undo_stack.clear();
         self.redo_stack.clear();
+        self.bytes = 0;
+    }
+
+    pub fn len(&self) -> usize {
+        self.undo_stack.len()
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    pub fn with_max_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_bytes = max_bytes.max(1);
+        self
     }
 
     pub fn can_undo(&self) -> bool {

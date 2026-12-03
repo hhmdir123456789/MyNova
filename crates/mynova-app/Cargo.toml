@@ -13,6 +13,7 @@ winit.workspace = true
 rfd.workspace = true
 pollster.workspace = true
 serde_json.workspace = true
+encoding_rs = "0.8"
 portable-pty = "0.8"
 mynova-core = { path = "../mynova-core" }
 mynova-gpu = { path = "../mynova-gpu" }

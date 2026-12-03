@@ -45,6 +45,21 @@ impl Default for Theme {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextEncoding {
+    Utf8,
+    Utf8Bom,
+    Utf16Le,
+    Utf16Be,
+    Gbk,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineEnding {
+    Lf,
+    Crlf,
+}
+
 pub struct Editor {
     pub rope: Rope,
     pub cursor: Cursor,
@@ -53,6 +68,9 @@ pub struct Editor {
     pub history: History,
     pub file_path: Option<std::path::PathBuf>,
     pub file_name: String,
+    pub encoding: TextEncoding,
+    pub line_ending: LineEnding,
+    pub disk_modified: Option<std::time::SystemTime>,
     pub scroll_offset: usize,
     pub is_find_mode: bool,
     pub find_query: String,
@@ -70,6 +88,9 @@ impl Editor {
             history: History::new(),
             file_path: None,
             file_name: String::from("未命名"),
+            encoding: TextEncoding::Utf8,
+            line_ending: LineEnding::Lf,
+            disk_modified: None,
             scroll_offset: 0,
             is_find_mode: false,
             find_query: String::new(),
@@ -290,14 +311,13 @@ impl Editor {
     }
 
     /// 替换当前选中的那一处命中（只替换 `current_find_index` 指向的一处）。
-    pub fn replace_current(&mut self, replacement: &str) -> bool {
-        let Some(result) = self.find_results.get(self.current_find_index).cloned() else {
-            return false;
-        };
+    /// 返回被替换文本的起始位置，便于调用方继续向后查找。
+    pub fn replace_current(&mut self, replacement: &str) -> Option<usize> {
+        let result = self.find_results.get(self.current_find_index).cloned()?;
         let start = result.start.min(self.rope.len());
         let end = result.end.min(self.rope.len());
         if end < start {
-            return false;
+            return None;
         }
         self.history
             .push_state(self.rope.to_string(), self.cursor.pos);
@@ -306,7 +326,7 @@ impl Editor {
         self.cursor.pos = start + replacement.chars().count();
         self.update_line_col();
         self.selection.clear();
-        true
+        Some(start)
     }
 
     pub fn replace(&mut self, query: &str, replacement: &str) -> usize {

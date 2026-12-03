@@ -1438,6 +1438,7 @@ name = "mynova-app"
 version = "0.6.0"
 dependencies = [
  "anyhow",
+ "encoding_rs",
  "mynova-core",
  "mynova-gpu",
  "pollster 1.0.1",

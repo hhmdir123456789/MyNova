@@ -198,6 +198,9 @@ pub struct GuiApp {
     pub replace_confirm: bool,
     pub confirm_selected: usize,
     pub status_suffix: String,
+    pub close_confirm: bool,
+    pub close_selected: usize,
+    pub exit_requested: bool,
 }
 
 impl GuiApp {
@@ -246,6 +249,9 @@ impl GuiApp {
             replace_confirm: false,
             confirm_selected: 0,
             status_suffix: String::new(),
+            close_confirm: false,
+            close_selected: 0,
+            exit_requested: false,
         }
     }
 
@@ -351,6 +357,19 @@ impl GuiApp {
 
     /// 鼠标按下：侧栏、标签栏、编辑区。
     pub fn on_mouse_down(&mut self, x: f32, y: f32) -> bool {
+        if self.close_confirm {
+            let size = self.renderer.size();
+            let geo = modal_geometry(size.width as f32, size.height as f32);
+            for index in 0..3 {
+                let (bx, by, bw, bh) = geo.button_rect(index);
+                if x >= bx && x <= bx + bw && y >= by && y <= by + bh {
+                    self.close_selected = index;
+                    self.confirm_close(index);
+                    return true;
+                }
+            }
+            return true;
+        }
         if self.replace_confirm {
             let size = self.renderer.size();
             let geo = modal_geometry(size.width as f32, size.height as f32);
@@ -883,12 +902,100 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
-    pub fn set_selfcheck(&mut self, ok: bool, distro: &str) {
-        self.status_suffix = if ok {
+    pub fn set_selfcheck(&mut self, ok: bool, distro: &str) {        self.status_suffix = if ok {
             format!("WSL {distro} 可用")
         } else {
             format!("WSL {distro} 不可用（top 需导入）")
         };
+        self.window.request_redraw();
+    }
+
+    fn modified_tab_count(&self) -> usize {
+        let mut count = usize::from(self.is_modified);
+        for (index, tab) in self.tabs.iter().enumerate() {
+            if index != self.active && tab.modified {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// 关闭窗口：有未保存修改时弹模态框，返回 true 表示可以立即退出。
+    pub fn request_close(&mut self) -> bool {
+        if self.modified_tab_count() == 0 {
+            return true;
+        }
+        self.close_confirm = true;
+        self.close_selected = 0;
+        self.show_status("有未保存修改：Enter 保存并退出 / 不保存 / 取消");
+        self.window.request_redraw();
+        false
+    }
+
+    pub fn take_exit_request(&mut self) -> bool {
+        let requested = self.exit_requested;
+        self.exit_requested = false;
+        requested
+    }
+
+    fn save_all(&mut self) -> bool {
+        if self.is_modified {
+            if self.editor.file_path.is_none() {
+                self.show_status("有未保存的新文件，请先另存再退出");
+                return false;
+            }
+            if let Err(err) = self.save_file() {
+                self.show_status(&format!("保存失败: {err}"));
+                return false;
+            }
+        }
+        let mut error: Option<String> = None;
+        for index in 0..self.tabs.len() {
+            if index == self.active || !self.tabs[index].modified {
+                continue;
+            }
+            let Some(editor) = self.tabs[index].editor.as_mut() else {
+                continue;
+            };
+            let Some(path) = editor.file_path.clone() else {
+                error = Some("有未保存的新文件，请先另存再退出".to_string());
+                break;
+            };
+            match crate::fileio::write_file(
+                &path,
+                editor.rope.as_str(),
+                editor.encoding,
+                editor.line_ending,
+                editor.disk_modified,
+            ) {
+                Ok(mtime) => {
+                    editor.disk_modified = Some(mtime);
+                    self.tabs[index].modified = false;
+                }
+                Err(err) => {
+                    error = Some(format!("保存失败: {err}"));
+                    break;
+                }
+            }
+        }
+        if let Some(error) = error {
+            self.show_status(&error);
+            return false;
+        }
+        true
+    }
+
+    fn confirm_close(&mut self, action: usize) {
+        self.close_confirm = false;
+        match action {
+            0 => {
+                if self.save_all() {
+                    self.exit_requested = true;
+                }
+            }
+            1 => self.exit_requested = true,
+            _ => self.show_status("已取消退出"),
+        }
         self.window.request_redraw();
     }
 
@@ -1026,17 +1133,20 @@ impl GuiApp {
             return Ok(());
         }
 
-        let content = fs::read_to_string(&path)?;
+        let loaded = crate::fileio::read_file(&path)?;
         let file_name = path
             .file_name()
             .map(|f| f.to_string_lossy().to_string())
             .unwrap_or_else(|| "未命名".to_string());
 
         let mut editor = Editor::new();
-        editor.set_text(&content);
+        editor.set_text(&loaded.text);
         editor.move_cursor_to(0);
         editor.file_name = file_name.clone();
         editor.file_path = Some(path.clone());
+        editor.encoding = loaded.encoding;
+        editor.line_ending = loaded.line_ending;
+        editor.disk_modified = loaded.modified;
 
         if self.is_pristine() && self.tabs.len() == 1 {
             // 复用空白标签，避免开第一个文件时留下一个空的"未命名"
@@ -1064,7 +1174,14 @@ impl GuiApp {
         if std::env::var_os("MYNOVA_DEBUG_KEYS").is_some() {
             eprintln!("SAVE {} ({} chars)", path.display(), self.editor.rope.len());
         }
-        fs::write(&path, self.editor.rope.as_str())?;
+        let mtime = crate::fileio::write_file(
+            &path,
+            self.editor.rope.as_str(),
+            self.editor.encoding,
+            self.editor.line_ending,
+            self.editor.disk_modified,
+        )?;
+        self.editor.disk_modified = Some(mtime);
         self.is_modified = false;
         self.update_title();
         self.show_status("已保存");
@@ -1073,7 +1190,14 @@ impl GuiApp {
 
     pub fn save_file_as(&mut self) -> Result<()> {
         if let Some(path) = FileDialog::new().add_filter("文本文件", TEXT_FILTERS).save_file() {
-            fs::write(&path, self.editor.rope.as_str())?;
+            let mtime = crate::fileio::write_file(
+                &path,
+                self.editor.rope.as_str(),
+                self.editor.encoding,
+                self.editor.line_ending,
+                None,
+            )?;
+            self.editor.disk_modified = Some(mtime);
             self.editor.file_path = Some(path.clone());
             self.editor.file_name = path
                 .file_name()
@@ -1141,16 +1265,23 @@ impl GuiApp {
             self.editor.find(&query);
         }
         let replacement = self.replace_query.clone();
-        if !self.editor.replace_current(&replacement) {
+        let Some(replaced_at) = self.editor.replace_current(&replacement) else {
             self.show_status("没有可替换的匹配");
             return;
-        }
+        };
         self.is_modified = true;
         self.update_title();
         let query = self.editor.find_query.clone();
         self.editor.find(&query);
-        if let Some(first) = self.editor.find_results.first().cloned() {
-            self.select_range(first.start, first.end);
+        let index = self
+            .editor
+            .find_results
+            .iter()
+            .position(|result| result.start >= replaced_at)
+            .unwrap_or(0);
+        self.editor.current_find_index = index;
+        if let Some(result) = self.editor.find_results.get(index).cloned() {
+            self.select_range(result.start, result.end);
         }
         let remaining = self.editor.find_results.len();
         self.show_status(&format!("已替换 1 处，剩余 {remaining} 处"));
@@ -1336,6 +1467,30 @@ impl GuiApp {
         }
         if key_event.state != ElementState::Pressed {
             return false;
+        }
+
+        if self.close_confirm {
+            match &key_event.logical_key {
+                Key::Named(NamedKey::ArrowLeft)
+                | Key::Named(NamedKey::ArrowRight)
+                | Key::Named(NamedKey::Tab) => {
+                    self.close_selected = (self.close_selected + 1) % 3;
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    let action = self.close_selected;
+                    self.confirm_close(action);
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.close_confirm = false;
+                    self.show_status("已取消退出");
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => return true,
+            }
         }
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
@@ -2415,9 +2570,11 @@ impl GuiApp {
             format!("    {}", self.status_message)
         };
         let status = format!(
-            "{}{}  ({language})    行 {}，列 {}    {} 字符{}    {}",
+            "{}{}  ({language} · {} · {})    行 {}，列 {}    {} 字符{}    {}",
             modified,
             self.editor.file_name,
+            crate::fileio::encoding_label(self.editor.encoding),
+            crate::fileio::line_ending_label(self.editor.line_ending),
             self.editor.cursor.line + 1,
             self.editor.cursor.col + 1,
             self.editor.rope.len(),
@@ -2662,7 +2819,24 @@ impl GuiApp {
             None
         };
 
-        let modal_view = if self.replace_confirm {
+        let modal_view = if self.close_confirm {
+            Some(ModalView {
+                title: "退出 MyNova".to_string(),
+                message: format!(
+                    "有 {} 个文件未保存，如何处理？",
+                    self.modified_tab_count()
+                ),
+                buttons: vec![
+                    "保存并退出".to_string(),
+                    "不保存".to_string(),
+                    "取消".to_string(),
+                ],
+                selected: self.close_selected,
+                bg: self.theme.gutter_bg,
+                fg: self.theme.fg,
+                selected_bg: self.theme.selection,
+            })
+        } else if self.replace_confirm {
             Some(ModalView {
                 title: "全部替换".to_string(),
                 message: format!(
