@@ -1,6 +1,7 @@
 //! MyNova 应用入口
 
 mod ansi;
+mod backup;
 mod explorer;
 mod fileio;
 mod gui;
