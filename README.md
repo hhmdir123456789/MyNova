@@ -37,6 +37,8 @@
 | **ANSI 终端**（网格、前景/背景色、备用屏 1049、区域滚动、宽字符两列） | ✅ | `docs/editor-ansi-colors.png`、`docs/editor-ansi.png` |
 | **全屏 TUI 实测**：Git 自带 vim 9.1 在 PTY 里正常显示/编辑/保存 | ✅ | `docs/editor-vim.png` |
 | 终端历史回看（Shift+PgUp/PgDn，2000 行） | ✅ | `docs/editor-scrollback.png` |
+| 终端随窗口调整 PTY 列数（行数随面板高度） | ✅ | 代码 + `Screen::resize` 单测路径 |
+| 终端宽字符按 cell 列选区复制 | ✅ | `absolute_text_handles_wide_char_cells` |
 | 终端滚轮回看 + 拖选复制（Ctrl+C） | ✅ 基本 | `selection_text` 单测；鼠标路径未截图 |
 | 跨回看选中（绝对行坐标） | ✅ | `absolute_text` 单测 |
 | 鼠标上报（1000/1002/1003/1006） | ✅ 基本 | 编码/解析单测；未与真实 TUI 联调 |
@@ -111,7 +113,7 @@ powershell -ExecutionPolicy Bypass -File scripts\import-wsl-alpine.ps1
 
 ## 端到端验证记录（2026-12-04）
 
-- `cargo test --workspace` → **111 passed, 0 failed**（core 43 + editor 9 + app 58 + gpu 1，其余 crate 0）
+- `cargo test --workspace` → **112 passed, 0 failed**（core 43 + editor 9 + app 59 + gpu 1，其余 crate 0）
 - 启动窗口后键入 `abc`，Ctrl+S → 磁盘文件出现 `abc`
 - 键入 `abc`，Ctrl+Z，Ctrl+S → 磁盘文件回到原文，没有 `abc`
 - 打开 120 行文件，连按 3 次 PageDown → 窗口显示 `LINE 051`–`LINE 076`

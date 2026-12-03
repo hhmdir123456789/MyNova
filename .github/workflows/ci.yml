@@ -1,4 +1,4 @@
-name: MyNova CI
+﻿name: MyNova CI
 
 on: [push, pull_request]
 
@@ -15,5 +15,5 @@ jobs:
             libwayland-dev libgl1-mesa-dev
       - name: 构建全部 crate
         run: cargo build --workspace
-      - name: 运行测试（core 43 + editor 9 + app 58 + gpu 1）
+      - name: 运行测试（core 43 + editor 9 + app 59 + gpu 1）
         run: cargo test --workspace
