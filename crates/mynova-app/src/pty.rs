@@ -1,8 +1,6 @@
-//! 真正的 PTY 终端（portable-pty）
+//! PTY 终端（portable-pty）+ ANSI 屏幕模型对接
 //!
-//! 启动一个持久 shell（Windows `cmd.exe` / Unix `/bin/sh`），
-//! 读线程把输出按行写入共享缓冲；输入写到 PTY master。
-//! ANSI 控制序列会被剥离，只保留可见文本（不做光标寻址）。
+//! 读线程把原始输出喂给 `ansi::Screen`；GUI 渲染屏幕网格并按 raw 模式转发按键。
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -13,12 +11,15 @@ use std::thread;
 use anyhow::{Context, Result};
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 
-use crate::runner::{LineKind, OutputLine};
+use crate::ansi::Screen;
+
+pub const PTY_ROWS: usize = 30;
+pub const PTY_COLS: usize = 120;
 
 pub struct PtyTerminal {
     _master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Mutex<Box<dyn Write + Send>>,
-    output: Arc<Mutex<Vec<OutputLine>>>,
+    screen: Arc<Mutex<Screen>>,
     alive: Arc<AtomicBool>,
     child: Mutex<Box<dyn Child + Send + Sync>>,
     pub shell: String,
@@ -29,8 +30,8 @@ impl PtyTerminal {
         let pty_system = native_pty_system();
         let pair = pty_system
             .openpty(PtySize {
-                rows: 30,
-                cols: 120,
+                rows: PTY_ROWS as u16,
+                cols: PTY_COLS as u16,
                 pixel_width: 0,
                 pixel_height: 0,
             })
@@ -51,33 +52,23 @@ impl PtyTerminal {
             .context("克隆 PTY 读取端失败")?;
         let writer = pair.master.take_writer().context("获取 PTY 写入端失败")?;
 
-        let output = Arc::new(Mutex::new(Vec::new()));
+        let screen = Arc::new(Mutex::new(Screen::new(PTY_ROWS, PTY_COLS)));
         let alive = Arc::new(AtomicBool::new(true));
-        let output_reader = output.clone();
+        let screen_reader = screen.clone();
         let alive_reader = alive.clone();
         thread::spawn(move || {
-            let mut pending = String::new();
             let mut buffer = [0u8; 4096];
             loop {
                 match reader.read(&mut buffer) {
                     Ok(0) => break,
                     Ok(n) => {
-                        let text = String::from_utf8_lossy(&buffer[..n]);
-                        pending.push_str(&strip_ansi(&text));
-                        while let Some(position) = pending.find('\n') {
-                            let line: String = pending.drain(..=position).collect();
-                            push_line(&output_reader, line);
-                        }
-                        if pending.len() > 8192 {
-                            let rest = std::mem::take(&mut pending);
-                            push_line(&output_reader, rest);
+                        let text = String::from_utf8_lossy(&buffer[..n]).to_string();
+                        if let Ok(mut screen) = screen_reader.lock() {
+                            screen.feed(&text);
                         }
                     }
                     Err(_) => break,
                 }
-            }
-            if !pending.is_empty() {
-                push_line(&output_reader, pending);
             }
             alive_reader.store(false, Ordering::SeqCst);
         });
@@ -85,7 +76,7 @@ impl PtyTerminal {
         Ok(Self {
             _master: Mutex::new(pair.master),
             writer: Mutex::new(writer),
-            output,
+            screen,
             alive,
             child: Mutex::new(child),
             shell: shell.to_string(),
@@ -99,11 +90,16 @@ impl PtyTerminal {
         }
     }
 
-    pub fn output(&self) -> Vec<OutputLine> {
-        self.output
-            .lock()
-            .map(|guard| guard.clone())
-            .unwrap_or_default()
+    pub fn snapshot(&self) -> (Vec<Vec<(String, [u8; 3])>>, (usize, usize), [u8; 3]) {
+        if let Ok(screen) = self.screen.lock() {
+            (
+                screen.lines(),
+                (screen.row, screen.col),
+                screen.background(),
+            )
+        } else {
+            (Vec::new(), (0, 0), [36, 36, 36])
+        }
     }
 
     pub fn alive(&self) -> bool {
@@ -116,70 +112,5 @@ impl Drop for PtyTerminal {
         if let Ok(mut child) = self.child.lock() {
             let _ = child.kill();
         }
-    }
-}
-
-fn push_line(output: &Arc<Mutex<Vec<OutputLine>>>, line: String) {
-    let text = line.trim_end_matches(['\r', '\n']).to_string();
-    if let Ok(mut guard) = output.lock() {
-        guard.push(OutputLine {
-            kind: LineKind::Stdout,
-            text,
-        });
-        if guard.len() > 2000 {
-            let extra = guard.len() - 2000;
-            guard.drain(0..extra);
-        }
-    }
-}
-
-/// 去掉 ANSI CSI/OSC 序列与退格，保留可见字符。
-fn strip_ansi(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut chars = input.chars().peekable();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '\u{1b}' => match chars.peek() {
-                Some('[') => {
-                    chars.next();
-                    while let Some(c) = chars.next() {
-                        if c.is_ascii_alphabetic() || c == '~' {
-                            break;
-                        }
-                    }
-                }
-                Some(']') => {
-                    chars.next();
-                    while let Some(c) = chars.next() {
-                        if c == '\u{7}' {
-                            break;
-                        }
-                    }
-                }
-                _ => {}
-            },
-            '\u{8}' => {
-                out.pop();
-            }
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::strip_ansi;
-
-    #[test]
-    fn strips_csi_color_sequences() {
-        assert_eq!(strip_ansi("\u{1b}[31mred\u{1b}[0m"), "red");
-        assert_eq!(strip_ansi("plain \u{1b}[1;32mgreen\u{1b}[0m text"), "plain green text");
-    }
-
-    #[test]
-    fn strips_osc_and_handles_backspace() {
-        assert_eq!(strip_ansi("a\u{1b}]0;title\u{7}b"), "ab");
-        assert_eq!(strip_ansi("ab\u{8}c"), "ac");
     }
 }

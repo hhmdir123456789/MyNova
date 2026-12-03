@@ -1,5 +1,6 @@
 //! MyNova 应用入口
 
+mod ansi;
 mod explorer;
 mod gui;
 mod lsp;

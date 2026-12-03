@@ -3,7 +3,7 @@
 mod renderer;
 
 pub use renderer::{
-    CompletionView, ContextMenuView, Frame, LineItem, PanelLine, PanelView, Renderer,
-    SidebarRow, SidebarView, Span, PANEL_HEIGHT, SIDEBAR_ROWS_TOP, SIDEBAR_WIDTH,
-    STATUS_BAR_HEIGHT, TAB_START_X, TAB_WIDTH, TOP_BAR_HEIGHT, TREE_ROW_HEIGHT,
+    CompletionView, ContextMenuView, Frame, HScrollbar, LineItem, PanelLine, PanelView,
+    Renderer, SidebarRow, SidebarView, Span, TerminalView, PANEL_HEIGHT, SIDEBAR_ROWS_TOP,
+    SIDEBAR_WIDTH, STATUS_BAR_HEIGHT, TAB_START_X, TAB_WIDTH, TOP_BAR_HEIGHT, TREE_ROW_HEIGHT,
 };

@@ -208,7 +208,21 @@ Windows 125% 缩放下，逻辑尺寸会被放大 1.25 倍。窗口开得太大�
 - 若 PTY 创建失败会自动回退到旧的"每条命令一个进程"的命令面板。
 - 终端面板可见时会以 `WaitUntil(160ms)` 轮询重绘（PTY 输出没有 winit 事件）。
 
-### 3.15 横向滚动、双击/三击与右键菜单
+### 3.16 ANSI 屏幕与滚动条/侧栏拖宽
+
+- `mynova-app/src/ansi.rs`：`Screen` 是 `rows*cols` 的 `Cell` 网格，`feed()` 处理
+  `\r\n\b\t`、CSI（A/B/C/D/G/d/H/f/J/K/m），SGR 支持 30-37/90-97/40-47/49/0/1。
+  每行合并同色片段，`lines()` 去掉行尾空白；6 个单测覆盖换行/清屏/颜色/滚动/光标。
+- PTY 读线程直接 `screen.feed(text)`，不再按行剥离 ANSI；GUI 用 `TerminalView`
+  按片段着色绘制，光标取 `(row,col)`，面板显示光标附近 9 行（不是屏幕最底部）。
+- 终端输入改为 raw：字符/空格/Enter/Backspace/Tab/Esc/方向键/Home/End/Delete/PageUp/Down
+  直接发字节；Ctrl+C 发 `\x03`，F6 退出焦点。
+- 水平滚动条几何在 `h_scrollbar_geometry()`，拖动换算 `scroll_for_drag()` 有单测；
+  侧栏宽度 `sidebar_width` 参与渲染与命中测试，`clamp_sidebar_width()` 夹 170–420。
+- **坑**：状态栏原先画在 `content_bottom`，有面板时会盖住面板标题；现在固定
+  `height - STATUS_H`。终端显示要从光标附近取行，否则输出只在屏幕上半部时看起来全空。
+
+### 3.17 横向滚动、双击/三击与右键菜单
 
 - 横向滚动：`Frame.scroll_x` 参与正文 `text_x`，行号/侧栏不动；字形与选区矩形按
   `text_left..width` 裁剪。光标横向跟随在 `ensure_cursor_visible()` 里算：
@@ -293,7 +307,7 @@ Windows 需要 MSVC 工具链；Linux 需要 x11/wayland 开发包。
 - **M4c 终端命令面板**：F6 聚焦、Enter 执行 shell、输出复用底部面板；
   端到端 `echo terminal-ok` + 编辑器空格回归（`a b` 落盘）。
 
-### 3.16 后续五项增强（本轮完成）
+### 3.18 后续五项增强（上一轮完成）
 
 1. **横向滚动**：`Frame.scroll_x` + 字形/选区裁剪 + 光标横向跟随（End 长行截图）。
 2. **双击/三击/右键菜单**：`word_bounds`、整行选择、复制/剪切/粘贴/全选；

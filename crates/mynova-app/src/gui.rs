@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use anyhow::Result;
 use mynova_core::{Editor, Theme};
 use mynova_gpu::{
-    CompletionView, ContextMenuView, Frame, LineItem, PanelLine, PanelView, Renderer,
-    SidebarRow, SidebarView, Span, PANEL_HEIGHT, SIDEBAR_ROWS_TOP, SIDEBAR_WIDTH,
+    CompletionView, ContextMenuView, Frame, HScrollbar, LineItem, PanelLine, PanelView,
+    Renderer, SidebarRow, SidebarView, Span, TerminalView, PANEL_HEIGHT, SIDEBAR_ROWS_TOP,
     STATUS_BAR_HEIGHT, TAB_START_X, TAB_WIDTH, TOP_BAR_HEIGHT, TREE_ROW_HEIGHT,
 };
 use rfd::FileDialog;
@@ -178,6 +178,9 @@ pub struct GuiApp {
     pub context_menu: Option<ContextMenuState>,
     pub last_click: Option<(std::time::Instant, f32, f32)>,
     pub click_count: u8,
+    pub sidebar_width: f32,
+    pub sidebar_drag: bool,
+    pub h_scroll_drag: Option<f32>,
 }
 
 impl GuiApp {
@@ -217,6 +220,9 @@ impl GuiApp {
             context_menu: None,
             last_click: None,
             click_count: 0,
+            sidebar_width: 230.0,
+            sidebar_drag: false,
+            h_scroll_drag: None,
         }
     }
 
@@ -325,8 +331,34 @@ impl GuiApp {
         if self.context_menu.is_some() && self.handle_context_menu_click(x, y) {
             return true;
         }
+
+        // 水平滚动条
+        if let Some((track_x, track_w, thumb_x, thumb_w)) = self.h_scrollbar_geometry() {
+            let bar_y = self.content_bottom() - 9.0;
+            if y >= bar_y
+                && y <= bar_y + 9.0
+                && x >= track_x
+                && x <= track_x + track_w
+            {
+                let grab = if x >= thumb_x && x <= thumb_x + thumb_w {
+                    x - thumb_x
+                } else {
+                    thumb_w / 2.0
+                };
+                self.h_scroll_drag = Some(grab);
+                self.drag_h_scroll_to(x);
+                return true;
+            }
+        }
+
+        // 侧栏分隔线拖宽
+        if self.sidebar.visible && y > TOP_BAR_HEIGHT && (x - self.sidebar_width).abs() <= 4.0 {
+            self.sidebar_drag = true;
+            return true;
+        }
+
         // 侧栏优先：文件树/搜索结果行
-        if self.sidebar.visible && x < SIDEBAR_WIDTH {
+        if self.sidebar.visible && x < self.sidebar_width {
             if y >= SIDEBAR_ROWS_TOP {
                 let row = ((y - SIDEBAR_ROWS_TOP) / TREE_ROW_HEIGHT).floor();
                 let max_rows = ((self.renderer.size().height as f32
@@ -493,9 +525,20 @@ impl GuiApp {
     pub fn on_mouse_up(&mut self) {
         self.mouse_dragging = false;
         self.mouse_anchor = None;
+        self.sidebar_drag = false;
+        self.h_scroll_drag = None;
     }
 
     pub fn on_mouse_move(&mut self, x: f32, y: f32) {
+        if self.sidebar_drag {
+            self.sidebar_width = clamp_sidebar_width(x);
+            self.window.request_redraw();
+            return;
+        }
+        if self.h_scroll_drag.is_some() {
+            self.drag_h_scroll_to(x);
+            return;
+        }
         if !self.mouse_dragging {
             return;
         }
@@ -534,9 +577,7 @@ impl GuiApp {
 
     /// 屏幕坐标 → 文档字符下标。
     fn editor_hit(&mut self, x: f32, y: f32) -> Option<usize> {
-        let panel_h = if self.panel.visible { PANEL_HEIGHT } else { 0.0 };
-        let size = self.renderer.size();
-        let content_bottom = size.height as f32 - STATUS_BAR_HEIGHT - panel_h;
+        let content_bottom = self.content_bottom();
         if y < TOP_BAR_HEIGHT || y >= content_bottom {
             return None;
         }
@@ -549,13 +590,78 @@ impl GuiApp {
         let start = self.editor.rope.line_start_of(line_index);
         let end = self.editor.rope.line_end_of(line_index);
         let text = self.editor.rope.slice(start, end);
-        let origin = self.renderer.text_origin_x(self.sidebar.visible, total);
+        let origin = self
+            .renderer
+            .text_origin_x(self.visible_sidebar_width(), total);
         let advances: Vec<f32> = text
             .chars()
             .map(|ch| self.renderer.char_advance(ch))
             .collect();
         let col = column_at_x(&advances, x - origin + self.scroll_x);
         Some(start + col)
+    }
+
+    fn visible_sidebar_width(&self) -> f32 {
+        if self.sidebar.visible {
+            self.sidebar_width
+        } else {
+            0.0
+        }
+    }
+
+    fn content_bottom(&self) -> f32 {
+        let panel_h = if self.panel.visible { PANEL_HEIGHT } else { 0.0 };
+        self.renderer.size().height as f32 - STATUS_BAR_HEIGHT - panel_h
+    }
+
+    fn max_line_width(&mut self, total_lines: usize) -> f32 {
+        let visible = self.visible_lines().max(1);
+        let first = self
+            .editor
+            .scroll_offset
+            .min(total_lines.saturating_sub(1));
+        let last = (first + visible).min(total_lines.max(1));
+        let mut max_width = 0.0f32;
+        for index in first..last {
+            let start = self.editor.rope.line_start_of(index);
+            let end = self.editor.rope.line_end_of(index);
+            let text = self.editor.rope.slice(start, end);
+            let width = self.renderer.measure_text(&text);
+            max_width = max_width.max(width);
+        }
+        max_width + 20.0
+    }
+
+    /// (track_x, track_w, thumb_x, thumb_w)
+    fn h_scrollbar_geometry(&mut self) -> Option<(f32, f32, f32, f32)> {
+        let total = self.editor.rope.line_count();
+        let origin = self
+            .renderer
+            .text_origin_x(self.visible_sidebar_width(), total);
+        let view_w = (self.renderer.size().width as f32 - origin - 12.0).max(40.0);
+        let content_w = self.max_line_width(total);
+        if content_w <= view_w + 1.0 {
+            return None;
+        }
+        let max_scroll = content_w - view_w;
+        let thumb_w = (view_w / content_w * view_w).max(30.0);
+        let thumb_x = origin + (self.scroll_x / max_scroll) * (view_w - thumb_w);
+        Some((origin, view_w, thumb_x, thumb_w))
+    }
+
+    fn drag_h_scroll_to(&mut self, x: f32) {
+        let Some((track_x, track_w, _thumb_x, thumb_w)) = self.h_scrollbar_geometry() else {
+            return;
+        };
+        let grab = self.h_scroll_drag.unwrap_or(thumb_w / 2.0);
+        let total = self.editor.rope.line_count();
+        let origin = self
+            .renderer
+            .text_origin_x(self.visible_sidebar_width(), total);
+        let view_w = (self.renderer.size().width as f32 - origin - 12.0).max(40.0);
+        let max_scroll = (self.max_line_width(total) - view_w).max(1.0);
+        self.scroll_x = scroll_for_drag(track_x, track_w, thumb_w, grab, x, max_scroll);
+        self.window.request_redraw();
     }
 
     pub fn set_modifiers(&mut self, modifiers: ModifiersState) {
@@ -989,11 +1095,40 @@ impl GuiApp {
 
         // 终端输入
         if self.terminal.focused {
+            if let Some(pty) = &self.terminal.pty {
+                // raw 模式：直接转发按键，shell/全屏程序自己回显
+                let payload: Option<String> = match &key_event.logical_key {
+                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("c") => {
+                        Some("\u{3}".to_string())
+                    }
+                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("d") => {
+                        Some("\u{4}".to_string())
+                    }
+                    Key::Character(c) if !ctrl => Some(c.to_string()),
+                    Key::Named(NamedKey::Space) => Some(" ".to_string()),
+                    Key::Named(NamedKey::Enter) => Some("\r".to_string()),
+                    Key::Named(NamedKey::Backspace) => Some("\u{7f}".to_string()),
+                    Key::Named(NamedKey::Tab) => Some("\t".to_string()),
+                    Key::Named(NamedKey::Escape) => Some("\u{1b}".to_string()),
+                    Key::Named(NamedKey::ArrowUp) => Some("\u{1b}[A".to_string()),
+                    Key::Named(NamedKey::ArrowDown) => Some("\u{1b}[B".to_string()),
+                    Key::Named(NamedKey::ArrowRight) => Some("\u{1b}[C".to_string()),
+                    Key::Named(NamedKey::ArrowLeft) => Some("\u{1b}[D".to_string()),
+                    Key::Named(NamedKey::Home) => Some("\u{1b}[H".to_string()),
+                    Key::Named(NamedKey::End) => Some("\u{1b}[F".to_string()),
+                    Key::Named(NamedKey::Delete) => Some("\u{1b}[3~".to_string()),
+                    Key::Named(NamedKey::PageUp) => Some("\u{1b}[5~".to_string()),
+                    Key::Named(NamedKey::PageDown) => Some("\u{1b}[6~".to_string()),
+                    _ => None,
+                };
+                if let Some(payload) = payload {
+                    pty.send(&payload);
+                }
+                self.window.request_redraw();
+                return true;
+            }
             match &key_event.logical_key {
                 Key::Character(c) if ctrl && c.eq_ignore_ascii_case("c") => {
-                    if let Some(pty) = &self.terminal.pty {
-                        pty.send("\u{3}");
-                    }
                     self.window.request_redraw();
                     return true;
                 }
@@ -1657,6 +1792,15 @@ impl GuiApp {
     // ── 终端（命令面板） ────────────────────────────────────────
 
     pub fn toggle_terminal(&mut self) {
+        if std::env::var_os("MYNOVA_DEBUG_KEYS").is_some() {
+            eprintln!(
+                "TOGGLE before active={} focused={} panel={} pty={}",
+                self.terminal.active,
+                self.terminal.focused,
+                self.panel.visible,
+                self.terminal.pty.is_some()
+            );
+        }
         if self.terminal.active && self.terminal.focused {
             self.terminal.focused = false;
             self.show_status("终端失去焦点");
@@ -1743,6 +1887,15 @@ impl GuiApp {
 
     pub fn render(&mut self) -> Result<()> {
         self.poll_lsp();
+        if std::env::var_os("MYNOVA_DEBUG_RENDER").is_some() {
+            eprintln!(
+                "GUI panel={} term_active={} pty={} diag={}",
+                self.panel.visible,
+                self.terminal.active,
+                self.terminal.pty.is_some(),
+                self.lsp.show_diagnostics
+            );
+        }
         if let Some(receiver) = self.completion_rx.take() {
             match receiver.try_recv() {
                 Ok(items) => {
@@ -1939,15 +2092,12 @@ impl GuiApp {
                     title_fg: self.theme.status_fg,
                 })
             } else if self.terminal.active {
-                let history = if let Some(pty) = &self.terminal.pty {
-                    pty.output()
-                } else {
-                    self.terminal
-                        .history
-                        .lock()
-                        .map(|guard| guard.clone())
-                        .unwrap_or_default()
-                };
+                let history = self
+                    .terminal
+                    .history
+                    .lock()
+                    .map(|guard| guard.clone())
+                    .unwrap_or_default();
                 let mut lines: Vec<PanelLine> = history
                     .iter()
                     .map(|line| PanelLine {
@@ -2010,7 +2160,7 @@ impl GuiApp {
                 self.editor.cursor.col,
                 row,
                 total,
-                self.sidebar.visible,
+                self.visible_sidebar_width(),
                 self.scroll_x,
             ))
         } else {
@@ -2027,6 +2177,24 @@ impl GuiApp {
                 selected_bg: self.theme.selection,
             }),
             _ => None,
+        };
+
+        let terminal_view = if self.panel.visible && self.terminal.active {
+            self.terminal.pty.as_ref().map(|pty| {                let (rows, caret, bg) = pty.snapshot();
+                TerminalView {
+                    title: format!(
+                        "终端（PTY {}）  F6 退出焦点  Ctrl+` 关闭",
+                        pty.shell
+                    ),
+                    rows,
+                    caret: Some(caret),
+                    bg,
+                    title_fg: self.theme.status_fg,
+                    caret_color: self.theme.cursor,
+                }
+            })
+        } else {
+            None
         };
 
         let context_view = self.context_menu.as_ref().map(|menu| ContextMenuView {
@@ -2064,10 +2232,24 @@ impl GuiApp {
             active_tab: Some(self.active),
             tab_active_bg: self.theme.line_highlight,
             sidebar: sidebar_view,
-            panel: panel_view,
+            sidebar_width: self.visible_sidebar_width(),
+            panel: if terminal_view.is_some() {
+                None
+            } else {
+                panel_view
+            },
             completion: completion_view,
             scroll_x: self.scroll_x,
             context_menu: context_view,
+            h_scrollbar: self.h_scrollbar_geometry().map(
+                |(track_x, track_w, thumb_x, thumb_w)| HScrollbar {
+                    track_x,
+                    track_w,
+                    thumb_x,
+                    thumb_w,
+                },
+            ),
+            terminal: terminal_view,
             status,
             total_lines: total,
             lines,
@@ -2076,6 +2258,15 @@ impl GuiApp {
             cursor: Some(self.editor.cursor.pos),
         };
 
+        if std::env::var_os("MYNOVA_DEBUG_RENDER").is_some() {
+            eprintln!(
+                "FRAME terminal={} panel={} rows={} size={:?}",
+                frame.terminal.is_some(),
+                frame.panel.is_some(),
+                frame.terminal.as_ref().map(|t| t.rows.len()).unwrap_or(0),
+                self.renderer.size()
+            );
+        }
         self.renderer.render(&frame)
     }
 
@@ -2151,7 +2342,9 @@ impl GuiApp {
         let line_text = self.editor.rope.slice(start, end);
         let prefix: String = line_text.chars().take(self.editor.cursor.col).collect();
         let prefix_w = self.renderer.measure_text(&prefix);
-        let origin = self.renderer.text_origin_x(self.sidebar.visible, total);
+        let origin = self
+            .renderer
+            .text_origin_x(self.visible_sidebar_width(), total);
         let area_w = (self.renderer.size().width as f32 - origin - 24.0).max(80.0);
         if prefix_w - self.scroll_x > area_w {
             self.scroll_x = prefix_w - area_w;
@@ -2203,9 +2396,49 @@ fn word_bounds(text: &str, col: usize) -> (usize, usize) {
     (start, end)
 }
 
+/// 拖动水平滚动条：由鼠标位置算出目标 scroll_x。
+fn scroll_for_drag(
+    track_x: f32,
+    track_w: f32,
+    thumb_w: f32,
+    grab: f32,
+    x: f32,
+    max_scroll: f32,
+) -> f32 {
+    let ratio = ((x - track_x - grab) / (track_w - thumb_w).max(1.0)).clamp(0.0, 1.0);
+    ratio * max_scroll.max(0.0)
+}
+
+/// 侧栏拖宽范围。
+fn clamp_sidebar_width(x: f32) -> f32 {
+    x.clamp(170.0, 420.0)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{column_at_x, word_bounds};
+    use super::{clamp_sidebar_width, column_at_x, scroll_for_drag, word_bounds};
+
+    #[test]
+    fn scroll_for_drag_maps_track_to_range() {
+        // 轨道 100..500，thumb 100 宽，抓在 thumb 中间
+        assert_eq!(scroll_for_drag(100.0, 400.0, 100.0, 50.0, 100.0, 900.0), 0.0);
+        assert_eq!(scroll_for_drag(100.0, 400.0, 100.0, 50.0, 500.0, 900.0), 900.0);
+        // 拖到 track 的 5/6 位置
+        let near_end = scroll_for_drag(100.0, 400.0, 100.0, 50.0, 400.0, 900.0);
+        assert!((near_end - 750.0).abs() < 0.1);
+        // 拖到轨道中点
+        let mid = scroll_for_drag(100.0, 400.0, 100.0, 50.0, 300.0, 900.0);
+        assert!((mid - 450.0).abs() < 0.1);
+        // 超出范围夹紧
+        assert_eq!(scroll_for_drag(100.0, 400.0, 100.0, 50.0, -500.0, 900.0), 0.0);
+    }
+
+    #[test]
+    fn sidebar_width_is_clamped() {
+        assert_eq!(clamp_sidebar_width(50.0), 170.0);
+        assert_eq!(clamp_sidebar_width(230.0), 230.0);
+        assert_eq!(clamp_sidebar_width(9999.0), 420.0);
+    }
 
     #[test]
     fn word_bounds_selects_ascii_word() {

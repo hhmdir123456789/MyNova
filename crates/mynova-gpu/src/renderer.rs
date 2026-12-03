@@ -142,6 +142,25 @@ pub struct ContextMenuView {
     pub selected_bg: [u8; 3],
 }
 
+/// 水平滚动条几何（由 GUI 计算，渲染器只负责画）。
+#[derive(Clone, Copy, Debug)]
+pub struct HScrollbar {
+    pub track_x: f32,
+    pub track_w: f32,
+    pub thumb_x: f32,
+    pub thumb_w: f32,
+}
+
+/// ANSI 终端视图：按行着色的文本 + 光标。
+pub struct TerminalView {
+    pub title: String,
+    pub rows: Vec<Vec<(String, [u8; 3])>>,
+    pub caret: Option<(usize, usize)>,
+    pub bg: [u8; 3],
+    pub title_fg: [u8; 3],
+    pub caret_color: [u8; 3],
+}
+
 /// 侧栏视图模型。
 pub struct SidebarView {
     pub title: String,
@@ -171,11 +190,15 @@ pub struct Frame {
     pub active_tab: Option<usize>,
     pub tab_active_bg: [u8; 3],
     pub sidebar: Option<SidebarView>,
+    /// 侧栏宽度（像素）；`sidebar` 为 None 时忽略。
+    pub sidebar_width: f32,
     pub panel: Option<PanelView>,
     pub completion: Option<CompletionView>,
     /// 横向滚动的像素偏移（0 = 行首）
     pub scroll_x: f32,
     pub context_menu: Option<ContextMenuView>,
+    pub h_scrollbar: Option<HScrollbar>,
+    pub terminal: Option<TerminalView>,
     pub status: String,
     pub total_lines: usize,
     pub lines: Vec<LineItem>,
@@ -591,15 +614,14 @@ impl Renderer {
     }
 
     /// 正文文本区左上角 x 坐标（含侧栏、行号槽）。
-    pub fn text_origin_x(&mut self, sidebar: bool, total_lines: usize) -> f32 {
+    pub fn text_origin_x(&mut self, sidebar_width: f32, total_lines: usize) -> f32 {
         let space = self
             .glyph(' ', BODY_PX)
             .map(|glyph| glyph.advance)
             .unwrap_or(BODY_PX as f32 * 0.3);
         let digits = total_lines.max(1).to_string().len().max(2);
         let gutter_w = GUTTER_PAD * 2.0 + digits as f32 * space;
-        let sidebar_w = if sidebar { SIDEBAR_W } else { 0.0 };
-        sidebar_w + gutter_w + PAD_X
+        sidebar_width.max(0.0) + gutter_w + PAD_X
     }
 
     /// 正文字体下一个字符的步进（用于把鼠标 x 换算成列号）。
@@ -629,7 +651,7 @@ impl Renderer {
         col: usize,
         row_in_view: usize,
         total_lines: usize,
-        sidebar: bool,
+        sidebar_width: f32,
         scroll_x: f32,
     ) -> (f32, f32) {
         let space = self
@@ -638,7 +660,7 @@ impl Renderer {
             .unwrap_or(BODY_PX as f32 * 0.3);
         let digits = total_lines.max(1).to_string().len().max(2);
         let gutter_w = GUTTER_PAD * 2.0 + digits as f32 * space;
-        let sidebar_w = if sidebar { SIDEBAR_W } else { 0.0 };
+        let sidebar_w = sidebar_width.max(0.0);
         let prefix: String = line_text.chars().take(col).collect();
         let x = sidebar_w + gutter_w + PAD_X + self.text_width(&prefix, BODY_PX) - scroll_x;
         let line_h = self.line_height(BODY_PX);
@@ -649,7 +671,11 @@ impl Renderer {
     fn build_vertices(&mut self, frame: &Frame) -> Vec<Vertex> {
         let width = self.config.width as f32;
         let height = self.config.height as f32;
-        let panel_h = if frame.panel.is_some() { PANEL_H } else { 0.0 };
+        let panel_h = if frame.panel.is_some() || frame.terminal.is_some() {
+            PANEL_H
+        } else {
+            0.0
+        };
         let content_bottom = (height - STATUS_H - panel_h).max(1.0);
         let line_h = self.line_height(BODY_PX);
         let ascent = self.ascent(BODY_PX);
@@ -659,7 +685,11 @@ impl Renderer {
             .unwrap_or(BODY_PX as f32 * 0.3);
         let digits = frame.total_lines.max(1).to_string().len().max(2);
         let gutter_w = GUTTER_PAD * 2.0 + digits as f32 * space;
-        let sidebar_w = if frame.sidebar.is_some() { SIDEBAR_W } else { 0.0 };
+        let sidebar_w = if frame.sidebar.is_some() {
+            frame.sidebar_width
+        } else {
+            0.0
+        };
         let gutter_x = sidebar_w;
         let text_left = sidebar_w + gutter_w + 1.0;
         let text_x = sidebar_w + gutter_w + PAD_X - frame.scroll_x.max(0.0);
@@ -725,12 +755,12 @@ impl Renderer {
             self.push_rect(
                 0.0,
                 TOP_H,
-                SIDEBAR_W,
+                sidebar_w,
                 content_bottom - TOP_H,
                 self.color(sidebar.bg, 1.0),
                 &mut vertices,
             );
-            let title = self.fit_text(&sidebar.title, SMALL_PX, SIDEBAR_W - 16.0);
+            let title = self.fit_text(&sidebar.title, SMALL_PX, sidebar_w - 16.0);
             let title_baseline = TOP_H + SIDEBAR_TITLE_H / 2.0 + self.ascent(SMALL_PX) / 2.0;
             self.push_text(
                 &title,
@@ -750,14 +780,14 @@ impl Renderer {
                     self.push_rect(
                         0.0,
                         y,
-                        SIDEBAR_W - 1.0,
+                        sidebar_w - 1.0,
                         TREE_ROW_H,
                         self.color(sidebar.selected_bg, 0.5),
                         &mut vertices,
                     );
                 }
                 let indent = 10.0 + row.depth as f32 * 12.0;
-                let label = self.fit_text(&row.label, SMALL_PX, SIDEBAR_W - indent - 10.0);
+                let label = self.fit_text(&row.label, SMALL_PX, sidebar_w - indent - 10.0);
                 let baseline = y + TREE_ROW_H / 2.0 + self.ascent(SMALL_PX) / 2.0;
                 self.push_text(
                     &label,
@@ -771,7 +801,7 @@ impl Renderer {
 
             // 与编辑区之间的分隔线
             self.push_rect(
-                SIDEBAR_W - 1.0,
+                sidebar_w - 1.0,
                 TOP_H,
                 1.0,
                 content_bottom - TOP_H,
@@ -924,8 +954,135 @@ impl Renderer {
             }
         }
 
-        // 底部输出面板
-        if let Some(panel) = &frame.panel {
+        // 水平滚动条（画在正文区底部）
+        if let Some(bar) = &frame.h_scrollbar {
+            let y = content_bottom - 8.0;
+            self.push_rect(
+                bar.track_x,
+                y,
+                bar.track_w,
+                7.0,
+                self.color([36, 36, 36], 1.0),
+                &mut vertices,
+            );
+            self.push_rect(
+                bar.thumb_x,
+                y,
+                bar.thumb_w.max(20.0),
+                7.0,
+                self.color([110, 110, 110], 1.0),
+                &mut vertices,
+            );
+        }
+
+        // 底部输出面板 / ANSI 终端
+        if let Some(terminal) = &frame.terminal {
+            let panel_top = content_bottom;
+            if std::env::var_os("MYNOVA_DEBUG_RENDER").is_some() {
+                eprintln!(
+                    "TERM DRAW rows={} panel_top={:.0} cbottom={:.0} h={}",
+                    terminal.rows.len(),
+                    panel_top,
+                    content_bottom,
+                    height
+                );
+            }
+            self.push_rect(
+                0.0,
+                panel_top,
+                width,
+                PANEL_H,
+                self.color(terminal.bg, 1.0),
+                &mut vertices,
+            );
+            self.push_rect(
+                0.0,
+                panel_top,
+                width,
+                1.0,
+                self.color(dim(terminal.title_fg), 1.0),
+                &mut vertices,
+            );
+            let title = self.fit_text(&terminal.title, SMALL_PX, width - 20.0);
+            self.push_text(
+                &title,
+                10.0,
+                panel_top + PANEL_TITLE_H / 2.0 + self.ascent(SMALL_PX) / 2.0,
+                SMALL_PX,
+                self.color(terminal.title_fg, 1.0),
+                &mut vertices,
+            );
+
+            let max_rows = ((PANEL_H - PANEL_TITLE_H) / PANEL_LINE_H)
+                .floor()
+                .max(1.0) as usize;
+            let caret_row = terminal.caret.map(|(row, _)| row).unwrap_or(0);
+            let max_start = terminal.rows.len().saturating_sub(max_rows);
+            let start = (caret_row + 1)
+                .saturating_sub(max_rows)
+                .min(max_start);
+            if std::env::var_os("MYNOVA_DEBUG_RENDER").is_some() {
+                let first = terminal
+                    .rows
+                    .get(start)
+                    .map(|row| row.iter().map(|(t, _)| t.clone()).collect::<String>())
+                    .unwrap_or_default();
+                eprintln!(
+                    "TERM TEXT title='{}' max_rows={} start={} first='{}'",
+                    terminal.title, max_rows, start, first
+                );
+            }
+            for (index, row) in terminal.rows[start..].iter().enumerate() {
+                let y = panel_top + PANEL_TITLE_H + index as f32 * PANEL_LINE_H;
+                let baseline = y + PANEL_LINE_H / 2.0 + self.ascent(PANEL_PX) / 2.0;
+                let mut x = 10.0;
+                let mut col = 0usize;
+                let absolute_row = start + index;
+                let caret_here = terminal
+                    .caret
+                    .map(|(row, _)| row == absolute_row)
+                    .unwrap_or(false);
+                for (text, color) in row {
+                    let span_start = col;
+                    for ch in text.chars() {
+                        if caret_here && terminal.caret.map(|(_, c)| c) == Some(col) {
+                            self.push_rect(
+                                x,
+                                y + 2.0,
+                                2.0,
+                                PANEL_LINE_H - 4.0,
+                                self.color(terminal.caret_color, 0.95),
+                                &mut vertices,
+                            );
+                        }
+                        let advance = self.advance_of(ch, PANEL_PX);
+                        if ch != ' ' {
+                            self.push_text(
+                                &ch.to_string(),
+                                x,
+                                baseline,
+                                PANEL_PX,
+                                self.color(*color, 1.0),
+                                &mut vertices,
+                            );
+                        }
+                        x += advance;
+                        col += 1;
+                    }
+                    let _ = span_start;
+                }
+                if caret_here && terminal.caret.map(|(_, c)| c) == Some(col) {
+                    self.push_rect(
+                        x,
+                        y + 2.0,
+                        2.0,
+                        PANEL_LINE_H - 4.0,
+                        self.color(terminal.caret_color, 0.95),
+                        &mut vertices,
+                    );
+                }
+            }
+        } else if let Some(panel) = &frame.panel {
             let panel_top = content_bottom;
             self.push_rect(
                 0.0,
@@ -972,16 +1129,17 @@ impl Renderer {
             }
         }
 
-        // 状态栏
+        // 状态栏（固定在窗口底部，不随面板上移）
+        let status_y = height - STATUS_H;
         self.push_rect(
             0.0,
-            content_bottom,
+            status_y,
             width,
             STATUS_H,
             self.color(frame.status_bg, 1.0),
             &mut vertices,
         );
-        let status_baseline = content_bottom + STATUS_H / 2.0 + self.ascent(SMALL_PX) / 2.0;
+        let status_baseline = status_y + STATUS_H / 2.0 + self.ascent(SMALL_PX) / 2.0;
         self.push_text(
             &frame.status,
             10.0,
