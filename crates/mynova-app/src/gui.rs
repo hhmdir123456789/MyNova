@@ -212,6 +212,7 @@ pub struct GuiApp {
     pub goto_line: Option<String>,
     pub find_case_sensitive: bool,
     pub find_whole_word: bool,
+    pub find_regex: bool,
     pub last_watch: std::time::Instant,
     pub external_note: String,
     pub conflict_modal: bool,
@@ -275,6 +276,7 @@ impl GuiApp {
             goto_line: None,
             find_case_sensitive: true,
             find_whole_word: false,
+            find_regex: false,
             last_watch: std::time::Instant::now(),
             external_note: String::new(),
             conflict_modal: false,
@@ -1656,6 +1658,7 @@ impl GuiApp {
             mynova_core::search::SearchOptions {
                 case_sensitive: self.find_case_sensitive,
                 whole_word: self.find_whole_word,
+                regex: self.find_regex,
             },
         );
         self.editor.current_find_index = 0;
@@ -1973,6 +1976,17 @@ impl GuiApp {
                         "区分大小写：开"
                     } else {
                         "区分大小写：关"
+                    });
+                    self.window.request_redraw();
+                    return true;
+                }
+                if ch.eq_ignore_ascii_case("r") {
+                    self.find_regex = !self.find_regex;
+                    self.update_find();
+                    self.show_status(if self.find_regex {
+                        "正则搜索：开"
+                    } else {
+                        "正则搜索：关"
                     });
                     self.window.request_redraw();
                     return true;

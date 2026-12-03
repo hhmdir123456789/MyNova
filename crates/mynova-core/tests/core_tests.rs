@@ -437,6 +437,20 @@ fn replace_current_replaces_only_active_match() {
 }
 
 #[test]
+fn regex_search_finds_pattern() {
+    use mynova_core::search::SearchOptions;
+    let mut editor = Editor::new();
+    editor.insert_text("a1 bb22");
+    let options = SearchOptions {
+        case_sensitive: true,
+        whole_word: false,
+        regex: true,
+    };
+    assert_eq!(editor.find_with(r"\d+", options).len(), 2);
+    assert_eq!(editor.find_with("[", options).len(), 0);
+}
+
+#[test]
 fn search_options_case_and_whole_word() {
     let mut editor = Editor::new();
     editor.insert_text("Foo foo food");
@@ -444,16 +458,19 @@ fn search_options_case_and_whole_word() {
     let insensitive = SearchOptions {
         case_sensitive: false,
         whole_word: false,
+        regex: false,
     };
     assert_eq!(editor.find_with("foo", insensitive).len(), 3);
     let whole = SearchOptions {
         case_sensitive: false,
         whole_word: true,
+        regex: false,
     };
     assert_eq!(editor.find_with("foo", whole).len(), 2);
     let sensitive = SearchOptions {
         case_sensitive: true,
         whole_word: false,
+        regex: false,
     };
     assert_eq!(editor.find_with("foo", sensitive).len(), 2);
 }

@@ -8,6 +8,7 @@ use crate::rope::SearchResult;
 pub struct SearchOptions {
     pub case_sensitive: bool,
     pub whole_word: bool,
+    pub regex: bool,
 }
 
 impl Default for SearchOptions {
@@ -15,6 +16,7 @@ impl Default for SearchOptions {
         Self {
             case_sensitive: true,
             whole_word: false,
+            regex: false,
         }
     }
 }
@@ -48,6 +50,35 @@ impl Search {
         self.query = query.to_string();
         self.current_index = 0;
         self.results.clear();
+
+        if options.regex {
+            let Ok(re) = regex::Regex::new(query) else {
+                return Vec::new();
+            };
+            let mut line_starts = vec![0usize];
+            for (index, ch) in text.char_indices() {
+                if ch == '\n' {
+                    line_starts.push(index + 1);
+                }
+            }
+            for found in re.find_iter(text).take(10_000) {
+                let start = text[..found.start()].chars().count();
+                let end = text[..found.end()].chars().count();
+                let line = line_starts
+                    .partition_point(|offset| *offset <= found.start())
+                    .saturating_sub(1);
+                let line_start = line_starts[line];
+                let col = text[line_start..found.start()].chars().count();
+                self.results.push(SearchResult {
+                    start,
+                    end,
+                    line,
+                    col,
+                    text: found.as_str().to_string(),
+                });
+            }
+            return self.results.clone();
+        }
 
         let needle: Vec<char> = query.chars().collect();
         if needle.is_empty() {
