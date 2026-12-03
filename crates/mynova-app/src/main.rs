@@ -8,6 +8,7 @@ mod gui;
 mod lsp;
 mod pty;
 mod runner;
+mod scheme;
 mod settings;
 mod syntax;
 
