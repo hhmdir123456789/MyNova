@@ -4272,12 +4272,27 @@ const PALETTE_COMMANDS: &[&str] = &[
 ];
 
 fn palette_commands(query: &str) -> Vec<&'static str> {
+    const ALIASES: &[(&str, &str)] = &[
+        ("compare with disk", "与磁盘比较"),
+        ("schemes", "方案列表"),
+        ("new scheme", "新建方案"),
+    ];
     let query = query.to_lowercase();
-    PALETTE_COMMANDS
+    let mut names: Vec<&'static str> = PALETTE_COMMANDS
         .iter()
         .copied()
         .filter(|name| query.is_empty() || name.to_lowercase().contains(&query))
-        .collect()
+        .collect();
+    for (alias, command) in ALIASES {
+        if !query.is_empty() && alias.contains(&query) {
+            if let Some(found) = PALETTE_COMMANDS.iter().copied().find(|name| name == command) {
+                if !names.contains(&found) {
+                    names.push(found);
+                }
+            }
+        }
+    }
+    names
 }
 
 /// 侧栏拖宽范围。
