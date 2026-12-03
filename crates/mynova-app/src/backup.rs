@@ -35,6 +35,16 @@ pub fn write(original: Option<&Path>, name: &str, content: &str) -> std::io::Res
     let temp = dir.join(format!("{}.tmp", key(original, name)));
     std::fs::write(&temp, content)?;
     std::fs::rename(&temp, &path)?;
+    let meta = serde_json::json!({
+        "original": original.map(|value| value.to_string_lossy().to_string()),
+        "name": name,
+        "saved_at": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0),
+    });
+    let meta_path = dir.join(format!("{}.meta.json", key(original, name)));
+    let _ = std::fs::write(&meta_path, meta.to_string());
     Ok(path)
 }
 
