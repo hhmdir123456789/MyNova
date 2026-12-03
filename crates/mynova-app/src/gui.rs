@@ -213,6 +213,9 @@ pub struct GuiApp {
     pub find_case_sensitive: bool,
     pub find_whole_word: bool,
     pub find_regex: bool,
+    pub find_pending: Option<std::time::Instant>,
+    pub last_find_key: Option<(String, bool, bool, bool)>,
+    pub last_find_len: usize,
     pub last_watch: std::time::Instant,
     pub external_note: String,
     pub conflict_modal: bool,
@@ -277,6 +280,9 @@ impl GuiApp {
             find_case_sensitive: true,
             find_whole_word: false,
             find_regex: false,
+            find_pending: None,
+            last_find_key: None,
+            last_find_len: 0,
             last_watch: std::time::Instant::now(),
             external_note: String::new(),
             conflict_modal: false,
@@ -1649,8 +1655,44 @@ impl GuiApp {
     fn update_find(&mut self) {
         let query = self.editor.find_query.clone();
         if query.is_empty() {
+            self.find_pending = None;
             self.editor.find_results.clear();
             self.editor.current_find_index = 0;
+            return;
+        }
+        // 大文件输入时防抖 120ms；小文件立即出结果
+        if self.editor.rope.len() > 2000 {
+            self.find_pending = Some(std::time::Instant::now());
+            return;
+        }
+        self.run_find();
+    }
+
+    fn poll_find(&mut self) {
+        if let Some(started) = self.find_pending {
+            if started.elapsed() >= std::time::Duration::from_millis(120) {
+                self.find_pending = None;
+                self.run_find();
+                self.window.request_redraw();
+            }
+        }
+    }
+
+    fn run_find(&mut self) {
+        let query = self.editor.find_query.clone();
+        if query.is_empty() {
+            return;
+        }
+        let key = (
+            query.clone(),
+            self.find_case_sensitive,
+            self.find_whole_word,
+            self.find_regex,
+        );
+        // 同一 query/选项且文档长度未变：复用上次结果，避免重复全文扫描
+        if self.last_find_key.as_ref() == Some(&key)
+            && self.last_find_len == self.editor.rope.len()
+        {
             return;
         }
         self.editor.find_with(
@@ -1661,9 +1703,14 @@ impl GuiApp {
                 regex: self.find_regex,
             },
         );
+        self.last_find_key = Some(key);
+        self.last_find_len = self.editor.rope.len();
         self.editor.current_find_index = 0;
         if let Some(first) = self.editor.find_results.first().cloned() {
             self.select_range(first.start, first.end);
+        }
+        if self.editor.find_results.len() >= 10_000 {
+            self.show_status("结果超过 10000 条，只显示前 10000 条");
         }
     }
 
@@ -2772,6 +2819,7 @@ impl GuiApp {
     // ── LSP ─────────────────────────────────────────────────────
 
     fn poll_lsp(&mut self) {
+        self.poll_find();
         self.poll_external_changes();
         if let Some(client) = self.lsp.client.clone() {
             if !client.is_alive() {

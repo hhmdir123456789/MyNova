@@ -122,6 +122,9 @@ impl Search {
                         col,
                         text: query.to_string(),
                     });
+                    if self.results.len() >= 10_000 {
+                        break;
+                    }
                 }
             }
             if hay[i] == '\n' {
