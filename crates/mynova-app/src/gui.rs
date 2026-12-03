@@ -226,6 +226,7 @@ pub struct GuiApp {
     pub palette: Option<PaletteState>,
     pub about_modal: bool,
     pub last_backup: std::time::Instant,
+    pub bracket_cache: Option<(usize, usize, Option<(usize, usize)>)>,
 }
 
 impl GuiApp {
@@ -295,6 +296,7 @@ impl GuiApp {
             palette: None,
             about_modal: false,
             last_backup: std::time::Instant::now(),
+            bracket_cache: None,
         }
     }
 
