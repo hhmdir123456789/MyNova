@@ -32,6 +32,7 @@
 | **ANSI 终端**（网格、前景/背景色、备用屏 1049、区域滚动、宽字符两列） | ✅ | `docs/editor-ansi-colors.png`、`docs/editor-ansi.png` |
 | **全屏 TUI 实测**：Git 自带 vim 9.1 在 PTY 里正常显示/编辑/保存 | ✅ | `docs/editor-vim.png` |
 | 终端历史回看（Shift+PgUp/PgDn，2000 行） | ✅ | `docs/editor-scrollback.png` |
+| 终端滚轮回看 + 拖选复制（Ctrl+C） | ✅ 基本 | `selection_text` 单测；鼠标路径未截图 |
 | 水平滚动条（可拖动） | ✅ | `docs/editor-hscrollbar.png` |
 | 侧栏拖宽（分隔线拖动） | ✅ | 代码 + `clamp_sidebar_width` 单测 |
 | **真实 pyright 联调**（诊断/定义/补全） | ✅ | `docs/editor-pyright.png`、`docs/editor-pyright-def.png` |
@@ -93,7 +94,7 @@ LSP：安装 `pyright`（`npm i -g pyright`）或 `pylsp`（`pip install python-
 
 ## 端到端验证记录（2026-12-04）
 
-- `cargo test --workspace` → **100 passed, 0 failed**（core 41 + editor 9 + app 50，其余 crate 0）
+- `cargo test --workspace` → **101 passed, 0 failed**（core 41 + editor 9 + app 51，其余 crate 0）
 - 启动窗口后键入 `abc`，Ctrl+S → 磁盘文件出现 `abc`
 - 键入 `abc`，Ctrl+Z，Ctrl+S → 磁盘文件回到原文，没有 `abc`
 - 打开 120 行文件，连按 3 次 PageDown → 窗口显示 `LINE 051`–`LINE 076`
@@ -208,6 +209,10 @@ crates/
   （`docs/editor-vim.png`）；插入列位置是 viminfo 恢复上次光标，不是终端错位
 - 回看：`scroll_demo.py` 输出 25 行后 Shift+PgUp 两次 → 标题显示"回看 18 行"，
   面板显示 `scroll-line-00..08`（`docs/editor-scrollback.png`）；Shift+PgDn 回到底部
+- 终端选中：`selection_text` 覆盖单行/跨行/越界截断 4 种情况；鼠标拖选与 Ctrl+C
+  复制路径尚未截图验证（宿主窗口抢焦点）
+- top：MSYS2 `procps-ng 4.0.7` 已解包到 `top-pkg/bin`，`top --help` 可运行，
+  但在 MyNova 的 ConPTY 里执行后立即退出、无输出，**未跑通**
 - 没有自动保存 / 崩溃恢复；没有多窗口
 - 从未做过性能测量：旧文案里的"10 万行 120 FPS / 45 MB 空载"不可引用
 

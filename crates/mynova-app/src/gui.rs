@@ -11,7 +11,8 @@ use anyhow::Result;
 use mynova_core::{Editor, Theme};
 use mynova_gpu::{
     CompletionView, ContextMenuView, Frame, HScrollbar, LineItem, PanelLine, PanelView,
-    Renderer, SidebarRow, SidebarView, Span, TerminalView, PANEL_HEIGHT, SIDEBAR_ROWS_TOP,
+    Renderer, SidebarRow, SidebarView, Span, TerminalView, PANEL_HEIGHT, PANEL_LINE_HEIGHT,
+    PANEL_TITLE_HEIGHT, SIDEBAR_ROWS_TOP,
     STATUS_BAR_HEIGHT, TAB_START_X, TAB_WIDTH, TOP_BAR_HEIGHT, TREE_ROW_HEIGHT,
 };
 use rfd::FileDialog;
@@ -132,6 +133,9 @@ pub struct TerminalState {
     pub running: bool,
     pub pty: Option<crate::pty::PtyTerminal>,
     pub scroll_back: usize,
+    pub sel_anchor: Option<(usize, usize)>,
+    pub selection: Option<((usize, usize), (usize, usize))>,
+    pub dragging: bool,
 }
 
 impl TerminalState {
@@ -145,6 +149,9 @@ impl TerminalState {
             running: false,
             pty: None,
             scroll_back: 0,
+            sel_anchor: None,
+            selection: None,
+            dragging: false,
         }
     }
 }
@@ -331,6 +338,15 @@ impl GuiApp {
     /// 鼠标按下：侧栏、标签栏、编辑区。
     pub fn on_mouse_down(&mut self, x: f32, y: f32) -> bool {
         if self.context_menu.is_some() && self.handle_context_menu_click(x, y) {
+            return true;
+        }
+
+        // 终端面板：拖选文本
+        if let Some(cell) = self.terminal_cell_at(x, y) {
+            self.terminal.sel_anchor = Some(cell);
+            self.terminal.selection = Some((cell, cell));
+            self.terminal.dragging = true;
+            self.window.request_redraw();
             return true;
         }
 
@@ -532,9 +548,25 @@ impl GuiApp {
         self.mouse_anchor = None;
         self.sidebar_drag = false;
         self.h_scroll_drag = None;
+        self.terminal.dragging = false;
+        self.terminal.sel_anchor = None;
     }
 
     pub fn on_mouse_move(&mut self, x: f32, y: f32) {
+        if self.terminal.dragging {
+            if let (Some(anchor), Some(cell)) =
+                (self.terminal.sel_anchor, self.terminal_cell_at(x, y))
+            {
+                let selection = if anchor <= cell {
+                    (anchor, cell)
+                } else {
+                    (cell, anchor)
+                };
+                self.terminal.selection = Some(selection);
+                self.window.request_redraw();
+            }
+            return;
+        }
         if self.sidebar_drag {
             self.sidebar_width = clamp_sidebar_width(x);
             self.window.request_redraw();
@@ -563,6 +595,20 @@ impl GuiApp {
 
     pub fn on_mouse_wheel(&mut self, lines: f32) {
         if lines == 0.0 {
+            return;
+        }
+        // 终端面板：滚轮回看历史
+        if self.terminal_panel_hovered(300.0, self.content_bottom() + 40.0) {
+            let history = self
+                .terminal
+                .pty
+                .as_ref()
+                .map(|pty| pty.history_len())
+                .unwrap_or(0);
+            let delta = lines.round() as isize * 3;
+            let next = self.terminal.scroll_back as isize + delta;
+            self.terminal.scroll_back = next.clamp(0, history as isize) as usize;
+            self.window.request_redraw();
             return;
         }
         if self.modifiers.shift_key() {
@@ -617,6 +663,56 @@ impl GuiApp {
     fn content_bottom(&self) -> f32 {
         let panel_h = if self.panel.visible { PANEL_HEIGHT } else { 0.0 };
         self.renderer.size().height as f32 - STATUS_BAR_HEIGHT - panel_h
+    }
+
+    fn terminal_panel_hovered(&self, x: f32, y: f32) -> bool {
+        if !(self.panel.visible && self.terminal.active && self.terminal.pty.is_some()) {
+            return false;
+        }
+        let top = self.content_bottom();
+        let bottom = self.renderer.size().height as f32 - STATUS_BAR_HEIGHT;
+        y >= top && y < bottom && x >= 0.0
+    }
+
+    /// 终端面板内的 (视口行, 列)。
+    fn terminal_cell_at(&mut self, x: f32, y: f32) -> Option<(usize, usize)> {
+        if !self.terminal_panel_hovered(x, y) {
+            return None;
+        }
+        let top = self.content_bottom();
+        let row = ((y - top - PANEL_TITLE_HEIGHT) / PANEL_LINE_HEIGHT).floor();
+        if row < 0.0 {
+            return None;
+        }
+        let row = row as usize;
+        let rows_len = self.terminal.pty.as_ref()?.snapshot(self.terminal.scroll_back).0.len();
+        if row >= rows_len {
+            return None;
+        }
+        let advance = self.renderer.measure_text(" ").max(1.0);
+        let col = ((x - 10.0) / advance).floor().max(0.0) as usize;
+        Some((row, col))
+    }
+
+    fn copy_terminal_selection(&mut self) {
+        let Some(((r0, c0), (r1, c1))) = self.terminal.selection else {
+            return;
+        };
+        let Some(pty) = self.terminal.pty.as_ref() else {
+            return;
+        };
+        let (rows, _, _) = pty.snapshot(self.terminal.scroll_back);
+        let lines: Vec<String> = rows
+            .iter()
+            .map(|row| row.iter().map(|(text, _, _)| text.as_str()).collect())
+            .collect();
+        let text = selection_text(&lines, (r0, c0), (r1, c1));
+        if text.is_empty() {
+            self.show_status("没有选中文本");
+            return;
+        }
+        self.clipboard = text;
+        self.show_status(&format!("已复制 {} 字符", self.clipboard.chars().count()));
     }
 
     fn max_line_width(&mut self, total_lines: usize) -> f32 {
@@ -1121,6 +1217,21 @@ impl GuiApp {
                     }
                 }
                 // raw 模式：直接转发按键，shell/全屏程序自己回显
+                let ctrl_c = matches!(
+                    &key_event.logical_key,
+                    Key::Character(ch) if ctrl && ch.eq_ignore_ascii_case("c")
+                );
+                if ctrl_c
+                    && self
+                        .terminal
+                        .selection
+                        .map(|(start, end)| end > start)
+                        .unwrap_or(false)
+                {
+                    self.copy_terminal_selection();
+                    self.window.request_redraw();
+                    return true;
+                }
                 let payload: Option<String> = match &key_event.logical_key {
                     Key::Character(c) if ctrl && c.eq_ignore_ascii_case("c") => {
                         Some("\u{3}".to_string())
@@ -1147,6 +1258,7 @@ impl GuiApp {
                 };
                 if let Some(payload) = payload {
                     self.terminal.scroll_back = 0;
+                    self.terminal.selection = None;
                     pty.send(&payload);
                 }
                 self.window.request_redraw();
@@ -2222,6 +2334,8 @@ impl GuiApp {
                     ),
                     rows,
                     caret,
+                    selection: self.terminal.selection,
+                    selection_color: self.theme.selection,
                     bg,
                     title_fg: self.theme.status_fg,
                     caret_color: self.theme.cursor,
@@ -2443,6 +2557,37 @@ fn scroll_for_drag(
     ratio * max_scroll.max(0.0)
 }
 
+/// 从终端视口的若干行里取出选区文本（按字符列，行尾自动截断）。
+fn selection_text(
+    lines: &[String],
+    start: (usize, usize),
+    end: (usize, usize),
+) -> String {
+    if lines.is_empty() {
+        return String::new();
+    }
+    let (r0, c0) = start;
+    let (r1, c1) = end;
+    let last = r1.min(lines.len().saturating_sub(1));
+    let mut out = String::new();
+    for row in r0..=last {
+        let chars: Vec<char> = lines[row].chars().collect();
+        let begin = if row == r0 { c0.min(chars.len()) } else { 0 };
+        let finish = if row == r1 {
+            (c1 + 1).min(chars.len())
+        } else {
+            chars.len()
+        };
+        if finish > begin {
+            out.extend(&chars[begin..finish]);
+        }
+        if row < last {
+            out.push('\n');
+        }
+    }
+    out.trim_end_matches('\n').to_string()
+}
+
 /// 侧栏拖宽范围。
 fn clamp_sidebar_width(x: f32) -> f32 {
     x.clamp(170.0, 420.0)
@@ -2456,8 +2601,26 @@ fn sidebar_divider_hit(x: f32, sidebar_width: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        clamp_sidebar_width, column_at_x, scroll_for_drag, sidebar_divider_hit, word_bounds,
+        clamp_sidebar_width, column_at_x, scroll_for_drag, selection_text, sidebar_divider_hit,
+        word_bounds,
     };
+
+    #[test]
+    fn selection_text_copies_single_and_multi_line() {
+        let lines = vec![
+            "hello world".to_string(),
+            "second line".to_string(),
+            "third".to_string(),
+        ];
+        assert_eq!(selection_text(&lines, (0, 0), (0, 4)), "hello");
+        assert_eq!(
+            selection_text(&lines, (0, 6), (1, 5)),
+            "world\nsecond"
+        );
+        assert_eq!(selection_text(&lines, (1, 0), (2, 99)), "second line\nthird");
+        assert_eq!(selection_text(&lines, (2, 0), (2, 99)), "third");
+        assert_eq!(selection_text(&[], (0, 0), (0, 5)), "");
+    }
 
     #[test]
     fn sidebar_drag_sequence_hits_and_clamps() {

@@ -156,10 +156,18 @@ pub struct TerminalView {
     pub title: String,
     pub rows: Vec<Vec<(String, [u8; 3], Option<[u8; 3]>)>>,
     pub caret: Option<(usize, usize)>,
+    /// 选区：((起始行, 起始列), (结束行, 结束列))，行列为视口坐标。
+    pub selection: Option<((usize, usize), (usize, usize))>,
+    pub selection_color: [u8; 3],
     pub bg: [u8; 3],
     pub title_fg: [u8; 3],
     pub caret_color: [u8; 3],
 }
+
+/// 终端面板标题栏高度（GUI 命中测试共用）。
+pub const PANEL_TITLE_HEIGHT: f32 = PANEL_TITLE_H;
+/// 终端面板行高（GUI 命中测试共用）。
+pub const PANEL_LINE_HEIGHT: f32 = PANEL_LINE_H;
 
 /// 侧栏视图模型。
 pub struct SidebarView {
@@ -1057,7 +1065,36 @@ impl Renderer {
                             &mut vertices,
                         );
                     }
+                    if let Some(((r0, c0), (r1, c1))) = terminal.selection {
+                        let _ = (r0, c0, r1, c1);
+                    }
                     for ch in text.chars() {
+                        let ch_width = self.advance_of(ch, PANEL_PX);
+                        let selected = terminal
+                            .selection
+                            .map(|((r0, c0), (r1, c1))| {
+                                let (row_here, col_here) = (index, col);
+                                if r0 == r1 {
+                                    row_here == r0 && col_here >= c0 && col_here <= c1
+                                } else if row_here == r0 {
+                                    col_here >= c0
+                                } else if row_here == r1 {
+                                    col_here <= c1
+                                } else {
+                                    row_here > r0 && row_here < r1
+                                }
+                            })
+                            .unwrap_or(false);
+                        if selected {
+                            self.push_rect(
+                                x,
+                                y,
+                                ch_width,
+                                PANEL_LINE_H,
+                                self.color(terminal.selection_color, 0.45),
+                                &mut vertices,
+                            );
+                        }
                         if caret_here && terminal.caret.map(|(_, c)| c) == Some(col) {
                             self.push_rect(
                                 x,
@@ -1068,7 +1105,6 @@ impl Renderer {
                                 &mut vertices,
                             );
                         }
-                        let ch_width = self.advance_of(ch, PANEL_PX);
                         if ch != ' ' {
                             self.push_text(
                                 &ch.to_string(),

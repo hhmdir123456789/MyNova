@@ -121,6 +121,13 @@ impl PtyTerminal {
     pub fn alive(&self) -> bool {
         self.alive.load(Ordering::SeqCst)
     }
+
+    pub fn history_len(&self) -> usize {
+        self.screen
+            .lock()
+            .map(|screen| screen.history_len())
+            .unwrap_or(0)
+    }
 }
 
 impl Drop for PtyTerminal {
