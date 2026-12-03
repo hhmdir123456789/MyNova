@@ -207,6 +207,8 @@ crates/
 - 默认不会自带 LSP 服务端：需自行安装 `pyright` / `pylsp`，或用 `MYNOVA_LSP="命令 参数"`
   指定；`tools/mock_lsp.py` 只用于验证协议，不是真的语言服务器
 - 诊断只覆盖当前文件，没有跨文件问题列表
+- LSP 请求有超时（initialize 10s / definition 4s / completion 3s）；服务端进程退出会被检测并自动重启，但重启后不会主动补发未完成的请求
+
 - 终端是**命令面板**，不是 PTY：每条命令独立进程，不保留 `cd`/环境变量；
   不支持 ANSI/交互式程序；shell 的非 UTF-8 输出可能乱码
 - 运行用 `python`（可用 `MYNOVA_PYTHON` 覆盖），非 Python 文件也会按 Python 解释
