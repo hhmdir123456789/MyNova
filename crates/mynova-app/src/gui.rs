@@ -225,6 +225,7 @@ pub struct GuiApp {
     pub recent: Vec<PathBuf>,
     pub palette: Option<PaletteState>,
     pub about_modal: bool,
+    pub last_backup: std::time::Instant,
 }
 
 impl GuiApp {
@@ -293,6 +294,7 @@ impl GuiApp {
             recent: Vec::new(),
             palette: None,
             about_modal: false,
+            last_backup: std::time::Instant::now(),
         }
     }
 
@@ -2835,8 +2837,23 @@ impl GuiApp {
 
     // ── LSP ─────────────────────────────────────────────────────
 
+    fn poll_backup(&mut self) {
+        if self.last_backup.elapsed() < std::time::Duration::from_secs(2) {
+            return;
+        }
+        self.last_backup = std::time::Instant::now();
+        if self.is_modified {
+            let _ = crate::backup::write(
+                self.editor.file_path.as_deref(),
+                &self.editor.file_name,
+                self.editor.rope.as_str(),
+            );
+        }
+    }
+
     fn poll_lsp(&mut self) {
         self.poll_find();
+        self.poll_backup();
         self.poll_external_changes();
         if let Some(client) = self.lsp.client.clone() {
             if !client.is_alive() {
