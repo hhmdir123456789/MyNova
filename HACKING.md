@@ -227,6 +227,10 @@ Windows 125% 缩放下，逻辑尺寸会被放大 1.25 倍。窗口开得太大�
 - 回看：整屏滚动时把被顶出的行压入 `history`（上限 2000），区域滚动不入历史；
   `view(offset, rows)` 拼 history + 当前屏，`offset=0` 带光标，`offset>0` 无光标。
   GUI 用 Shift+PgUp/PgDn 改 `scroll_back`，任何输入都会归零；标题显示"回看 N 行"。
+- 终端选中：`terminal_cell_at()` 把鼠标换算成 (视口行, 列)，拖选只存在视口内；
+  `selection_text()` 负责按字符列切片（单测覆盖跨行/越界），Ctrl+C 有选区时复制、
+  无选区时仍发 `\x03`。选区高亮按单元格绘制（含宽字符 advance）。
+- 滚轮：鼠标在终端面板内时滚轮改 `scroll_back`（每格 3 行），不到编辑器滚动。
 - 终端输入改为 raw：字符/空格/Enter/Backspace/Tab/Esc/方向键/Home/End/Delete/PageUp/Down
   直接发字节；Ctrl+C 发 `\x03`，F6 退出焦点。
 - 水平滚动条几何在 `h_scrollbar_geometry()`，拖动换算 `scroll_for_drag()` 有单测；

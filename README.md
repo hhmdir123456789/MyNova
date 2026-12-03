@@ -196,7 +196,8 @@ crates/
   历史回看最多 2000 行
 - 水平滚动条可点击/拖动；侧栏拖宽范围 170–420px，没有双击复位
 - 真实 pyright 是本地 `npm install` 的 Node 版，未随项目分发；用户需自行安装
-- Windows 上没有可用的 `top`（Git 不带、WSL 无安装发行版）；全屏验证用 vim 完成
+- `top` 尚未跑通：MSYS2 `procps-ng` 版在 MyNova 的 ConPTY 里静默退出；WSL 在线安装
+  因网络超时失败，需要换网络或装 WSL 发行版后再试
 - PTY 终端：`python ansi_color.py` 输出 `RED/GREEN/CYAN` 按 SGR 上色、`2J/H` 清屏后
   只留新内容（`docs/editor-ansi.png`、`docs/editor-ansi-clear.png`）
 - 水平滚动条：长行 End 后滚动条出现在正文底部、thumb 靠右（`docs/editor-hscrollbar.png`）；
