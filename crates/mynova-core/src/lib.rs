@@ -284,8 +284,16 @@ impl Editor {
     }
 
     pub fn find(&mut self, query: &str) -> Vec<SearchResult> {
+        self.find_with(query, crate::search::SearchOptions::default())
+    }
+
+    pub fn find_with(
+        &mut self,
+        query: &str,
+        options: crate::search::SearchOptions,
+    ) -> Vec<SearchResult> {
         self.find_query = query.to_string();
-        self.find_results = self.search.search(self.rope.as_str(), query);
+        self.find_results = self.search.search_with(self.rope.as_str(), query, options);
         self.current_find_index = 0;
         self.find_results.clone()
     }

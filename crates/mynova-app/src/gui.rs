@@ -205,6 +205,8 @@ pub struct GuiApp {
     pub exit_requested: bool,
     pub preedit: String,
     pub goto_line: Option<String>,
+    pub find_case_sensitive: bool,
+    pub find_whole_word: bool,
 }
 
 impl GuiApp {
@@ -258,6 +260,8 @@ impl GuiApp {
             exit_requested: false,
             preedit: String::new(),
             goto_line: None,
+            find_case_sensitive: true,
+            find_whole_word: false,
         }
     }
 
@@ -1370,7 +1374,13 @@ impl GuiApp {
             self.editor.current_find_index = 0;
             return;
         }
-        self.editor.find(&query);
+        self.editor.find_with(
+            &query,
+            mynova_core::search::SearchOptions {
+                case_sensitive: self.find_case_sensitive,
+                whole_word: self.find_whole_word,
+            },
+        );
         self.editor.current_find_index = 0;
         if let Some(first) = self.editor.find_results.first().cloned() {
             self.select_range(first.start, first.end);
@@ -1578,6 +1588,33 @@ impl GuiApp {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
+
+        if self.editor.is_find_mode && alt && !ctrl {
+            if let Key::Character(ch) = &key_event.logical_key {
+                if ch.eq_ignore_ascii_case("c") {
+                    self.find_case_sensitive = !self.find_case_sensitive;
+                    self.update_find();
+                    self.show_status(if self.find_case_sensitive {
+                        "区分大小写：开"
+                    } else {
+                        "区分大小写：关"
+                    });
+                    self.window.request_redraw();
+                    return true;
+                }
+                if ch.eq_ignore_ascii_case("w") {
+                    self.find_whole_word = !self.find_whole_word;
+                    self.update_find();
+                    self.show_status(if self.find_whole_word {
+                        "全词匹配：开"
+                    } else {
+                        "全词匹配：关"
+                    });
+                    self.window.request_redraw();
+                    return true;
+                }
+            }
+        }
 
         if self.status_timer > 0 {
             self.status_timer -= 1;

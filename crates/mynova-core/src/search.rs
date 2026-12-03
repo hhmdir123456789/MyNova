@@ -4,6 +4,25 @@
 
 use crate::rope::SearchResult;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SearchOptions {
+    pub case_sensitive: bool,
+    pub whole_word: bool,
+}
+
+impl Default for SearchOptions {
+    fn default() -> Self {
+        Self {
+            case_sensitive: true,
+            whole_word: false,
+        }
+    }
+}
+
+fn is_word(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
 #[derive(Default)]
 pub struct Search {
     pub query: String,
@@ -17,6 +36,15 @@ impl Search {
     }
 
     pub fn search(&mut self, text: &str, query: &str) -> Vec<SearchResult> {
+        self.search_with(text, query, SearchOptions::default())
+    }
+
+    pub fn search_with(
+        &mut self,
+        text: &str,
+        query: &str,
+        options: SearchOptions,
+    ) -> Vec<SearchResult> {
         self.query = query.to_string();
         self.current_index = 0;
         self.results.clear();
@@ -33,15 +61,37 @@ impl Search {
         let mut line = 0usize;
         let mut col = 0usize;
         let mut i = 0usize;
-        while i < hay.len() {
-            if i + needle.len() <= hay.len() && hay[i..i + needle.len()] == needle[..] {
-                self.results.push(SearchResult {
-                    start: i,
-                    end: i + needle.len(),
-                    line,
-                    col,
-                    text: query.to_string(),
+        while i + needle.len() <= hay.len() {
+            // 先比首字符，减少大多数位置的全长比较；忽略大小写仅对 ASCII 生效
+            let first_ok = if options.case_sensitive {
+                hay[i] == needle[0]
+            } else {
+                hay[i].eq_ignore_ascii_case(&needle[0])
+            };
+            let matched = first_ok
+                && (1..needle.len()).all(|k| {
+                    if options.case_sensitive {
+                        hay[i + k] == needle[k]
+                    } else {
+                        hay[i + k].eq_ignore_ascii_case(&needle[k])
+                    }
                 });
+            if matched {
+                let before_ok = !options.whole_word
+                    || i == 0
+                    || !is_word(hay[i - 1]);
+                let after_ok = !options.whole_word
+                    || i + needle.len() >= hay.len()
+                    || !is_word(hay[i + needle.len()]);
+                if before_ok && after_ok {
+                    self.results.push(SearchResult {
+                        start: i,
+                        end: i + needle.len(),
+                        line,
+                        col,
+                        text: query.to_string(),
+                    });
+                }
             }
             if hay[i] == '\n' {
                 line += 1;

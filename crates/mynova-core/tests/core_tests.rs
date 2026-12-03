@@ -437,6 +437,28 @@ fn replace_current_replaces_only_active_match() {
 }
 
 #[test]
+fn search_options_case_and_whole_word() {
+    let mut editor = Editor::new();
+    editor.insert_text("Foo foo food");
+    use mynova_core::search::SearchOptions;
+    let insensitive = SearchOptions {
+        case_sensitive: false,
+        whole_word: false,
+    };
+    assert_eq!(editor.find_with("foo", insensitive).len(), 3);
+    let whole = SearchOptions {
+        case_sensitive: false,
+        whole_word: true,
+    };
+    assert_eq!(editor.find_with("foo", whole).len(), 2);
+    let sensitive = SearchOptions {
+        case_sensitive: true,
+        whole_word: false,
+    };
+    assert_eq!(editor.find_with("foo", sensitive).len(), 2);
+}
+
+#[test]
 fn comment_toggle_keeps_indent_and_is_undoable() {
     let mut editor = Editor::new();
     editor.insert_text("    value = 1");
