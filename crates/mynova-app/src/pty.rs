@@ -126,6 +126,7 @@ impl PtyTerminal {
             .unwrap_or_default()
     }
 
+    #[allow(dead_code)]
     pub fn screen_version(&self) -> u64 {
         self.screen.lock().map(|screen| screen.version).unwrap_or(0)
     }
