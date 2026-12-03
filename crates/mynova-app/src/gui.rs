@@ -200,6 +200,8 @@ pub struct GuiApp {
     pub close_confirm: bool,
     pub close_selected: usize,
     pub exit_requested: bool,
+    pub preedit: String,
+    pub goto_line: Option<String>,
 }
 
 impl GuiApp {
@@ -251,6 +253,8 @@ impl GuiApp {
             close_confirm: false,
             close_selected: 0,
             exit_requested: false,
+            preedit: String::new(),
+            goto_line: None,
         }
     }
 
@@ -1480,7 +1484,12 @@ impl GuiApp {
 
     pub fn on_ime(&mut self, ime: Ime) -> bool {
         match ime {
+            Ime::Preedit(text, _) => {
+                self.preedit = text;
+                true
+            }
             Ime::Commit(text) if !text.is_empty() => {
+                self.preedit.clear();
                 self.editor.insert_text(&text);
                 self.is_modified = true;
                 self.update_title();
@@ -1500,6 +1509,44 @@ impl GuiApp {
         }
         if key_event.state != ElementState::Pressed {
             return false;
+        }
+
+        if let Some(input) = self.goto_line.clone() {
+            match &key_event.logical_key {
+                Key::Character(ch) if ch.chars().all(|c| c.is_ascii_digit()) => {
+                    if input.len() < 8 {
+                        self.goto_line = Some(format!("{input}{ch}"));
+                    }
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Backspace) => {
+                    let mut next = input;
+                    next.pop();
+                    self.goto_line = Some(next);
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    let total = self.editor.rope.line_count();
+                    if let Some(line) = parse_goto_line(&input, total) {
+                        self.goto_line = None;
+                        self.editor.move_cursor_to(self.editor.rope.line_start_of(line));
+                        self.ensure_cursor_visible();
+                        self.show_status(&format!("跳到第 {} 行", line + 1));
+                    } else {
+                        self.show_status("行号无效");
+                    }
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.goto_line = None;
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => return true,
+            }
         }
 
         if self.close_confirm {
@@ -2031,6 +2078,10 @@ impl GuiApp {
                     "g" => {
                         if self.editor.is_find_mode {
                             self.find_next();
+                        } else {
+                            self.goto_line = Some(String::new());
+                            self.show_status("跳转到行：输入行号，Enter 确认 / Esc 取消");
+                            self.window.request_redraw();
                         }
                         return true;
                     }
@@ -2586,7 +2637,9 @@ impl GuiApp {
         };
 
         let language = if self.is_python() { "Python" } else { "Plain Text" };
-        let top_bar = if self.editor.is_find_mode {
+        let top_bar = if let Some(input) = &self.goto_line {
+            format!("跳转到行: {input}    Enter 确认 / Esc 取消")
+        } else if self.editor.is_find_mode {
             let total = self.editor.find_results.len();
             let current = if total == 0 {
                 0
@@ -2647,6 +2700,11 @@ impl GuiApp {
             status
         } else {
             format!("{status}    |    {}", self.status_suffix)
+        };
+        let status = if self.preedit.is_empty() {
+            status
+        } else {
+            format!("{status}    输入: {}", self.preedit)
         };
 
         let sidebar_view = if self.sidebar.visible {
@@ -3161,6 +3219,15 @@ fn selection_text(
     out.trim_end_matches('\n').to_string()
 }
 
+/// 解析跳行输入：1-based，越界夹到最后一行；0/空/非数字无效。
+fn parse_goto_line(input: &str, line_count: usize) -> Option<usize> {
+    let number: usize = input.trim().parse().ok()?;
+    if number == 0 || line_count == 0 {
+        return None;
+    }
+    Some((number - 1).min(line_count - 1))
+}
+
 /// 侧栏拖宽范围。
 fn clamp_sidebar_width(x: f32) -> f32 {
     x.clamp(170.0, 420.0)
@@ -3174,9 +3241,19 @@ fn sidebar_divider_hit(x: f32, sidebar_width: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        clamp_sidebar_width, column_at_x, scroll_for_drag, selection_text, sidebar_divider_hit,
-        word_bounds,
+        clamp_sidebar_width, column_at_x, parse_goto_line, scroll_for_drag, selection_text,
+        sidebar_divider_hit, word_bounds,
     };
+
+    #[test]
+    fn goto_line_parses_and_clamps() {
+        assert_eq!(parse_goto_line("1", 10), Some(0));
+        assert_eq!(parse_goto_line("10", 10), Some(9));
+        assert_eq!(parse_goto_line("999", 10), Some(9));
+        assert_eq!(parse_goto_line("0", 10), None);
+        assert_eq!(parse_goto_line("", 10), None);
+        assert_eq!(parse_goto_line("abc", 10), None);
+    }
 
     #[test]
     fn selection_text_copies_single_and_multi_line() {
