@@ -242,6 +242,14 @@ impl LspClient {
         self.diagnostics_version.load(Ordering::SeqCst)
     }
 
+    /// 服务端进程是否还活着（崩溃/被外部杀掉时为 false）。
+    pub fn is_alive(&self) -> bool {
+        self.child
+            .lock()
+            .map(|mut child| matches!(child.try_wait(), Ok(None)))
+            .unwrap_or(false)
+    }
+
     pub fn shutdown(&self) {
         let _ = self.request("shutdown", json!(null), Duration::from_millis(400));
         self.notify("exit", json!(null));

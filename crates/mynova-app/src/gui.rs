@@ -2329,6 +2329,14 @@ impl GuiApp {
     // ── LSP ─────────────────────────────────────────────────────
 
     fn poll_lsp(&mut self) {
+        if let Some(client) = self.lsp.client.clone() {
+            if !client.is_alive() {
+                self.lsp.client = None;
+                self.lsp.status = "LSP 已退出".to_string();
+                self.lsp.awaiting_diagnostics = false;
+                self.show_status("LSP 服务端已退出（重新打开文件可重连）");
+            }
+        }
         if let Some(receiver) = self.lsp.receiver.take() {
             match receiver.try_recv() {
                 Ok(Ok(client)) => {
