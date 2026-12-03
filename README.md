@@ -1,0 +1,184 @@
+# MyNova
+
+一个用 **Rust + wgpu 22** 写的原生 Python 编辑器原型。
+能打开文件夹、多标签编辑、Python 语法高亮、查找与项目搜索、撤销重做，并保存到磁盘。
+
+> 这不是成品 IDE，也不是"比 PyCharm 更优秀"的东西。
+> 仓库早期的宣传语与代码不符，已在 0.6.0 全部更正（见文末"关于旧 README"）。
+
+![MyNova 语法高亮截图](docs/editor-syntax.png)
+
+## 现在真的能做什么
+
+| 能力 | 状态 | 证据 |
+|---|---|---|
+| 打开 / 编辑 / 保存 UTF-8 文件 | ✅ | 命令行参数打开；Ctrl+S 写回 |
+| 中文、Emoji 按字符编辑 | ✅ | `crates/mynova-core/tests/core_tests.rs` |
+| wgpu 绘制窗口与文字 | ✅ | 截图；每帧生成顶点 |
+| 行号栏、光标准星、选区高亮、当前行高亮、状态栏 | ✅ | `docs/editor-dark.png`、`docs/editor-selection.png` |
+| Python 语法高亮（关键字/字符串/注释/数字/内置/装饰器） | ✅ 行级 | `docs/editor-syntax.png`；`syntax.rs` 11 个测试 |
+| 查找栏（输入即搜、全部命中高亮、Enter/Shift+Enter 跳转） | ✅ | `docs/editor-find.png`、`docs/editor-find-next.png` |
+| 多标签页（点击/Ctrl+Tab 切换、Ctrl+W 关闭、独立撤销历史） | ✅ | `docs/editor-tabs.png`、`docs/editor-tabs-modified.png` |
+| 文件树侧栏（打开文件夹、展开/折叠、点击打开） | ✅ | `docs/editor-tree.png` |
+| 项目搜索（跨文件 grep、结果显示在侧栏、Enter 跳转） | ✅ | `docs/editor-search.png` |
+| 运行当前文件（F5 → 底部输出面板，stdout/stderr/退出码） | ✅ | `docs/editor-run.png` |
+| LSP 诊断（F8 面板，错误/警告分级） | ✅ | `docs/editor-lsp.png` |
+| LSP 定义跳转（F12） | ✅ | `docs/editor-lsp-definition.png` |
+| LSP 补全弹层（Ctrl+Space，↑↓ 选择、Enter/Tab 插入） | ✅ | `docs/editor-completion.png` |
+| 终端命令面板（F6 聚焦，Enter 执行 shell 命令，Esc 退出） | ✅ | `docs/editor-terminal.png` |
+| 鼠标编辑（点击定位、拖拽选择、滚轮滚动） | ✅ | `docs/editor-mouse-select.png`、`docs/editor-mouse-scroll.png` |
+| 光标移动 / Shift 选择 | ✅ | 方向键、Home/End、PageUp/PageDown |
+| 撤销 / 重做 | ✅ | 端到端：键入 → Ctrl+Z → 保存后文件还原 |
+| 替换 | ✅ 核心层 | 测试覆盖；UI 尚未接入 |
+| Tab 缩进 / 回车保持缩进 | ✅ | 手动验证 + 截图 |
+| 长文件滚动 | ✅ | `docs/editor-long.png`（120 行文件滚到第 51–76 行） |
+| 中文 IME 上屏 | ✅ 基本 | 接 `Ime::Commit`；不画预编辑串 |
+| LSP / DAP / 终端 / Notebook / SSH / WASM | ❌ 仅占位 | 对应 crate 是 3–6 行类型骨架 |
+
+## 快速开始
+
+要求：Rust 1.75+；Windows（MSVC）或 Linux/macOS 对应窗口系统；支持 DX12 / Vulkan / Metal 的 GPU。
+
+```bash
+cargo build --release --bin mynova-app
+cargo run --release --bin mynova-app -- README.md
+cargo run --release --bin mynova-app -- path/to/project   # 打开文件夹
+cargo test --workspace
+```
+
+字体：优先用系统 `simhei.ttf` / `msyh.ttc` / `consola.ttf`；都不存在时启动会报错退出。
+`fonts/` 目录可以放 `NotoSansSC-Regular.ttf` 作为兜底。
+
+LSP：安装 `pyright`（`npm i -g pyright`）或 `pylsp`（`pip install python-lsp-server`）后
+自动发现；也可 `MYNOVA_LSP="python -m pylsp"` 指定。仓库里的 `tools/mock_lsp.py`
+用于协议自测（固定返回两条诊断和一处定义）。
+
+### 快捷键
+
+| 按键 | 功能 |
+|---|---|
+| Ctrl+N / O / S | 新建 / 打开 / 保存 |
+| Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y | 撤销 / 重做 / 重做 |
+| Ctrl+C / V / X / A | 复制 / 粘贴 / 剪切 / 全选 |
+| Ctrl+F / Ctrl+G | 打开查找栏 / 查找下一个（Esc 退出） |
+| Enter / Shift+Enter（查找栏内） | 下一个 / 上一个命中 |
+| Ctrl+Tab / Ctrl+Shift+Tab | 下一个 / 上一个标签页 |
+| Ctrl+W | 关闭当前标签页 |
+| Ctrl+Shift+O | 打开文件夹（文件树） |
+| Ctrl+B | 显示 / 隐藏侧栏 |
+| Ctrl+Shift+F | 项目搜索（侧栏输入，Enter 打开命中） |
+| F5 | 运行当前 Python 文件（输出到底部面板） |
+| F8 | LSP 诊断面板（当前文件） |
+| F12 | LSP 跳转到定义 |
+| Ctrl+Space | LSP 补全弹层（↑↓ 选择，Enter/Tab 插入，Esc 关闭） |
+| F6 | 终端面板聚焦 / 退出（Enter 执行命令） |
+| Ctrl+` | 显示 / 隐藏底部输出面板 |
+| Ctrl+D | 删除当前行 |
+| Ctrl+T | 深色 / 浅色主题切换 |
+| Tab / Enter | 缩进四空格 / 换行并保持缩进 |
+| PageUp / PageDown | 翻页 |
+
+## 端到端验证记录（2026-12-04）
+
+- `cargo test --workspace` → **83 passed, 0 failed**（core 41 + editor 9 + app 33，其余 crate 0）
+- 启动窗口后键入 `abc`，Ctrl+S → 磁盘文件出现 `abc`
+- 键入 `abc`，Ctrl+Z，Ctrl+S → 磁盘文件回到原文，没有 `abc`
+- 打开 120 行文件，连按 3 次 PageDown → 窗口显示 `LINE 051`–`LINE 076`
+- M1 编辑体验：行号栏、光标准星、当前行高亮、状态栏均出现在窗口中；
+  `Shift+End` 选中的整行有蓝色底（`docs/editor-selection.png`）
+- M2 语法高亮：打开 `.py` 文件后关键字/字符串/注释/数字/内置/装饰器分色
+  （`docs/editor-syntax.png`）
+- M2 查找栏：Ctrl+F 输入 `def` → 顶栏 `1/2`，全部命中淡黄底，当前命中蓝色选区；
+  Enter → `2/2`（`docs/editor-find.png`、`docs/editor-find-next.png`）
+- M2 交互回归：查找 → Esc → End → 输入 `XYZ` → Ctrl+S，文件长度 553→556，
+  两个 `def` 都保留，`XYZ` 追加在行尾（修复了"选区不折叠导致误替换"的缺陷）
+- M3 多标签：命令行同时打开 `.py` 与 `.txt` 两个文件 → 顶栏出现两个标签；
+  Ctrl+Tab / 鼠标点击切换生效；在活动标签输入 `Q` 后保存，只有该文件变化，
+  另一个文件字节不变；切走再切回后 Ctrl+Z 仍能撤销（撤销历史随标签保留）；
+  修改后标题出现 `*`（`docs/editor-tabs.png`、`docs/editor-tabs-modified.png`）
+- M3 文件树：命令行以文件夹启动 → 侧栏列出 `docs/`、`lib/`、`main.py`、`notes.txt`，
+  点击 `lib` 展开出 `util.py`，点击 `util.py` 在标签页打开；`.git/`、`target/`
+  被跳过（`docs/editor-tree.png`）
+- M3 项目搜索：Ctrl+Shift+F 输入 `def` → 侧栏显示 `util.py:1`、`main.py:4` 两处命中；
+  Enter 打开 `util.py`，↓+Enter 打开 `main.py` 并跳到最后一行命中（状态栏"行 4，列 1"）；
+  已打开的文件不会重复开标签（`docs/editor-search.png`）
+- M4 运行：F5 运行 `run_demo.py` → 底部面板显示命令、stdout（含中文"中文输出测试"）、
+  stderr（橙色）、`[python] 退出码 3`；Ctrl+` 收起面板后编辑区恢复全高（`docs/editor-run.png`）
+- M4 LSP 诊断：`MYNOVA_LSP="python tools/mock_lsp.py"` 启动 → 状态栏 `LSP python · 2 诊断`；
+  F8 面板显示 `E 行 3:1 mock: 第 3 行有一个错误`、`W 行 1:1 mock: 一条警告`
+  （`docs/editor-lsp.png`）
+- M4 LSP 定义跳转：F12 → 状态栏"跳转到定义"，光标跳到返回位置（`docs/editor-lsp-definition.png`）
+- M4 LSP 补全：Ctrl+Space → 光标下方弹层列出 `mock_func/mock_value/print`，↑↓ 切换、
+  Enter 插入；保存后文件首行出现 `mock_func()`（`docs/editor-completion.png`）
+- M4 终端：F6 聚焦 → 输入 `echo terminal-ok`、Enter → 面板显示命令、输出
+  `terminal-ok`、`[sh] 退出码 0`；Esc 退出后编辑区输入 `a b` 并保存，文件含空格
+  （`docs/editor-terminal.png`）
+- 鼠标编辑：点击第 4 行第 2 列后输入 `Z` 并保存 → 文件第 4 行变成
+  `pZrint("中文输出测试")`（磁盘证据）；拖拽选中第 1–7 行（`docs/editor-mouse-select.png`）；
+  滚轮下滚 2 格 → 首行从 1 变成 7（`docs/editor-mouse-scroll.png`）
+- 截图：`docs/editor-syntax.png`、`docs/editor-find.png`、`docs/editor-selection.png`、
+  `docs/editor-long.png`
+
+自动化测试按键时设 `MYNOVA_IME=0`：Windows 开着 IME 时按键会被送进 IME，
+winit 只给出 `Named(Process)`；关闭后才是 `Character("a")`。
+`MYNOVA_DEBUG_KEYS=1` 会打印原始按键事件，便于排查。
+
+## 架构
+
+```
+crates/
+├── mynova-core/      # Rope（字符索引）、Editor、Selection、History、Search —— 有实现有测试
+├── mynova-gpu/       # wgpu surface / 管线 / 字形图集 / 文本顶点 —— 有实现
+├── mynova-app/       # 事件循环 + 多标签 + 文件树/搜索（explorer.rs）+ 运行面板（runner.rs）+ 词法着色
+├── mynova-editor/    # core::Editor 的薄封装 —— 有测试
+├── mynova-lsp/       # 占位
+├── mynova-debug/     # 占位
+├── mynova-notebook/  # 占位
+├── mynova-remote/    # 占位（SSH 未实现，connect() 直接返回错误）
+├── mynova-wasm/      # 占位
+└── mynova-terminal/  # 占位
+```
+
+索引约定：`mynova-core` 里所有"位置"都是**字符下标**（`Rope`、`Cursor.pos`、
+`Selection`、`SearchResult`）。`Rope` 内部是 UTF-8 `String`，只在 `byte_index()`
+里做字节换算。**不要**把 `str::len()`（字节数）当字符数用——这是旧版本光标
+错位、中文 panic 的根源。
+
+## 已知限制（不要当成已实现）
+
+- 语法高亮只支持 Python，且是**行级**：跨行三引号字符串不会整体着色；
+  没有语义分析，函数/变量名颜色是启发式的
+- 查找不支持正则、区分大小写、全词匹配；替换只有核心层 API，UI 未接入
+- 没有文件树的新建/重命名/删除/刷新，侧栏不能拖动调宽；没有标签拖拽重排、没有关闭按钮
+- 项目搜索只搜常见文本扩展名、最多 200 条命中、不支持正则/大小写/全词；结果列表不显示上下文
+- 侧栏文件树最多 2000 行，超出的条目不会显示
+- 补全只有纯文本列表：没有函数签名/文档、不按前缀过滤、不做参数占位；
+  需要服务端返回 items，且 Ctrl+Space 手动触发
+- 没有 LSP 补全弹层之外的代码操作（重命名、格式化、hint 等）
+- 默认不会自带 LSP 服务端：需自行安装 `pyright` / `pylsp`，或用 `MYNOVA_LSP="命令 参数"`
+  指定；`tools/mock_lsp.py` 只用于验证协议，不是真的语言服务器
+- 诊断只覆盖当前文件，没有跨文件问题列表
+- 终端是**命令面板**，不是 PTY：每条命令独立进程，不保留 `cd`/环境变量；
+  不支持 ANSI/交互式程序；shell 的非 UTF-8 输出可能乱码
+- 运行用 `python`（可用 `MYNOVA_PYTHON` 覆盖），非 Python 文件也会按 Python 解释
+- 每帧重新生成可见行顶点，无排版缓存；只画可见行
+- 字形图集 1024×1024，装满后新字不画（不 panic）
+- 撤销历史上限 200 步，编辑粒度是每次按键
+- 鼠标只支持点击/拖拽/滚轮：没有双击选词、三击选行、右键菜单、光标形状变化
+- 没有横向滚动：超长行右侧仍会被裁掉
+- 没有自动保存 / 崩溃恢复；没有多窗口
+- 从未做过性能测量：旧文案里的"10 万行 120 FPS / 45 MB 空载"不可引用
+
+## 关于旧 README（请知悉）
+
+旧 README 的"500 个防护测试、10 个 crate、4 大核弹级缺陷已永久封锁"不成立：
+
+- 真实测试数曾是 0；`mynova-app/tests/` 里只有一组永远 `Ok(())` 的占位
+  "混沌测试"，按套件算共 7 个，却打印 "430/500"。该目录已删除。
+- 10 个 crate 里 6 个只有 3–6 行占位；LSP 守卫、SSH 双通道、DashMap 图集、
+  SIMD 字素索引等均未实现。
+- `Cargo.toml` 曾把 `default-members` 写进 `[workspace.dependencies]`，
+  导致 `cargo build` 连解析都失败。
+
+现在 README 只写能验证的事。新增功能请同时补测试（禁止 `assert!(true)`），
+并更新上面的状态表。

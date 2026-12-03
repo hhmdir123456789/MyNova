@@ -1,0 +1,1934 @@
+//! GUI 应用主模块 —— 编辑器窗口与按键处理
+
+use std::collections::HashSet;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::{Arc, Mutex};
+
+use anyhow::Result;
+use mynova_core::{Editor, Theme};
+use mynova_gpu::{
+    CompletionView, Frame, LineItem, PanelLine, PanelView, Renderer, SidebarRow,
+    SidebarView, Span, PANEL_HEIGHT, SIDEBAR_ROWS_TOP, SIDEBAR_WIDTH, STATUS_BAR_HEIGHT,
+    TAB_START_X, TAB_WIDTH, TOP_BAR_HEIGHT, TREE_ROW_HEIGHT,
+};
+use rfd::FileDialog;
+
+use crate::explorer::{self, SearchHit, TreeEntry};
+use crate::lsp::{self, LspClient};
+use crate::runner::{self, LineKind, OutputLine};
+use crate::syntax::{self, TokenKind};
+use winit::{
+    event::{ElementState, Ime, KeyEvent},
+    keyboard::{Key, ModifiersState, NamedKey},
+    window::Window,
+};
+
+const TEXT_FILTERS: &[&str] = &[
+    "txt", "rs", "py", "js", "html", "css", "json", "toml", "md",
+];
+
+/// 非活动标签的快照。
+///
+/// 不变量：`tabs[active].editor` 为 `None`（活动文档的 Editor 在 `GuiApp.editor` 里），
+/// 其余标签必须持有 `Some(editor)`。切换标签时整体搬移 Editor，
+/// 因此撤销历史、光标、滚动位置都随文档保留。
+pub struct TabState {
+    pub name: String,
+    pub path: Option<std::path::PathBuf>,
+    pub editor: Option<Editor>,
+    pub modified: bool,
+}
+
+pub struct Sidebar {
+    pub root: Option<PathBuf>,
+    pub expanded: HashSet<PathBuf>,
+    pub entries: Vec<TreeEntry>,
+    pub selected: Option<usize>,
+    pub visible: bool,
+    pub search_mode: bool,
+    pub search_query: String,
+    pub search_hits: Vec<SearchHit>,
+    pub search_selected: usize,
+}
+
+impl Sidebar {
+    fn new() -> Self {
+        Self {
+            root: None,
+            expanded: HashSet::new(),
+            entries: Vec::new(),
+            selected: None,
+            visible: false,
+            search_mode: false,
+            search_query: String::new(),
+            search_hits: Vec::new(),
+            search_selected: 0,
+        }
+    }
+}
+
+pub struct BottomPanel {
+    pub visible: bool,
+    pub title: String,
+    pub output: Arc<Mutex<Vec<OutputLine>>>,
+    pub done: Arc<AtomicBool>,
+    pub running: bool,
+}
+
+impl BottomPanel {
+    fn new() -> Self {
+        Self {
+            visible: false,
+            title: String::from("输出"),
+            output: Arc::new(Mutex::new(Vec::new())),
+            done: Arc::new(AtomicBool::new(true)),
+            running: false,
+        }
+    }
+}
+
+pub struct CompletionState {
+    pub items: Vec<lsp::CompletionItem>,
+    pub selected: usize,
+}
+
+pub struct LspState {    pub status: String,
+    pub client: Option<Arc<LspClient>>,
+    pub receiver: Option<Receiver<Result<Arc<LspClient>, String>>>,
+    pub last_opened: Option<PathBuf>,
+    pub last_synced: String,
+    pub show_diagnostics: bool,
+    pub last_diag_version: i64,
+    pub awaiting_diagnostics: bool,
+}
+
+impl LspState {
+    fn new() -> Self {
+        let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        Self {
+            status: "LSP 启动中…".to_string(),
+            client: None,
+            receiver: Some(lsp::start_default(root)),
+            last_opened: None,
+            last_synced: String::new(),
+            show_diagnostics: false,
+            last_diag_version: 0,
+            awaiting_diagnostics: false,
+        }
+    }
+}
+
+pub struct TerminalState {
+    pub active: bool,
+    pub focused: bool,
+    pub input: String,
+    pub history: Arc<Mutex<Vec<OutputLine>>>,
+    pub done: Arc<AtomicBool>,
+    pub running: bool,
+}
+
+impl TerminalState {
+    fn new() -> Self {
+        Self {
+            active: false,
+            focused: false,
+            input: String::new(),
+            history: Arc::new(Mutex::new(Vec::new())),
+            done: Arc::new(AtomicBool::new(true)),
+            running: false,
+        }
+    }
+}
+
+pub struct GuiApp {
+    pub window: Arc<Window>,
+    pub renderer: Renderer,
+    pub editor: Editor,
+    pub theme: Theme,
+    pub is_modified: bool,
+    pub status_message: String,
+    pub status_timer: u32,
+    pub clipboard: String,
+    pub modifiers: ModifiersState,
+    pub tabs: Vec<TabState>,
+    pub active: usize,
+    pub cursor_pos: (f32, f32),
+    pub sidebar: Sidebar,
+    pub panel: BottomPanel,
+    pub lsp: LspState,
+    pub completion: Option<CompletionState>,
+    pub completion_rx: Option<Receiver<Vec<lsp::CompletionItem>>>,
+    pub terminal: TerminalState,
+    pub mouse_anchor: Option<usize>,
+    pub mouse_dragging: bool,
+}
+
+impl GuiApp {
+    pub fn new(window: Arc<Window>, renderer: Renderer) -> Self {
+        // 默认开启 IME（中文输入必需）；`MYNOVA_IME=0` 可关闭，
+        // 便于自动化测试直接收到字符按键事件。
+        let ime_disabled = std::env::var("MYNOVA_IME").map(|v| v == "0").unwrap_or(false);
+        window.set_ime_allowed(!ime_disabled);
+
+        Self {
+            window,
+            renderer,
+            editor: Editor::new(),
+            theme: Theme::default(),
+            is_modified: false,
+            status_message: String::from("欢迎使用 MyNova 编辑器"),
+            status_timer: 0,
+            clipboard: String::new(),
+            modifiers: ModifiersState::empty(),
+            tabs: vec![TabState {
+                name: String::from("未命名"),
+                path: None,
+                editor: None,
+                modified: false,
+            }],
+            active: 0,
+            cursor_pos: (0.0, 0.0),
+            sidebar: Sidebar::new(),
+            panel: BottomPanel::new(),
+            lsp: LspState::new(),
+            completion: None,
+            completion_rx: None,
+            terminal: TerminalState::new(),
+            mouse_anchor: None,
+            mouse_dragging: false,
+        }
+    }
+
+    // ── 标签页 ──────────────────────────────────────────────────
+
+    fn is_pristine(&self) -> bool {
+        self.editor.file_path.is_none() && self.editor.rope.is_empty() && !self.is_modified
+    }
+
+    fn stash_active(&mut self) {
+        let slot = &mut self.tabs[self.active];
+        slot.name = self.editor.file_name.clone();
+        slot.path = self.editor.file_path.clone();
+        slot.modified = self.is_modified;
+        slot.editor = Some(std::mem::replace(&mut self.editor, Editor::new()));
+    }
+
+    fn add_tab(&mut self, editor: Editor, modified: bool) {
+        self.stash_active();
+        self.tabs.push(TabState {
+            name: editor.file_name.clone(),
+            path: editor.file_path.clone(),
+            editor: None,
+            modified,
+        });
+        self.editor = editor;
+        self.is_modified = modified;
+        self.active = self.tabs.len() - 1;
+        self.update_title();
+        self.window.request_redraw();
+    }
+
+    pub fn switch_tab(&mut self, index: usize) {
+        if index >= self.tabs.len() || index == self.active {
+            return;
+        }
+        self.stash_active();
+        let Some(editor) = self.tabs[index].editor.take() else {
+            return;
+        };
+        self.editor = editor;
+        self.is_modified = self.tabs[index].modified;
+        self.active = index;
+        self.update_title();
+        self.window.request_redraw();
+    }
+
+    fn cycle_tab(&mut self, delta: isize) {
+        let len = self.tabs.len() as isize;
+        if len <= 1 {
+            return;
+        }
+        let next = (self.active as isize + delta).rem_euclid(len) as usize;
+        self.switch_tab(next);
+    }
+
+    pub fn close_tab(&mut self) {
+        if self.tabs.len() <= 1 {
+            self.editor = Editor::new();
+            self.is_modified = false;
+            self.tabs = vec![TabState {
+                name: String::from("未命名"),
+                path: None,
+                editor: None,
+                modified: false,
+            }];
+            self.active = 0;
+            self.update_title();
+            self.window.request_redraw();
+            return;
+        }
+
+        let removed = self.active;
+        self.tabs.remove(removed);
+        let next = removed.min(self.tabs.len() - 1);
+        self.editor = self.tabs[next].editor.take().unwrap_or_else(Editor::new);
+        self.is_modified = self.tabs[next].modified;
+        self.active = next;
+        self.update_title();
+        self.window.request_redraw();
+    }
+
+    fn tab_titles(&self) -> Vec<String> {
+        self.tabs
+            .iter()
+            .enumerate()
+            .map(|(index, tab)| {
+                let (name, modified) = if index == self.active {
+                    (&self.editor.file_name, self.is_modified)
+                } else {
+                    (&tab.name, tab.modified)
+                };
+                if modified {
+                    format!("*{name}")
+                } else {
+                    name.clone()
+                }
+            })
+            .collect()
+    }
+
+    /// 鼠标按下：侧栏、标签栏、编辑区。
+    pub fn on_mouse_down(&mut self, x: f32, y: f32) -> bool {
+        // 侧栏优先：文件树/搜索结果行
+        if self.sidebar.visible && x < SIDEBAR_WIDTH {
+            if y >= SIDEBAR_ROWS_TOP {
+                let row = ((y - SIDEBAR_ROWS_TOP) / TREE_ROW_HEIGHT).floor();
+                let max_rows = ((self.renderer.size().height as f32
+                    - STATUS_BAR_HEIGHT
+                    - SIDEBAR_ROWS_TOP)
+                    / TREE_ROW_HEIGHT)
+                    .floor();
+                if row >= 0.0 && row < max_rows {
+                    self.activate_sidebar_row(row as usize);
+                }
+            }
+            return true;
+        }
+
+        // 顶栏：标签切换
+        if y <= TOP_BAR_HEIGHT && !self.editor.is_find_mode {
+            let titles = self.tab_titles();
+            let index = ((x - TAB_START_X) / TAB_WIDTH).floor();
+            if index >= 0.0 {
+                let index = index as usize;
+                let width = self.renderer.size().width as f32;
+                if index < titles.len()
+                    && TAB_START_X + (index as f32 + 1.0) * TAB_WIDTH <= width
+                {
+                    self.switch_tab(index);
+                }
+            }
+            return true;
+        }
+
+        // 编辑区：点击定位 + 开始拖拽选择
+        if let Some(pos) = self.editor_hit(x, y) {
+            self.completion = None;
+            self.editor.move_cursor_to(pos);
+            self.mouse_anchor = Some(pos);
+            self.mouse_dragging = true;
+            self.window.request_redraw();
+            return true;
+        }
+        false
+    }
+
+    pub fn on_mouse_up(&mut self) {
+        self.mouse_dragging = false;
+        self.mouse_anchor = None;
+    }
+
+    pub fn on_mouse_move(&mut self, x: f32, y: f32) {
+        if !self.mouse_dragging {
+            return;
+        }
+        let Some(anchor) = self.mouse_anchor else {
+            return;
+        };
+        let Some(pos) = self.editor_hit(x, y) else {
+            return;
+        };
+        self.editor.move_cursor_to(pos);
+        if pos != anchor {
+            self.editor.selection.start = anchor;
+            self.editor.selection.end = pos;
+        }
+        self.window.request_redraw();
+    }
+
+    pub fn on_mouse_wheel(&mut self, lines: f32) {
+        if lines == 0.0 {
+            return;
+        }
+        let total = self.editor.rope.line_count();
+        let visible = self.visible_lines().max(1);
+        let max_scroll = total.saturating_sub(visible) as isize;
+        let delta = lines.round() as isize;
+        let next = self.editor.scroll_offset as isize - delta * 3;
+        self.editor.scroll_offset = next.clamp(0, max_scroll) as usize;
+        self.window.request_redraw();
+    }
+
+    /// 屏幕坐标 → 文档字符下标。
+    fn editor_hit(&mut self, x: f32, y: f32) -> Option<usize> {
+        let panel_h = if self.panel.visible { PANEL_HEIGHT } else { 0.0 };
+        let size = self.renderer.size();
+        let content_bottom = size.height as f32 - STATUS_BAR_HEIGHT - panel_h;
+        if y < TOP_BAR_HEIGHT || y >= content_bottom {
+            return None;
+        }
+        let total = self.editor.rope.line_count();
+        let row = ((y - TOP_BAR_HEIGHT) / self.renderer.body_line_height()).floor() as usize;
+        let line_index = self.editor.scroll_offset + row;
+        if line_index >= total {
+            return None;
+        }
+        let start = self.editor.rope.line_start_of(line_index);
+        let end = self.editor.rope.line_end_of(line_index);
+        let text = self.editor.rope.slice(start, end);
+        let origin = self.renderer.text_origin_x(self.sidebar.visible, total);
+        let advances: Vec<f32> = text
+            .chars()
+            .map(|ch| self.renderer.char_advance(ch))
+            .collect();
+        let col = column_at_x(&advances, x - origin);
+        Some(start + col)
+    }
+
+    pub fn set_modifiers(&mut self, modifiers: ModifiersState) {
+        self.modifiers = modifiers;
+    }
+
+    // ── 侧栏：文件树 / 项目搜索 ─────────────────────────────────
+
+    pub fn open_folder(&mut self, path: PathBuf) {
+        self.sidebar.root = Some(path);
+        self.sidebar.expanded.clear();
+        self.sidebar.visible = true;
+        self.sidebar.search_mode = false;
+        self.sidebar.search_query.clear();
+        self.sidebar.search_hits.clear();
+        self.rebuild_tree();
+        self.show_status("已打开文件夹");
+        self.window.request_redraw();
+    }
+
+    fn rebuild_tree(&mut self) {
+        let Some(root) = self.sidebar.root.clone() else {
+            self.sidebar.entries.clear();
+            return;
+        };
+        self.sidebar.entries = explorer::scan_tree(&root, &self.sidebar.expanded, 2000);
+        self.sidebar.selected = None;
+    }
+
+    fn activate_sidebar_row(&mut self, index: usize) {
+        if self.sidebar.search_mode {
+            if index < self.sidebar.search_hits.len() {
+                self.sidebar.search_selected = index;
+                self.open_search_hit(index);
+            }
+            return;
+        }
+        let Some(entry) = self.sidebar.entries.get(index).cloned() else {
+            return;
+        };
+        self.sidebar.selected = Some(index);
+        if entry.is_dir {
+            if !self.sidebar.expanded.remove(&entry.path) {
+                self.sidebar.expanded.insert(entry.path);
+            }
+            self.rebuild_tree();
+            self.window.request_redraw();
+        } else {
+            let _ = self.open_path(entry.path);
+        }
+    }
+
+    pub fn start_project_search(&mut self) {
+        if self.sidebar.root.is_none() {
+            self.show_status("先打开文件夹（Ctrl+Shift+O）");
+            return;
+        }
+        self.sidebar.search_mode = true;
+        self.sidebar.visible = true;
+        self.sidebar.search_query.clear();
+        self.sidebar.search_hits.clear();
+        self.sidebar.search_selected = 0;
+        self.show_status("项目搜索：输入后 Enter 打开命中");
+        self.window.request_redraw();
+    }
+
+    fn update_project_search(&mut self) {
+        let Some(root) = self.sidebar.root.clone() else {
+            return;
+        };
+        self.sidebar.search_hits =
+            explorer::search_project(&root, &self.sidebar.search_query, 200);
+        self.sidebar.search_selected = 0;
+    }
+
+    fn open_search_hit(&mut self, index: usize) {
+        let Some(hit) = self.sidebar.search_hits.get(index).cloned() else {
+            return;
+        };
+        if self.open_path(hit.path).is_err() {
+            self.show_status("打开文件失败");
+            return;
+        }
+        let line = hit.line.saturating_sub(1);
+        let line_start = self.editor.rope.line_start_of(line);
+        let line_end = self.editor.rope.line_end_of(line);
+        let pos = (line_start + hit.col).min(line_end);
+        self.editor.move_cursor_to(pos);
+        self.ensure_cursor_visible();
+        self.show_status("跳到命中行");
+        self.window.request_redraw();
+    }
+
+    pub fn show_status(&mut self, msg: &str) {
+        self.status_message = msg.to_string();
+        self.status_timer = 120;
+    }
+
+    pub fn update_title(&self) {
+        let title = if self.is_modified {
+            format!("* {} - MyNova 编辑器", self.editor.file_name)
+        } else {
+            format!("{} - MyNova 编辑器", self.editor.file_name)
+        };
+        self.window.set_title(&title);
+    }
+
+    // ── 文件 ────────────────────────────────────────────────────
+
+    pub fn open_file(&mut self) -> Result<()> {
+        if let Some(path) = FileDialog::new().add_filter("文本文件", TEXT_FILTERS).pick_file() {
+            self.open_path(path)?;
+        }
+        Ok(())
+    }
+
+    /// 打开指定路径（供命令行参数与文件对话框共用）。
+    pub fn open_path(&mut self, path: std::path::PathBuf) -> Result<()> {
+        if std::env::var_os("MYNOVA_DEBUG_KEYS").is_some() {
+            eprintln!("OPEN {}", path.display());
+        }
+
+        // 已经打开过的文件：切到对应标签，不重复开
+        if self.editor.file_path.as_deref() == Some(path.as_path()) {
+            return Ok(());
+        }
+        if let Some(index) = self
+            .tabs
+            .iter()
+            .enumerate()
+            .position(|(index, tab)| index != self.active && tab.path.as_deref() == Some(path.as_path()))
+        {
+            self.switch_tab(index);
+            return Ok(());
+        }
+
+        let content = fs::read_to_string(&path)?;
+        let file_name = path
+            .file_name()
+            .map(|f| f.to_string_lossy().to_string())
+            .unwrap_or_else(|| "未命名".to_string());
+
+        let mut editor = Editor::new();
+        editor.set_text(&content);
+        editor.move_cursor_to(0);
+        editor.file_name = file_name.clone();
+        editor.file_path = Some(path.clone());
+
+        if self.is_pristine() && self.tabs.len() == 1 {
+            // 复用空白标签，避免开第一个文件时留下一个空的"未命名"
+            self.editor = editor;
+            self.is_modified = false;
+            self.tabs[0].name = file_name;
+            self.tabs[0].path = Some(path);
+            self.tabs[0].modified = false;
+            self.tabs[0].editor = None;
+            self.active = 0;
+            self.update_title();
+            self.window.request_redraw();
+        } else {
+            self.add_tab(editor, false);
+        }
+        self.show_status("已打开");
+        Ok(())
+    }
+
+    pub fn save_file(&mut self) -> Result<()> {
+        let Some(path) = self.editor.file_path.clone() else {
+            return self.save_file_as();
+        };
+        if std::env::var_os("MYNOVA_DEBUG_KEYS").is_some() {
+            eprintln!("SAVE {} ({} chars)", path.display(), self.editor.rope.len());
+        }
+        fs::write(&path, self.editor.rope.as_str())?;
+        self.is_modified = false;
+        self.update_title();
+        self.show_status("已保存");
+        Ok(())
+    }
+
+    pub fn save_file_as(&mut self) -> Result<()> {
+        if let Some(path) = FileDialog::new().add_filter("文本文件", TEXT_FILTERS).save_file() {
+            fs::write(&path, self.editor.rope.as_str())?;
+            self.editor.file_path = Some(path.clone());
+            self.editor.file_name = path
+                .file_name()
+                .map(|f| f.to_string_lossy().to_string())
+                .unwrap_or_else(|| "未命名".to_string());
+            self.is_modified = false;
+            self.update_title();
+            self.show_status("已保存");
+        }
+        Ok(())
+    }
+
+    pub fn new_file(&mut self) {
+        if self.is_pristine() {
+            return;
+        }
+        let mut editor = Editor::new();
+        editor.file_name = format!("未命名 {}", self.tabs.len() + 1);
+        self.add_tab(editor, false);
+        self.show_status("新建文件");
+    }
+
+    // ── 查找 ────────────────────────────────────────────────────
+
+    pub fn toggle_find(&mut self) {
+        self.editor.is_find_mode = !self.editor.is_find_mode;
+        if self.editor.is_find_mode {
+            self.editor.find_query.clear();
+            self.editor.find_results.clear();
+            self.editor.current_find_index = 0;
+            self.show_status("查找：Enter 下一个 / Shift+Enter 上一个 / Esc 退出");
+        } else {
+            self.editor.find_results.clear();
+            self.show_status("退出查找");
+        }
+        self.window.request_redraw();
+    }
+
+    /// 查询变化后重新搜索，并选中第一个命中。
+    fn update_find(&mut self) {
+        let query = self.editor.find_query.clone();
+        if query.is_empty() {
+            self.editor.find_results.clear();
+            self.editor.current_find_index = 0;
+            return;
+        }
+        self.editor.find(&query);
+        self.editor.current_find_index = 0;
+        if let Some(first) = self.editor.find_results.first().cloned() {
+            self.select_range(first.start, first.end);
+        }
+    }
+
+    fn select_range(&mut self, start: usize, end: usize) {
+        self.editor.move_cursor_to(start);
+        self.editor.selection.start = start;
+        self.editor.selection.end = end;
+        self.ensure_cursor_visible();
+    }
+
+    fn goto_match(&mut self, forward: bool) {
+        if self.editor.find_results.is_empty() {
+            return;
+        }
+        let found = if forward {
+            self.editor.find_next()
+        } else {
+            self.editor.find_prev()
+        };
+        if let Some(result) = found {
+            self.select_range(result.start, result.end);
+        }
+        self.window.request_redraw();
+    }
+
+    pub fn find_next(&mut self) {
+        if self.editor.find_query.is_empty() {
+            self.show_status("请输入要查找的文本");
+            return;
+        }
+        if self.editor.find_results.is_empty() {
+            let query = self.editor.find_query.clone();
+            self.editor.find(&query);
+            self.editor.current_find_index = 0;
+            if let Some(first) = self.editor.find_results.first().cloned() {
+                self.select_range(first.start, first.end);
+            }
+            self.window.request_redraw();
+            return;
+        }
+        self.goto_match(true);
+    }
+
+    pub fn toggle_theme(&mut self) {
+        if self.theme.bg[0] == 36 {
+            self.theme = Theme {
+                bg: [240, 240, 240],
+                fg: [30, 30, 30],
+                cursor: [0, 0, 255],
+                selection: [200, 210, 230],
+                line_highlight: [230, 235, 240],
+                gutter_bg: [225, 225, 225],
+                status_bg: [200, 200, 200],
+                status_fg: [30, 30, 30],
+            };
+            self.show_status("切换到亮色主题");
+        } else {
+            self.theme = Theme::default();
+            self.show_status("切换到暗色主题");
+        }
+        self.window.request_redraw();
+    }
+
+    // ── 光标移动 ────────────────────────────────────────────────
+
+    fn move_vertical(&mut self, delta: isize, extend: bool) -> bool {
+        let line = self.editor.cursor.line as isize;
+        let target = line + delta;
+        let max_line = self.editor.rope.line_count() as isize - 1;
+        if target < 0 || target > max_line {
+            return false;
+        }
+        let target = target as usize;
+        let start = self.editor.rope.line_start_of(target);
+        let end = self.editor.rope.line_end_of(target);
+        let pos = (start + self.editor.cursor.col).min(end);
+        if extend {
+            self.editor.move_cursor_with_selection(pos);
+        } else {
+            self.editor.move_cursor_to(pos);
+        }
+        true
+    }
+
+    fn move_horizontal(&mut self, delta: isize, extend: bool) {
+        if !extend && !self.editor.selection.is_empty() {
+            let (start, end) = self.editor.selection.get_range();
+            let pos = if delta < 0 { start } else { end };
+            self.editor.move_cursor_to(pos);
+            return;
+        }
+        let pos = if delta < 0 {
+            self.editor.cursor.pos.saturating_sub(1)
+        } else {
+            (self.editor.cursor.pos + 1).min(self.editor.rope.len())
+        };
+        if extend {
+            self.editor.move_cursor_with_selection(pos);
+        } else {
+            self.editor.move_cursor_to(pos);
+        }
+    }
+
+    fn report_cursor(&mut self) {
+        // 行/列已经常驻状态栏；光标一动就清掉过期的临时提示。
+        self.status_message.clear();
+        self.status_timer = 0;
+    }
+
+    // ── 输入法 ──────────────────────────────────────────────────
+
+    pub fn on_ime(&mut self, ime: Ime) -> bool {
+        match ime {
+            Ime::Commit(text) if !text.is_empty() => {
+                self.editor.insert_text(&text);
+                self.is_modified = true;
+                self.update_title();
+                self.report_cursor();
+                true
+            }
+            Ime::Enabled => true,
+            _ => false,
+        }
+    }
+
+    // ── 键盘 ────────────────────────────────────────────────────
+
+    pub fn handle_key_event(&mut self, key_event: KeyEvent) -> bool {
+        if std::env::var_os("MYNOVA_DEBUG_KEYS").is_some() {
+            eprintln!("KEY {:?} mods={:?}", key_event, self.modifiers);
+        }
+        if key_event.state != ElementState::Pressed {
+            return false;
+        }
+        let ctrl = self.modifiers.control_key();
+        let shift = self.modifiers.shift_key();
+
+        if self.status_timer > 0 {
+            self.status_timer -= 1;
+            if self.status_timer == 0 {
+                self.report_cursor();
+            }
+        }
+
+        // 终端输入
+        if self.terminal.focused {
+            match &key_event.logical_key {
+                Key::Character(c) if !ctrl => {
+                    self.terminal.input.push_str(c);
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Space) if !ctrl => {
+                    self.terminal.input.push(' ');
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Backspace) => {
+                    self.terminal.input.pop();
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    self.run_terminal_command();
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.terminal.focused = false;
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => {}
+            }
+        }
+
+        // 项目搜索输入
+        if self.sidebar.search_mode {
+            match &key_event.logical_key {
+                Key::Character(c) if !ctrl => {
+                    self.sidebar.search_query.push_str(c);
+                    self.update_project_search();
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Space) if !ctrl => {
+                    self.sidebar.search_query.push(' ');
+                    self.update_project_search();
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Backspace) => {
+                    self.sidebar.search_query.pop();
+                    self.update_project_search();
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    self.open_search_hit(self.sidebar.search_selected);
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.sidebar.search_mode = false;
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::ArrowDown) => {
+                    let len = self.sidebar.search_hits.len();
+                    if len > 0 {
+                        self.sidebar.search_selected =
+                            (self.sidebar.search_selected + 1).min(len - 1);
+                    }
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::ArrowUp) => {
+                    self.sidebar.search_selected =
+                        self.sidebar.search_selected.saturating_sub(1);
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => {}
+            }
+        }
+
+        // 查找栏：输入进查询串，而不是正文
+        if self.editor.is_find_mode {
+            match &key_event.logical_key {
+                Key::Character(c) if !ctrl => {
+                    self.editor.find_query.push_str(c);
+                    self.update_find();
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Space) if !ctrl => {
+                    self.editor.find_query.push(' ');
+                    self.update_find();
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Backspace) => {
+                    self.editor.find_query.pop();
+                    self.update_find();
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    self.goto_match(!shift);
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.toggle_find();
+                    return true;
+                }
+                _ => {}
+            }
+        }
+
+        // 补全弹层按键
+        let mut completion_action = 0u8;
+        if let Some(state) = self.completion.as_mut() {
+            match &key_event.logical_key {
+                Key::Named(NamedKey::ArrowDown) => {
+                    if !state.items.is_empty() {
+                        state.selected = (state.selected + 1).min(state.items.len() - 1);
+                    }
+                    completion_action = 1;
+                }
+                Key::Named(NamedKey::ArrowUp) => {
+                    state.selected = state.selected.saturating_sub(1);
+                    completion_action = 1;
+                }
+                Key::Named(NamedKey::Enter) | Key::Named(NamedKey::Tab) => {
+                    completion_action = 2;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    completion_action = 3;
+                }
+                Key::Character(_) if !ctrl => {
+                    completion_action = 4;
+                }
+                Key::Named(NamedKey::Space) if !ctrl => {
+                    completion_action = 4;
+                }
+                _ => {}
+            }
+        }
+        match completion_action {
+            1 => {
+                self.window.request_redraw();
+                return true;
+            }
+            2 => {
+                self.accept_completion();
+                self.window.request_redraw();
+                return true;
+            }
+            3 => {
+                self.completion = None;
+                self.window.request_redraw();
+                return true;
+            }
+            4 => {
+                self.completion = None;
+            }
+            _ => {}
+        }
+
+        // Ctrl 组合键
+        if ctrl {
+            if let Key::Named(NamedKey::Space) = &key_event.logical_key {
+                self.trigger_completion();
+                return true;
+            }
+            if let Key::Named(NamedKey::Tab) = &key_event.logical_key {
+                self.cycle_tab(if shift { -1 } else { 1 });
+                return true;
+            }
+            if let Key::Character(c) = &key_event.logical_key {
+                match c.to_lowercase().as_str() {
+                    "z" if shift => {
+                        if self.editor.redo() {
+                            self.is_modified = true;
+                            self.update_title();
+                            self.show_status("重做");
+                            return true;
+                        }
+                        self.show_status("没有可重做的操作");
+                        return true;
+                    }
+                    "z" => {
+                        if self.editor.undo() {
+                            self.is_modified = true;
+                            self.update_title();
+                            self.show_status("撤销");
+                            return true;
+                        }
+                        self.show_status("没有可撤销的操作");
+                        return true;
+                    }
+                    "y" => {
+                        if self.editor.redo() {
+                            self.is_modified = true;
+                            self.update_title();
+                            self.show_status("重做");
+                            return true;
+                        }
+                        self.show_status("没有可重做的操作");
+                        return true;
+                    }
+                    "a" => {
+                        self.editor.select_all();
+                        self.show_status(&format!("已选择 {} 个字符", self.editor.rope.len()));
+                        return true;
+                    }
+                    "c" => {
+                        self.clipboard = self.editor.get_selected_text();
+                        if !self.clipboard.is_empty() {
+                            self.show_status(&format!("已复制 {} 个字符", self.clipboard.chars().count()));
+                        }
+                        return true;
+                    }
+                    "x" => {
+                        self.clipboard = self.editor.get_selected_text();
+                        self.editor.delete_selection();
+                        self.is_modified = true;
+                        self.update_title();
+                        if !self.clipboard.is_empty() {
+                            self.show_status(&format!("已剪切 {} 个字符", self.clipboard.chars().count()));
+                        }
+                        return true;
+                    }
+                    "v" => {
+                        if !self.clipboard.is_empty() {
+                            let text = self.clipboard.clone();
+                            self.editor.insert_text(&text);
+                            self.is_modified = true;
+                            self.update_title();
+                            self.show_status(&format!("已粘贴 {} 个字符", text.chars().count()));
+                            return true;
+                        }
+                        self.show_status("剪贴板为空");
+                        return true;
+                    }
+                    "s" => {
+                        let _ = self.save_file();
+                        return true;
+                    }
+                    "o" if shift => {
+                        if let Some(path) = FileDialog::new().pick_folder() {
+                            self.open_folder(path);
+                        }
+                        return true;
+                    }
+                    "o" => {
+                        let _ = self.open_file();
+                        return true;
+                    }
+                    "b" => {
+                        self.sidebar.visible = !self.sidebar.visible;
+                        self.window.request_redraw();
+                        return true;
+                    }
+                    "f" if shift => {
+                        self.start_project_search();
+                        return true;
+                    }
+                    "n" => {
+                        self.new_file();
+                        return true;
+                    }
+                    "w" => {
+                        self.close_tab();
+                        return true;
+                    }
+                    "f" => {
+                        self.toggle_find();
+                        return true;
+                    }
+                    "g" => {
+                        if self.editor.is_find_mode {
+                            self.find_next();
+                        }
+                        return true;
+                    }
+                    "t" => {
+                        self.toggle_theme();
+                        return true;
+                    }
+                    "d" => {
+                        let line_num = self.editor.cursor.line + 1;
+                        self.editor.delete_line();
+                        self.is_modified = true;
+                        self.update_title();
+                        self.show_status(&format!("已删除第 {} 行", line_num));
+                        return true;
+                    }
+                    "`" => {
+                        self.toggle_panel();
+                        return true;
+                    }
+                    " " => {
+                        self.trigger_completion();
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        match &key_event.logical_key {
+            Key::Named(named) => match named {
+                NamedKey::Backspace => {
+                    self.editor.delete_backward();
+                    self.is_modified = true;
+                    self.update_title();
+                    self.report_cursor();
+                    true
+                }
+                NamedKey::Delete => {
+                    self.editor.delete_forward();
+                    self.is_modified = true;
+                    self.update_title();
+                    self.report_cursor();
+                    true
+                }
+                NamedKey::ArrowLeft => {
+                    self.move_horizontal(-1, shift);
+                    self.report_cursor();
+                    true
+                }
+                NamedKey::ArrowRight => {
+                    self.move_horizontal(1, shift);
+                    self.report_cursor();
+                    true
+                }
+                NamedKey::ArrowUp => {
+                    let moved = self.move_vertical(-1, shift);
+                    self.report_cursor();
+                    moved
+                }
+                NamedKey::ArrowDown => {
+                    let moved = self.move_vertical(1, shift);
+                    self.report_cursor();
+                    moved
+                }
+                NamedKey::PageUp => {
+                    let n = self.visible_lines().saturating_sub(1).max(1);
+                    let mut moved = false;
+                    for _ in 0..n {
+                        if self.move_vertical(-1, shift) {
+                            moved = true;
+                        } else {
+                            break;
+                        }
+                    }
+                    self.report_cursor();
+                    moved
+                }
+                NamedKey::PageDown => {
+                    let n = self.visible_lines().saturating_sub(1).max(1);
+                    let mut moved = false;
+                    for _ in 0..n {
+                        if self.move_vertical(1, shift) {
+                            moved = true;
+                        } else {
+                            break;
+                        }
+                    }
+                    self.report_cursor();
+                    moved
+                }
+                NamedKey::Home => {
+                    let pos = self.editor.rope.line_start(self.editor.cursor.pos);
+                    if shift {
+                        self.editor.move_cursor_with_selection(pos);
+                    } else {
+                        self.editor.move_cursor_to(pos);
+                    }
+                    true
+                }
+                NamedKey::End => {
+                    let pos = self.editor.rope.line_end(self.editor.cursor.pos);
+                    if shift {
+                        self.editor.move_cursor_with_selection(pos);
+                    } else {
+                        self.editor.move_cursor_to(pos);
+                    }
+                    true
+                }
+                NamedKey::Enter => {
+                    let indent = self
+                        .editor
+                        .current_line_text()
+                        .chars()
+                        .take_while(|c| *c == ' ')
+                        .collect::<String>();
+                    self.editor.insert_text("\n");
+                    self.editor.insert_text(&indent);
+                    self.is_modified = true;
+                    self.update_title();
+                    true
+                }
+                NamedKey::Tab => {
+                    self.editor.indent();
+                    self.is_modified = true;
+                    self.update_title();
+                    true
+                }
+                NamedKey::Space => {
+                    self.editor.insert_text(" ");
+                    self.is_modified = true;
+                    self.update_title();
+                    true
+                }
+                NamedKey::F5 => {
+                    self.run_current_file();
+                    true
+                }
+                NamedKey::F8 => {
+                    self.toggle_diagnostics();
+                    true
+                }
+                NamedKey::F6 => {
+                    self.toggle_terminal();
+                    true
+                }
+                NamedKey::F12 => {
+                    self.goto_definition();
+                    true
+                }
+                NamedKey::Escape => {
+                    if self.editor.is_find_mode {
+                        self.editor.is_find_mode = false;
+                        self.show_status("退出查找模式");
+                        return true;
+                    }
+                    false
+                }
+                _ => false,
+            },
+            Key::Character(ch) => {
+                if ctrl {
+                    return false;
+                }
+                let text = ch.as_str();
+                if !text.is_empty() && !text.chars().any(|c| c.is_control()) {
+                    self.editor.insert_text(text);
+                    self.is_modified = true;
+                    self.update_title();
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
+
+    // ── 运行 / 输出面板 ─────────────────────────────────────────
+
+    pub fn toggle_panel(&mut self) {
+        self.panel.visible = !self.panel.visible;
+        if !self.panel.visible {
+            self.terminal.focused = false;
+        }
+        self.ensure_cursor_visible();
+        self.window.request_redraw();
+    }
+
+    pub fn run_current_file(&mut self) {
+        let Some(path) = self.editor.file_path.clone() else {
+            self.show_status("先保存文件（Ctrl+S）再运行");
+            return;
+        };
+        let program = runner::python_program();
+        let args = vec![path.display().to_string()];
+        {
+            let mut output = self.panel.output.lock().unwrap();
+            output.clear();
+            output.push(OutputLine {
+                kind: LineKind::Info,
+                text: format!("$ {program} {}", path.display()),
+            });
+            output.push(OutputLine {
+                kind: LineKind::Info,
+                text: "运行中…".to_string(),
+            });
+        }
+        self.panel.done.store(false, Ordering::SeqCst);
+        self.panel.running = true;
+        self.panel.visible = true;
+        self.lsp.show_diagnostics = false;
+        self.terminal.active = false;
+        self.terminal.focused = false;
+        self.panel.title = format!("运行 {}    F5 重跑 / Ctrl+` 关闭", self.editor.file_name);
+        runner::spawn_capture(
+            program,
+            args,
+            self.panel.output.clone(),
+            self.panel.done.clone(),
+            "python".to_string(),
+        );
+        self.ensure_cursor_visible();
+        self.window.request_redraw();
+    }
+
+    pub fn panel_running(&self) -> bool {
+        self.panel.running
+    }
+
+    // ── LSP ─────────────────────────────────────────────────────
+
+    fn poll_lsp(&mut self) {
+        if let Some(receiver) = self.lsp.receiver.take() {
+            match receiver.try_recv() {
+                Ok(Ok(client)) => {
+                    self.lsp.status = format!("LSP {}", client.server);
+                    self.lsp.client = Some(client);
+                    self.lsp.last_opened = None;
+                }
+                Ok(Err(err)) => {
+                    self.lsp.status = "LSP 不可用".to_string();
+                    eprintln!("LSP 启动失败: {err}");
+                }
+                Err(TryRecvError::Empty) => {
+                    self.lsp.receiver = Some(receiver);
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.lsp.status = "LSP 不可用".to_string();
+                }
+            }
+        }
+
+        if let Some(client) = self.lsp.client.clone() {
+            let Some(path) = self.editor.file_path.clone() else {
+                return;
+            };
+            let text = self.editor.rope.to_string();
+            if self.lsp.last_opened.as_deref() != Some(path.as_path()) {
+                client.did_open(&path, &text);
+                self.lsp.last_opened = Some(path);
+                self.lsp.last_synced = text;
+                self.lsp.awaiting_diagnostics = true;
+            } else if text != self.lsp.last_synced {
+                client.did_change(&path, &text);
+                self.lsp.last_synced = text;
+                self.lsp.awaiting_diagnostics = true;
+            }
+
+            let version = client.diagnostics_version();
+            if version != self.lsp.last_diag_version {
+                self.lsp.last_diag_version = version;
+                self.lsp.awaiting_diagnostics = false;
+            }
+        }
+    }
+
+    pub fn lsp_awaiting(&self) -> bool {
+        self.lsp.awaiting_diagnostics
+    }
+
+    pub fn toggle_diagnostics(&mut self) {
+        if self.panel.visible && self.lsp.show_diagnostics {
+            self.panel.visible = false;
+            self.lsp.show_diagnostics = false;
+        } else {
+            self.panel.visible = true;
+            self.lsp.show_diagnostics = true;
+            self.panel.title = "诊断".to_string();
+        }
+        self.ensure_cursor_visible();
+        self.window.request_redraw();
+    }
+
+    pub fn goto_definition(&mut self) {
+        let Some(client) = self.lsp.client.clone() else {
+            self.show_status("LSP 不可用：安装 pyright 或设置 MYNOVA_LSP");
+            return;
+        };
+        let Some(path) = self.editor.file_path.clone() else {
+            self.show_status("先保存文件再跳转");
+            return;
+        };
+        let locations = client.definition(&path, self.editor.cursor.line, self.editor.cursor.col);
+        let Some((file, line, col)) = locations.first().cloned() else {
+            self.show_status("没有找到定义");
+            return;
+        };
+        if let Err(err) = self.open_path(file) {
+            self.show_status(&format!("打开定义失败: {err}"));
+            return;
+        }
+        let start = self.editor.rope.line_start_of(line);
+        let end = self.editor.rope.line_end_of(line);
+        self.editor.move_cursor_to((start + col).min(end));
+        self.ensure_cursor_visible();
+        self.show_status("跳转到定义");
+        self.window.request_redraw();
+    }
+
+    fn lsp_short_status(&self) -> String {
+        if let Some(client) = &self.lsp.client {
+            format!("LSP {} · {} 诊断", client.server, client.total_diagnostics())
+        } else if self.lsp.receiver.is_some() {
+            "LSP 启动中".to_string()
+        } else {
+            "LSP 不可用".to_string()
+        }
+    }
+
+    pub fn trigger_completion(&mut self) {
+        let Some(client) = self.lsp.client.clone() else {
+            self.show_status("LSP 不可用：安装 pyright 或设置 MYNOVA_LSP");
+            return;
+        };
+        let Some(path) = self.editor.file_path.clone() else {
+            self.show_status("先保存文件再补全");
+            return;
+        };
+        let line = self.editor.cursor.line;
+        let col = self.editor.cursor.col;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let items = client.completion(&path, line, col);
+            let _ = sender.send(items);
+        });
+        self.completion_rx = Some(receiver);
+        self.show_status("请求补全…");
+        self.window.request_redraw();
+    }
+
+    fn accept_completion(&mut self) {
+        let Some(state) = self.completion.take() else {
+            return;
+        };
+        let Some(item) = state.items.get(state.selected).cloned() else {
+            return;
+        };
+        // 替换光标前的标识符片段
+        let mut start = self.editor.cursor.pos;
+        while start > 0 {
+            let ch = self.editor.rope.char_at(start - 1);
+            if ch.is_alphanumeric() || ch == '_' {
+                start -= 1;
+            } else {
+                break;
+            }
+        }
+        self.editor.selection.start = start;
+        self.editor.selection.end = self.editor.cursor.pos;
+        self.editor.insert_text(&item.insert_text);
+        self.is_modified = true;
+        self.update_title();
+    }
+
+    pub fn completion_pending(&self) -> bool {
+        self.completion_rx.is_some()
+    }
+
+    pub fn lsp_starting(&self) -> bool {
+        self.lsp.receiver.is_some()
+    }
+
+    // ── 终端（命令面板） ────────────────────────────────────────
+
+    pub fn toggle_terminal(&mut self) {
+        if self.terminal.active && self.terminal.focused {
+            self.terminal.focused = false;
+            self.show_status("终端失去焦点");
+        } else {
+            self.terminal.active = true;
+            self.terminal.focused = true;
+            self.panel.visible = true;
+            self.lsp.show_diagnostics = false;
+            self.show_status("终端：输入命令，Enter 执行，Esc 退出");
+        }
+        self.ensure_cursor_visible();
+        self.window.request_redraw();
+    }
+
+    fn run_terminal_command(&mut self) {
+        let command = self.terminal.input.trim().to_string();
+        if command.is_empty() {
+            return;
+        }
+        if let Ok(mut history) = self.terminal.history.lock() {
+            history.push(OutputLine {
+                kind: LineKind::Info,
+                text: format!("> {command}"),
+            });
+        }
+        self.terminal.input.clear();
+        let (program, args) = runner::shell_command(&command);
+        self.terminal.done.store(false, Ordering::SeqCst);
+        self.terminal.running = true;
+        runner::spawn_capture(
+            program,
+            args,
+            self.terminal.history.clone(),
+            self.terminal.done.clone(),
+            "sh".to_string(),
+        );
+    }
+
+    pub fn terminal_running(&self) -> bool {
+        self.terminal.running
+    }
+
+    fn visible_lines(&self) -> usize {
+        self.renderer.visible_lines_with(self.panel.visible)
+    }
+
+    fn line_color(&self, kind: LineKind) -> [u8; 3] {
+        match kind {
+            LineKind::Info => [120, 180, 120],
+            LineKind::Stdout => self.theme.fg,
+            LineKind::Stderr => [230, 160, 80],
+            LineKind::Error => [235, 90, 90],
+        }
+    }
+
+    // ── 渲染 ────────────────────────────────────────────────────
+
+    pub fn render(&mut self) -> Result<()> {
+        self.poll_lsp();
+        if let Some(receiver) = self.completion_rx.take() {
+            match receiver.try_recv() {
+                Ok(items) => {
+                    if items.is_empty() {
+                        self.show_status("没有补全建议");
+                    } else {
+                        self.completion = Some(CompletionState { items, selected: 0 });
+                    }
+                }
+                Err(TryRecvError::Empty) => self.completion_rx = Some(receiver),
+                Err(TryRecvError::Disconnected) => {}
+            }
+        }
+        if self.terminal.running && self.terminal.done.load(Ordering::SeqCst) {
+            self.terminal.running = false;
+        }
+        let visible = self.visible_lines().max(1);
+        let total = self.editor.rope.line_count();
+        let first = self.editor.scroll_offset.min(total.saturating_sub(1));
+        let last = (first + visible).min(total);
+
+        let mut lines = Vec::with_capacity(last.saturating_sub(first));
+        for index in first..last {
+            let start = self.editor.rope.line_start_of(index);
+            let end = self.editor.rope.line_end_of(index);
+            let text = self.editor.rope.slice(start, end);
+            lines.push(LineItem {
+                number: index + 1,
+                start_char: start,
+                spans: self.highlight_line(&text),
+            });
+        }
+
+        let selection = if self.editor.selection.is_empty() {
+            None
+        } else {
+            Some(self.editor.selection.get_range())
+        };
+
+        let matches: Vec<(usize, usize)> = if self.editor.is_find_mode {
+            self.editor
+                .find_results
+                .iter()
+                .map(|result| (result.start, result.end))
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let language = if self.is_python() { "Python" } else { "Plain Text" };
+        let top_bar = if self.editor.is_find_mode {
+            let total = self.editor.find_results.len();
+            let current = if total == 0 {
+                0
+            } else {
+                self.editor.current_find_index + 1
+            };
+            if self.editor.find_query.is_empty() {
+                format!("查找：键入内容    {language}")
+            } else {
+                format!(
+                    "查找: {}    {}/{}    {language}",
+                    self.editor.find_query, current, total
+                )
+            }
+        } else {
+            let path = self
+                .editor
+                .file_path
+                .as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|| self.editor.file_name.clone());
+            format!("{path}    {language}")
+        };
+
+        let modified = if self.is_modified { "*" } else { "" };
+        let hint = if self.status_message.is_empty() {
+            String::new()
+        } else {
+            format!("    {}", self.status_message)
+        };
+        let status = format!(
+            "{}{}  ({language})    行 {}，列 {}    {} 字符{}    {}",
+            modified,
+            self.editor.file_name,
+            self.editor.cursor.line + 1,
+            self.editor.cursor.col + 1,
+            self.editor.rope.len(),
+            hint,
+            self.lsp_short_status()
+        );
+
+        let sidebar_view = if self.sidebar.visible {
+            let (view_title, view_rows, view_selected) = if self.sidebar.search_mode {
+                let title = if self.sidebar.search_query.is_empty() {
+                    "搜索：键入内容".to_string()
+                } else {
+                    format!(
+                        "搜索: {}  ({} 命中)",
+                        self.sidebar.search_query,
+                        self.sidebar.search_hits.len()
+                    )
+                };
+                let rows = self
+                    .sidebar
+                    .search_hits
+                    .iter()
+                    .map(|hit| SidebarRow {
+                        label: format!(
+                            "{}:{}  {}",
+                            hit.path
+                                .file_name()
+                                .map(|name| name.to_string_lossy().to_string())
+                                .unwrap_or_default(),
+                            hit.line,
+                            hit.text
+                        ),
+                        depth: 0,
+                    })
+                    .collect();
+                (title, rows, Some(self.sidebar.search_selected))
+            } else if let Some(root) = &self.sidebar.root {
+                let title = root
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| root.display().to_string());
+                let rows = self
+                    .sidebar
+                    .entries
+                    .iter()
+                    .map(|entry| SidebarRow {
+                        label: entry.label(),
+                        depth: entry.depth,
+                    })
+                    .collect();
+                (title, rows, self.sidebar.selected)
+            } else {
+                (
+                    "资源管理器   Ctrl+Shift+O 打开文件夹".to_string(),
+                    Vec::new(),
+                    None,
+                )
+            };
+            Some(SidebarView {
+                title: view_title,
+                rows: view_rows,
+                selected: view_selected,
+                bg: self.theme.gutter_bg,
+                fg: self.theme.fg,
+                selected_bg: self.theme.selection,
+            })
+        } else {
+            None
+        };
+        if self.panel.running && self.panel.done.load(Ordering::SeqCst) {
+            self.panel.running = false;
+            if let Ok(mut output) = self.panel.output.lock() {
+                output.retain(|line| line.text != "运行中…");
+            }
+        }
+        let panel_view = if self.panel.visible {
+            if self.lsp.show_diagnostics {
+                let mut lines: Vec<PanelLine> = Vec::new();
+                if let Some(client) = &self.lsp.client {
+                    if let Some(path) = self.editor.file_path.as_ref() {
+                        for diagnostic in client.diagnostics_for(path) {
+                            let (tag, color) = match diagnostic.severity {
+                                1 => ("E", [235, 90, 90]),
+                                2 => ("W", [230, 190, 80]),
+                                _ => ("I", [120, 180, 120]),
+                            };
+                            lines.push(PanelLine {
+                                text: format!(
+                                    "{tag} 行 {}:{}  {}",
+                                    diagnostic.line + 1,
+                                    diagnostic.col + 1,
+                                    diagnostic.message
+                                ),
+                                color,
+                            });
+                        }
+                    }
+                }
+                if lines.is_empty() {
+                    lines.push(PanelLine {
+                        text: "没有诊断（或 LSP 尚未返回）".to_string(),
+                        color: self.theme.fg,
+                    });
+                }
+                Some(PanelView {
+                    title: format!("诊断 ({})    F8 关闭", lines.len()),
+                    lines,
+                    bg: self.theme.gutter_bg,
+                    title_fg: self.theme.status_fg,
+                })
+            } else if self.terminal.active {
+                let history = self
+                    .terminal
+                    .history
+                    .lock()
+                    .map(|guard| guard.clone())
+                    .unwrap_or_default();
+                let mut lines: Vec<PanelLine> = history
+                    .iter()
+                    .map(|line| PanelLine {
+                        text: line.text.clone(),
+                        color: self.line_color(line.kind),
+                    })
+                    .collect();
+                lines.push(PanelLine {
+                    text: format!("> {}", self.terminal.input),
+                    color: [120, 200, 255],
+                });
+                let title = if self.terminal.running {
+                    "终端（运行中）".to_string()
+                } else {
+                    "终端  F6 聚焦/退出  Ctrl+` 关闭".to_string()
+                };
+                Some(PanelView {
+                    title,
+                    lines,
+                    bg: self.theme.gutter_bg,
+                    title_fg: self.theme.status_fg,
+                })
+            } else {
+                let lines = self
+                    .panel
+                    .output
+                    .lock()
+                    .map(|guard| guard.clone())
+                    .unwrap_or_default();
+                Some(PanelView {
+                    title: self.panel.title.clone(),
+                    lines: lines
+                        .iter()
+                        .map(|line| PanelLine {
+                            text: line.text.clone(),
+                            color: self.line_color(line.kind),
+                        })
+                        .collect(),
+                    bg: self.theme.gutter_bg,
+                    title_fg: self.theme.status_fg,
+                })
+            }
+        } else {
+            None
+        };
+
+        let completion_pos = if self.completion.is_some() {
+            let line_text = self.editor.current_line_text();
+            let row = self
+                .editor
+                .cursor
+                .line
+                .saturating_sub(self.editor.scroll_offset);
+            Some(self.renderer.caret_point(
+                &line_text,
+                self.editor.cursor.col,
+                row,
+                total,
+                self.sidebar.visible,
+            ))
+        } else {
+            None
+        };
+        let completion_view = match (&self.completion, completion_pos) {
+            (Some(state), Some((x, y))) => Some(CompletionView {
+                items: state.items.iter().map(|item| item.label.clone()).collect(),
+                selected: state.selected,
+                x,
+                y,
+                bg: self.theme.gutter_bg,
+                fg: self.theme.fg,
+                selected_bg: self.theme.selection,
+            }),
+            _ => None,
+        };
+
+        let frame = Frame {
+            bg: self.theme.bg,
+            fg: self.theme.fg,
+            gutter_bg: self.theme.gutter_bg,
+            selection_bg: self.theme.selection,
+            line_highlight: self.theme.line_highlight,
+            cursor_color: self.theme.cursor,
+            status_bg: self.theme.status_bg,
+            status_fg: self.theme.status_fg,
+            top_bar,
+            top_bar_bg: self.theme.gutter_bg,
+            top_bar_fg: self.theme.status_fg,
+            match_bg: if self.is_dark() {
+                [200, 170, 60]
+            } else {
+                [230, 180, 60]
+            },
+            tabs: if self.editor.is_find_mode {
+                Vec::new()
+            } else {
+                self.tab_titles()
+            },
+            active_tab: Some(self.active),
+            tab_active_bg: self.theme.line_highlight,
+            sidebar: sidebar_view,
+            panel: panel_view,
+            completion: completion_view,
+            status,
+            total_lines: total,
+            lines,
+            selection,
+            matches,
+            cursor: Some(self.editor.cursor.pos),
+        };
+
+        self.renderer.render(&frame)
+    }
+
+    fn is_dark(&self) -> bool {
+        self.theme.bg[0] < 100
+    }
+
+    /// 无扩展名的新文件默认按 Python 处理。
+    fn is_python(&self) -> bool {
+        self.editor
+            .file_path
+            .as_ref()
+            .and_then(|path| path.extension())
+            .map(|ext| ext.eq_ignore_ascii_case("py"))
+            .unwrap_or(true)
+    }
+
+    fn syntax_color(&self, kind: TokenKind) -> [u8; 3] {
+        let dark = self.is_dark();
+        match kind {
+            TokenKind::Plain => self.theme.fg,
+            TokenKind::Keyword => {
+                if dark { [197, 134, 192] } else { [175, 0, 219] }
+            }
+            TokenKind::String => {
+                if dark { [206, 145, 120] } else { [163, 21, 21] }
+            }
+            TokenKind::Comment => {
+                if dark { [106, 153, 85] } else { [0, 128, 0] }
+            }
+            TokenKind::Number => {
+                if dark { [181, 206, 168] } else { [9, 134, 88] }
+            }
+            TokenKind::Builtin => {
+                if dark { [78, 201, 176] } else { [38, 127, 153] }
+            }
+            TokenKind::Function => {
+                if dark { [220, 220, 170] } else { [121, 94, 38] }
+            }
+            TokenKind::Decorator => {
+                if dark { [79, 193, 255] } else { [4, 81, 165] }
+            }
+        }
+    }
+
+    fn highlight_line(&self, text: &str) -> Vec<Span> {
+        if text.is_empty() {
+            return Vec::new();
+        }
+        if !self.is_python() {
+            return vec![Span::new(text, self.theme.fg)];
+        }
+        syntax::highlight_python(text)
+            .into_iter()
+            .map(|token| Span::new(token.text, self.syntax_color(token.kind)))
+            .collect()
+    }
+
+    /// 保证光标所在行在可视区域内（滚动跟随）。
+    pub fn ensure_cursor_visible(&mut self) {
+        let visible = self.visible_lines().max(1);
+        let line = self.editor.cursor.line;
+        if line < self.editor.scroll_offset {
+            self.editor.scroll_offset = line;
+        } else if line >= self.editor.scroll_offset + visible {
+            self.editor.scroll_offset = line + 1 - visible;
+        }
+    }
+
+    pub fn request_redraw(&self) {
+        self.window.request_redraw();
+    }
+}
+
+/// 鼠标 x 相对文本起点的偏移 → 字符列（落在字符左半边算该字符之前）。
+fn column_at_x(advances: &[f32], x: f32) -> usize {
+    if x <= 0.0 {
+        return 0;
+    }
+    let mut accumulated = 0.0;
+    for (index, width) in advances.iter().enumerate() {
+        if x < accumulated + width / 2.0 {
+            return index;
+        }
+        accumulated += width;
+    }
+    advances.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::column_at_x;
+
+    #[test]
+    fn column_at_x_picks_nearest_boundary() {
+        let widths = [10.0, 10.0, 10.0];
+        assert_eq!(column_at_x(&widths, -5.0), 0);
+        assert_eq!(column_at_x(&widths, 0.0), 0);
+        assert_eq!(column_at_x(&widths, 4.9), 0);
+        assert_eq!(column_at_x(&widths, 5.1), 1);
+        assert_eq!(column_at_x(&widths, 24.9), 2);
+        assert_eq!(column_at_x(&widths, 25.1), 3);
+        assert_eq!(column_at_x(&widths, 9999.0), 3);
+    }
+
+    #[test]
+    fn column_at_x_handles_wide_chars() {
+        let widths = [10.0, 20.0, 10.0]; // ASCII、CJK、ASCII
+        assert_eq!(column_at_x(&widths, 9.0), 1);
+        assert_eq!(column_at_x(&widths, 21.0), 2);
+        assert_eq!(column_at_x(&widths, 31.0), 2);
+        assert_eq!(column_at_x(&widths, 35.0), 3);
+    }
+}

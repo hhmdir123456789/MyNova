@@ -1,0 +1,7 @@
+[package]
+name = "mynova-editor"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mynova-core = { path = "../mynova-core" }

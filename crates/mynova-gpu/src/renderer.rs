@@ -1,0 +1,1238 @@
+//! wgpu 文本/界面渲染器
+//!
+//! 每帧由 `GuiApp` 组装一个 [`Frame`]：可见行、选区、光标、状态栏。
+//! 渲染器负责排版（行号槽、行高、字宽）并一次性提交顶点。
+//!
+//! 原型级限制：没有排版缓存；每帧重建可见行的顶点。
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use anyhow::{anyhow, Context, Result};
+use fontdue::{Font, FontSettings};
+use winit::dpi::PhysicalSize;
+use winit::window::Window;
+
+const ATLAS_SIZE: u32 = 1024;
+const BODY_PX: u32 = 24;
+const SMALL_PX: u32 = 15;
+const STATUS_H: f32 = 28.0;
+const TOP_H: f32 = 34.0;
+const TAB_W: f32 = 170.0;
+const TAB_X: f32 = 6.0;
+const PAD_TOP: f32 = 8.0;
+const PAD_X: f32 = 6.0;
+const GUTTER_PAD: f32 = 10.0;
+const TAB_SPACES: f32 = 4.0;
+const SIDEBAR_W: f32 = 230.0;
+const SIDEBAR_TITLE_H: f32 = 30.0;
+const TREE_ROW_H: f32 = 22.0;
+const PANEL_H: f32 = 190.0;
+const PANEL_TITLE_H: f32 = 24.0;
+const PANEL_LINE_H: f32 = 17.0;
+const PANEL_PX: u32 = 13;
+
+/// 顶栏高度（标签栏/查找栏共用），鼠标命中测试需要。
+pub const TOP_BAR_HEIGHT: f32 = TOP_H;
+/// 单个标签的固定宽度。
+pub const TAB_WIDTH: f32 = TAB_W;
+/// 标签条左侧起始 x。
+pub const TAB_START_X: f32 = TAB_X;
+/// 侧栏宽度。
+pub const SIDEBAR_WIDTH: f32 = SIDEBAR_W;
+/// 侧栏第一行文件树条目的 y 坐标。
+pub const SIDEBAR_ROWS_TOP: f32 = TOP_H + SIDEBAR_TITLE_H;
+/// 文件树单行高度。
+pub const TREE_ROW_HEIGHT: f32 = TREE_ROW_H;
+/// 状态栏高度。
+pub const STATUS_BAR_HEIGHT: f32 = STATUS_H;
+/// 底部输出面板高度。
+pub const PANEL_HEIGHT: f32 = PANEL_H;
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+struct Vertex {
+    position: [f32; 2],
+    uv: [f32; 2],
+    color: [f32; 4],
+}
+
+#[derive(Copy, Clone, Debug)]
+struct Glyph {
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    advance: f32,
+    xmin: i32,
+    ymin: i32,
+}
+
+/// 一段同色文本。
+#[derive(Clone, Debug)]
+pub struct Span {
+    pub text: String,
+    pub color: [u8; 3],
+}
+
+impl Span {
+    pub fn new(text: impl Into<String>, color: [u8; 3]) -> Self {
+        Self {
+            text: text.into(),
+            color,
+        }
+    }
+}
+
+/// 可见的一行：行号、文档内起始字符下标、若干着色片段。
+#[derive(Clone, Debug)]
+pub struct LineItem {
+    pub number: usize,
+    pub start_char: usize,
+    pub spans: Vec<Span>,
+}
+
+impl LineItem {
+    pub fn char_count(&self) -> usize {
+        self.spans.iter().map(|s| s.text.chars().count()).sum()
+    }
+}
+
+/// 侧栏里的一行（文件树或搜索结果）。
+#[derive(Clone, Debug)]
+pub struct SidebarRow {
+    pub label: String,
+    pub depth: usize,
+}
+
+/// 底部面板的一行输出。
+#[derive(Clone, Debug)]
+pub struct PanelLine {
+    pub text: String,
+    pub color: [u8; 3],
+}
+
+/// 底部输出面板（运行结果/命令输出）。
+pub struct PanelView {
+    pub title: String,
+    pub lines: Vec<PanelLine>,
+    pub bg: [u8; 3],
+    pub title_fg: [u8; 3],
+}
+
+/// 补全候选浮层。
+pub struct CompletionView {
+    pub items: Vec<String>,
+    pub selected: usize,
+    pub x: f32,
+    pub y: f32,
+    pub bg: [u8; 3],
+    pub fg: [u8; 3],
+    pub selected_bg: [u8; 3],
+}
+
+/// 侧栏视图模型。
+pub struct SidebarView {
+    pub title: String,
+    pub rows: Vec<SidebarRow>,
+    pub selected: Option<usize>,
+    pub bg: [u8; 3],
+    pub fg: [u8; 3],
+    pub selected_bg: [u8; 3],
+}
+
+/// 一帧的完整绘制输入。
+pub struct Frame {
+    pub bg: [u8; 3],
+    pub fg: [u8; 3],
+    pub gutter_bg: [u8; 3],
+    pub selection_bg: [u8; 3],
+    pub line_highlight: [u8; 3],
+    pub cursor_color: [u8; 3],
+    pub status_bg: [u8; 3],
+    pub status_fg: [u8; 3],
+    pub top_bar: String,
+    pub top_bar_bg: [u8; 3],
+    pub top_bar_fg: [u8; 3],
+    pub match_bg: [u8; 3],
+    /// 标签页标题；为空时顶栏改画 `top_bar` 文本（查找栏/路径）。
+    pub tabs: Vec<String>,
+    pub active_tab: Option<usize>,
+    pub tab_active_bg: [u8; 3],
+    pub sidebar: Option<SidebarView>,
+    pub panel: Option<PanelView>,
+    pub completion: Option<CompletionView>,
+    pub status: String,
+    pub total_lines: usize,
+    pub lines: Vec<LineItem>,
+    /// 文档字符范围
+    pub selection: Option<(usize, usize)>,
+    /// 查找命中的全部范围（文档字符下标）
+    pub matches: Vec<(usize, usize)>,
+    /// 文档字符下标
+    pub cursor: Option<usize>,
+}
+
+pub struct Renderer {
+    surface: wgpu::Surface<'static>,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    config: wgpu::SurfaceConfiguration,
+    pipeline: wgpu::RenderPipeline,
+    bind_group: wgpu::BindGroup,
+    atlas: wgpu::Texture,
+    atlas_pixels: Vec<u8>,
+    next_x: u32,
+    next_y: u32,
+    row_height: u32,
+    glyphs: HashMap<(char, u8), Glyph>,
+    white_uv: [f32; 2],
+    font: Font,
+    size: PhysicalSize<u32>,
+}
+
+impl Renderer {
+    pub async fn new(window: Arc<Window>) -> Result<Self> {
+        let size = window.inner_size();
+        let width = size.width.max(1);
+        let height = size.height.max(1);
+
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+        let surface = instance
+            .create_surface(window)
+            .map_err(|e| anyhow!("创建窗口 surface 失败: {e}"))?;
+
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: Some(&surface),
+                force_fallback_adapter: false,
+            })
+            .await
+            .ok_or_else(|| anyhow!("找不到可用的 GPU 适配器（显卡驱动 / 远程桌面会触发）"))?;
+
+        let (device, queue) = adapter
+            .request_device(
+                &wgpu::DeviceDescriptor {
+                    label: Some("MyNova Device"),
+                    required_features: wgpu::Features::empty(),
+                    required_limits: adapter.limits(),
+                    memory_hints: wgpu::MemoryHints::Performance,
+                },
+                None,
+            )
+            .await
+            .map_err(|e| anyhow!("请求 GPU 设备失败: {e}"))?;
+
+        let mut config = surface
+            .get_default_config(&adapter, width, height)
+            .ok_or_else(|| anyhow!("当前 GPU 不支持该窗口 surface"))?;
+        config.present_mode = wgpu::PresentMode::Fifo;
+        surface.configure(&device, &config);
+
+        let font = load_font()?;
+
+        let atlas = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Glyph Atlas"),
+            size: wgpu::Extent3d {
+                width: ATLAS_SIZE,
+                height: ATLAS_SIZE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let atlas_view = atlas.create_view(&wgpu::TextureViewDescriptor::default());
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Glyph Sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+
+        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Glyph Bind Group Layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Glyph Bind Group"),
+            layout: &bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&atlas_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Text Shader"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
+
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Text Pipeline Layout"),
+            bind_group_layouts: &[&bind_group_layout],
+            push_constant_ranges: &[],
+        });
+
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Text Pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: "vs_main",
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<Vertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4],
+                }],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: "fs_main",
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        // 左上角 2×2 的纯白像素，供所有矩形（背景/选区/光标/状态栏）采样。
+        let mut atlas_pixels = vec![0u8; (ATLAS_SIZE * ATLAS_SIZE * 4) as usize];
+        for y in 0..2 {
+            for x in 0..2 {
+                let idx = ((y * ATLAS_SIZE + x) * 4) as usize;
+                atlas_pixels[idx..idx + 4].copy_from_slice(&[255, 255, 255, 255]);
+            }
+        }
+
+        Ok(Self {
+            surface,
+            device,
+            queue,
+            config,
+            pipeline,
+            bind_group,
+            atlas,
+            atlas_pixels,
+            next_x: 4,
+            next_y: 0,
+            row_height: 0,
+            glyphs: HashMap::new(),
+            white_uv: [1.0 / ATLAS_SIZE as f32, 1.0 / ATLAS_SIZE as f32],
+            font,
+            size: PhysicalSize::new(width, height),
+        })
+    }
+
+    pub fn resize(&mut self, new_size: PhysicalSize<u32>) {
+        if new_size.width == 0 || new_size.height == 0 {
+            return;
+        }
+        if std::env::var_os("MYNOVA_DEBUG_RENDER").is_some() {
+            eprintln!("RESIZE {:?}", new_size);
+        }
+        self.size = new_size;
+        self.config.width = new_size.width;
+        self.config.height = new_size.height;
+        self.surface.configure(&self.device, &self.config);
+    }
+
+    pub fn size(&self) -> PhysicalSize<u32> {
+        self.size
+    }
+
+    /// 窗口里能放下的正文行数（已扣掉顶栏、状态栏与上下边距）。
+    pub fn visible_lines(&self) -> usize {
+        self.visible_lines_with(false)
+    }
+
+    /// 同上，但可额外扣掉底部输出面板。
+    pub fn visible_lines_with(&self, bottom_panel: bool) -> usize {
+        let panel = if bottom_panel { PANEL_H } else { 0.0 };
+        let usable =
+            (self.size.height as f32 - STATUS_H - TOP_H - 2.0 * PAD_TOP - panel).max(1.0);
+        (usable / self.line_height(BODY_PX)).floor().max(1.0) as usize
+    }
+
+    pub fn render(&mut self, frame: &Frame) -> Result<()> {
+        if std::env::var_os("MYNOVA_DEBUG_RENDER").is_some() {
+            eprintln!(
+                "RENDER {}x{} lines={} status_y={:.0}",
+                self.config.width,
+                self.config.height,
+                frame.lines.len(),
+                self.config.height as f32 - STATUS_H
+            );
+        }
+        let vertices = self.build_vertices(frame);
+
+        let surface_texture = match self.surface.get_current_texture() {
+            Ok(texture) => texture,
+            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                self.surface.configure(&self.device, &self.config);
+                self.surface
+                    .get_current_texture()
+                    .context("重新获取 surface 纹理失败")?
+            }
+            Err(err) => return Err(anyhow!("获取 surface 纹理失败: {err}")),
+        };
+
+        let view = surface_texture
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Frame Encoder"),
+            });
+
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Frame Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(self.clear_color(frame.bg)),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                occlusion_query_set: None,
+                timestamp_writes: None,
+            });
+
+            if !vertices.is_empty() {
+                let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("Frame Vertex Buffer"),
+                    size: (vertices.len() * std::mem::size_of::<Vertex>()) as u64,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                self.queue
+                    .write_buffer(&buffer, 0, bytemuck::cast_slice(&vertices));
+
+                pass.set_pipeline(&self.pipeline);
+                pass.set_bind_group(0, &self.bind_group, &[]);
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..vertices.len() as u32, 0..1);
+            }
+        }
+
+        self.queue.submit(std::iter::once(encoder.finish()));
+        surface_texture.present();
+        Ok(())
+    }
+
+    // ── 排版 ────────────────────────────────────────────────────
+
+    fn line_height(&self, px: u32) -> f32 {
+        self.font
+            .horizontal_line_metrics(px as f32)
+            .map(|m| m.new_line_size)
+            .unwrap_or(px as f32 * 1.25)
+    }
+
+    fn ascent(&self, px: u32) -> f32 {
+        self.font
+            .horizontal_line_metrics(px as f32)
+            .map(|m| m.ascent)
+            .unwrap_or(px as f32 * 0.8)
+    }
+
+    fn glyph(&mut self, ch: char, px: u32) -> Option<Glyph> {
+        let key = (ch, px as u8);
+        if let Some(glyph) = self.glyphs.get(&key) {
+            return Some(*glyph);
+        }
+
+        let (metrics, bitmap) = self.font.rasterize(ch, px as f32);
+        let mut glyph = Glyph {
+            x: 0,
+            y: 0,
+            w: metrics.width as u32,
+            h: metrics.height as u32,
+            advance: metrics.advance_width,
+            xmin: metrics.xmin,
+            ymin: metrics.ymin,
+        };
+
+        if glyph.w == 0 || glyph.h == 0 {
+            self.glyphs.insert(key, glyph);
+            return Some(glyph);
+        }
+
+        if self.next_x + glyph.w + 1 > ATLAS_SIZE {
+            self.next_x = 0;
+            self.next_y += self.row_height + 1;
+            self.row_height = 0;
+        }
+        if self.next_y + glyph.h + 1 > ATLAS_SIZE {
+            // 图集满：这帧先不画（不 panic），后续做 LRU 淘汰
+            return None;
+        }
+
+        let (gx, gy) = (self.next_x, self.next_y);
+        for row in 0..glyph.h {
+            for col in 0..glyph.w {
+                let coverage = bitmap[(row * glyph.w + col) as usize];
+                let idx = (((gy + row) * ATLAS_SIZE + gx + col) * 4) as usize;
+                self.atlas_pixels[idx] = coverage;
+                self.atlas_pixels[idx + 1] = coverage;
+                self.atlas_pixels[idx + 2] = coverage;
+                self.atlas_pixels[idx + 3] = coverage;
+            }
+        }
+
+        self.upload_atlas();
+
+        glyph.x = gx;
+        glyph.y = gy;
+        self.next_x += glyph.w + 1;
+        self.row_height = self.row_height.max(glyph.h);
+        self.glyphs.insert(key, glyph);
+        Some(glyph)
+    }
+
+    fn upload_atlas(&mut self) {
+        self.queue.write_texture(
+            wgpu::ImageCopyTexture {
+                texture: &self.atlas,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &self.atlas_pixels,
+            wgpu::ImageDataLayout {
+                offset: 0,
+                bytes_per_row: Some(ATLAS_SIZE * 4),
+                rows_per_image: Some(ATLAS_SIZE),
+            },
+            wgpu::Extent3d {
+                width: ATLAS_SIZE,
+                height: ATLAS_SIZE,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
+    fn advance_of(&mut self, ch: char, px: u32) -> f32 {
+        if ch == '\t' {
+            self.glyph(' ', px).map(|g| g.advance).unwrap_or(px as f32 * 0.3) * TAB_SPACES
+        } else {
+            self.glyph(ch, px)
+                .map(|g| g.advance)
+                .unwrap_or(px as f32 * 0.6)
+        }
+    }
+
+    fn text_width(&mut self, text: &str, px: u32) -> f32 {
+        text.chars().map(|ch| self.advance_of(ch, px)).sum()
+    }
+
+    /// 正文字体行高（鼠标命中和光标定位共用）。
+    pub fn body_line_height(&self) -> f32 {
+        self.line_height(BODY_PX)
+    }
+
+    /// 正文文本区左上角 x 坐标（含侧栏、行号槽）。
+    pub fn text_origin_x(&mut self, sidebar: bool, total_lines: usize) -> f32 {
+        let space = self
+            .glyph(' ', BODY_PX)
+            .map(|glyph| glyph.advance)
+            .unwrap_or(BODY_PX as f32 * 0.3);
+        let digits = total_lines.max(1).to_string().len().max(2);
+        let gutter_w = GUTTER_PAD * 2.0 + digits as f32 * space;
+        let sidebar_w = if sidebar { SIDEBAR_W } else { 0.0 };
+        sidebar_w + gutter_w + PAD_X
+    }
+
+    /// 正文字体下一个字符的步进（用于把鼠标 x 换算成列号）。
+    pub fn char_advance(&mut self, ch: char) -> f32 {
+        self.advance_of(ch, BODY_PX)
+    }
+
+    /// 按像素宽度截断，避免标签文字画到下一条标签上。
+    fn fit_text(&mut self, text: &str, px: u32, max_width: f32) -> String {
+        let mut out = String::new();
+        let mut width = 0.0;
+        for ch in text.chars() {
+            let advance = self.advance_of(ch, px);
+            if width + advance > max_width {
+                break;
+            }
+            out.push(ch);
+            width += advance;
+        }
+        out
+    }
+
+    /// 光标在屏幕上的位置（用于补全浮层定位）。返回 (x, 行底 y)。
+    pub fn caret_point(
+        &mut self,
+        line_text: &str,
+        col: usize,
+        row_in_view: usize,
+        total_lines: usize,
+        sidebar: bool,
+    ) -> (f32, f32) {
+        let space = self
+            .glyph(' ', BODY_PX)
+            .map(|glyph| glyph.advance)
+            .unwrap_or(BODY_PX as f32 * 0.3);
+        let digits = total_lines.max(1).to_string().len().max(2);
+        let gutter_w = GUTTER_PAD * 2.0 + digits as f32 * space;
+        let sidebar_w = if sidebar { SIDEBAR_W } else { 0.0 };
+        let prefix: String = line_text.chars().take(col).collect();
+        let x = sidebar_w + gutter_w + PAD_X + self.text_width(&prefix, BODY_PX);
+        let line_h = self.line_height(BODY_PX);
+        let y = TOP_H + PAD_TOP + row_in_view as f32 * line_h + line_h;
+        (x, y)
+    }
+
+    fn build_vertices(&mut self, frame: &Frame) -> Vec<Vertex> {
+        let width = self.config.width as f32;
+        let height = self.config.height as f32;
+        let panel_h = if frame.panel.is_some() { PANEL_H } else { 0.0 };
+        let content_bottom = (height - STATUS_H - panel_h).max(1.0);
+        let line_h = self.line_height(BODY_PX);
+        let ascent = self.ascent(BODY_PX);
+        let space = self
+            .glyph(' ', BODY_PX)
+            .map(|g| g.advance)
+            .unwrap_or(BODY_PX as f32 * 0.3);
+        let digits = frame.total_lines.max(1).to_string().len().max(2);
+        let gutter_w = GUTTER_PAD * 2.0 + digits as f32 * space;
+        let sidebar_w = if frame.sidebar.is_some() { SIDEBAR_W } else { 0.0 };
+        let gutter_x = sidebar_w;
+        let text_x = sidebar_w + gutter_w + PAD_X;
+
+        let mut vertices = Vec::new();
+
+        // 顶栏：有标签时画标签页；否则画 top_bar（路径或查找栏）
+        self.push_rect(
+            0.0,
+            0.0,
+            width,
+            TOP_H,
+            self.color(frame.top_bar_bg, 1.0),
+            &mut vertices,
+        );
+        let top_baseline = TOP_H / 2.0 + self.ascent(SMALL_PX) / 2.0;
+        if frame.tabs.is_empty() {
+            self.push_text(
+                &frame.top_bar,
+                10.0,
+                top_baseline,
+                SMALL_PX,
+                self.color(frame.top_bar_fg, 1.0),
+                &mut vertices,
+            );
+        } else {
+            let mut x = TAB_X;
+            for (index, title) in frame.tabs.iter().enumerate() {
+                if x + TAB_W > width {
+                    break;
+                }
+                let is_active = frame.active_tab == Some(index);
+                if is_active {
+                    self.push_rect(
+                        x,
+                        3.0,
+                        TAB_W - 2.0,
+                        TOP_H - 6.0,
+                        self.color(frame.tab_active_bg, 1.0),
+                        &mut vertices,
+                    );
+                }
+                let label = self.fit_text(title, SMALL_PX, TAB_W - 20.0);
+                let color = if is_active {
+                    self.color(frame.top_bar_fg, 1.0)
+                } else {
+                    self.color(dim(frame.top_bar_fg), 1.0)
+                };
+                self.push_text(
+                    &label,
+                    x + 10.0,
+                    top_baseline,
+                    SMALL_PX,
+                    color,
+                    &mut vertices,
+                );
+                x += TAB_W;
+            }
+        }
+
+        // 侧栏（文件树/搜索结果）
+        if let Some(sidebar) = &frame.sidebar {
+            self.push_rect(
+                0.0,
+                TOP_H,
+                SIDEBAR_W,
+                content_bottom - TOP_H,
+                self.color(sidebar.bg, 1.0),
+                &mut vertices,
+            );
+            let title = self.fit_text(&sidebar.title, SMALL_PX, SIDEBAR_W - 16.0);
+            let title_baseline = TOP_H + SIDEBAR_TITLE_H / 2.0 + self.ascent(SMALL_PX) / 2.0;
+            self.push_text(
+                &title,
+                10.0,
+                title_baseline,
+                SMALL_PX,
+                self.color(sidebar.fg, 1.0),
+                &mut vertices,
+            );
+
+            let max_rows = ((content_bottom - SIDEBAR_ROWS_TOP) / TREE_ROW_H)
+                .floor()
+                .max(0.0) as usize;
+            for (index, row) in sidebar.rows.iter().enumerate().take(max_rows) {
+                let y = SIDEBAR_ROWS_TOP + index as f32 * TREE_ROW_H;
+                if sidebar.selected == Some(index) {
+                    self.push_rect(
+                        0.0,
+                        y,
+                        SIDEBAR_W - 1.0,
+                        TREE_ROW_H,
+                        self.color(sidebar.selected_bg, 0.5),
+                        &mut vertices,
+                    );
+                }
+                let indent = 10.0 + row.depth as f32 * 12.0;
+                let label = self.fit_text(&row.label, SMALL_PX, SIDEBAR_W - indent - 10.0);
+                let baseline = y + TREE_ROW_H / 2.0 + self.ascent(SMALL_PX) / 2.0;
+                self.push_text(
+                    &label,
+                    indent,
+                    baseline,
+                    SMALL_PX,
+                    self.color(sidebar.fg, 1.0),
+                    &mut vertices,
+                );
+            }
+
+            // 与编辑区之间的分隔线
+            self.push_rect(
+                SIDEBAR_W - 1.0,
+                TOP_H,
+                1.0,
+                content_bottom - TOP_H,
+                self.color(dim(sidebar.fg), 1.0),
+                &mut vertices,
+            );
+        }
+
+        // 行号槽底色
+        self.push_rect(
+            gutter_x,
+            TOP_H,
+            gutter_w,
+            content_bottom - TOP_H,
+            self.color(frame.gutter_bg, 1.0),
+            &mut vertices,
+        );
+
+        let gutter_fg = self.color(dim(frame.fg), 1.0);
+
+        for (row, line) in frame.lines.iter().enumerate() {
+            let y_top = TOP_H + PAD_TOP + row as f32 * line_h;
+            if y_top + line_h > content_bottom + 1.0 {
+                break;
+            }
+            let baseline = y_top + ascent;
+            let char_count = line.char_count();
+
+            let cursor_here = frame
+                .cursor
+                .map(|cur| cur >= line.start_char && cur <= line.start_char + char_count)
+                .unwrap_or(false);
+
+            if cursor_here {
+                self.push_rect(
+                    gutter_x + gutter_w,
+                    y_top,
+                    width - gutter_x - gutter_w,
+                    line_h,
+                    self.color(frame.line_highlight, 0.6),
+                    &mut vertices,
+                );
+            }
+
+            // 行号，右对齐
+            let number = line.number.to_string();
+            let number_width = self.text_width(&number, BODY_PX);
+            self.push_text(
+                &number,
+                gutter_x + gutter_w - GUTTER_PAD - number_width,
+                baseline,
+                BODY_PX,
+                gutter_fg,
+                &mut vertices,
+            );
+
+            // 选区底色 + 文本
+            let mut pen_x = text_x;
+            let mut char_index = line.start_char;
+            for span in &line.spans {
+                let span_color = self.color(span.color, 1.0);
+                for ch in span.text.chars() {
+                    let advance = self.advance_of(ch, BODY_PX);
+                    if !frame.matches.is_empty()
+                        && frame
+                            .matches
+                            .iter()
+                            .any(|(start, end)| char_index >= *start && char_index < *end)
+                    {
+                        self.push_rect(
+                            pen_x,
+                            y_top + 1.0,
+                            advance.max(1.0),
+                            line_h - 2.0,
+                            self.color(frame.match_bg, 0.35),
+                            &mut vertices,
+                        );
+                    }
+                    if let Some((start, end)) = frame.selection {
+                        if char_index >= start && char_index < end {
+                            self.push_rect(
+                                pen_x,
+                                y_top + 1.0,
+                                advance.max(1.0),
+                                line_h - 2.0,
+                                self.color(frame.selection_bg, 0.4),
+                                &mut vertices,
+                            );
+                        }
+                    }
+                    if ch != '\t' && ch != '\r' {
+                        if let Some(glyph) = self.glyph(ch, BODY_PX) {
+                            if glyph.w > 0 && glyph.h > 0 {
+                                let x0 = pen_x + glyph.xmin as f32;
+                                let y0 = baseline - (glyph.ymin as f32 + glyph.h as f32);
+                                self.push_glyph_quad(
+                                    x0,
+                                    y0,
+                                    glyph.w as f32,
+                                    glyph.h as f32,
+                                    glyph,
+                                    span_color,
+                                    &mut vertices,
+                                );
+                            }
+                        }
+                    }
+                    pen_x += advance;
+                    char_index += 1;
+                }
+            }
+
+            // 光标准星
+            if let Some(cur) = frame.cursor {
+                if cursor_here {
+                    let col = cur - line.start_char;
+                    let mut x = text_x;
+                    let mut walked = 0;
+                    'walk: for span in &line.spans {
+                        for ch in span.text.chars() {
+                            if walked >= col {
+                                break 'walk;
+                            }
+                            x += self.advance_of(ch, BODY_PX);
+                            walked += 1;
+                        }
+                    }
+                    self.push_rect(
+                        x,
+                        y_top + 1.0,
+                        2.0,
+                        line_h - 2.0,
+                        self.color(frame.cursor_color, 0.95),
+                        &mut vertices,
+                    );
+                }
+            }
+        }
+
+        // 底部输出面板
+        if let Some(panel) = &frame.panel {
+            let panel_top = content_bottom;
+            self.push_rect(
+                0.0,
+                panel_top,
+                width,
+                PANEL_H,
+                self.color(panel.bg, 1.0),
+                &mut vertices,
+            );
+            self.push_rect(
+                0.0,
+                panel_top,
+                width,
+                1.0,
+                self.color(dim(panel.title_fg), 1.0),
+                &mut vertices,
+            );
+            let title = self.fit_text(&panel.title, SMALL_PX, width - 20.0);
+            self.push_text(
+                &title,
+                10.0,
+                panel_top + PANEL_TITLE_H / 2.0 + self.ascent(SMALL_PX) / 2.0,
+                SMALL_PX,
+                self.color(panel.title_fg, 1.0),
+                &mut vertices,
+            );
+
+            let max_lines = ((PANEL_H - PANEL_TITLE_H) / PANEL_LINE_H)
+                .floor()
+                .max(1.0) as usize;
+            let start = panel.lines.len().saturating_sub(max_lines);
+            for (index, line) in panel.lines[start..].iter().enumerate() {
+                let y = panel_top + PANEL_TITLE_H + index as f32 * PANEL_LINE_H;
+                let baseline = y + PANEL_LINE_H / 2.0 + self.ascent(PANEL_PX) / 2.0;
+                let text = self.fit_text(&line.text, PANEL_PX, width - 20.0);
+                self.push_text(
+                    &text,
+                    10.0,
+                    baseline,
+                    PANEL_PX,
+                    self.color(line.color, 1.0),
+                    &mut vertices,
+                );
+            }
+        }
+
+        // 状态栏
+        self.push_rect(
+            0.0,
+            content_bottom,
+            width,
+            STATUS_H,
+            self.color(frame.status_bg, 1.0),
+            &mut vertices,
+        );
+        let status_baseline = content_bottom + STATUS_H / 2.0 + self.ascent(SMALL_PX) / 2.0;
+        self.push_text(
+            &frame.status,
+            10.0,
+            status_baseline,
+            SMALL_PX,
+            self.color(frame.status_fg, 1.0),
+            &mut vertices,
+        );
+
+        // 补全浮层（画在最上层）
+        if let Some(popup) = &frame.completion {
+            let rows = popup.items.len().min(10);
+            if rows > 0 {
+                let popup_w = 260.0;
+                let row_h = 20.0;
+                let pad = 4.0;
+                let popup_h = rows as f32 * row_h + pad * 2.0;
+                let x = popup
+                    .x
+                    .min(width - popup_w - 4.0)
+                    .max(4.0);
+                let mut y = popup.y;
+                if y + popup_h > content_bottom {
+                    y = (content_bottom - popup_h).max(TOP_H + 2.0);
+                }
+                self.push_rect(
+                    x,
+                    y,
+                    popup_w,
+                    popup_h,
+                    self.color(popup.bg, 0.98),
+                    &mut vertices,
+                );
+                self.push_rect(
+                    x,
+                    y,
+                    popup_w,
+                    1.0,
+                    self.color(dim(popup.fg), 1.0),
+                    &mut vertices,
+                );
+                for (index, item) in popup.items.iter().take(rows).enumerate() {
+                    let row_y = y + pad + index as f32 * row_h;
+                    if popup.selected == index {
+                        self.push_rect(
+                            x + 1.0,
+                            row_y,
+                            popup_w - 2.0,
+                            row_h,
+                            self.color(popup.selected_bg, 0.7),
+                            &mut vertices,
+                        );
+                    }
+                    let label = self.fit_text(item, SMALL_PX, popup_w - 16.0);
+                    self.push_text(
+                        &label,
+                        x + 8.0,
+                        row_y + row_h / 2.0 + self.ascent(SMALL_PX) / 2.0,
+                        SMALL_PX,
+                        self.color(popup.fg, 1.0),
+                        &mut vertices,
+                    );
+                }
+            }
+        }
+
+        vertices
+    }
+
+    // ── 顶点绘制原语 ────────────────────────────────────────────
+
+    fn push_rect(
+        &self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        color: [f32; 4],
+        out: &mut Vec<Vertex>,
+    ) {
+        let u = self.white_uv[0];
+        let v = self.white_uv[1];
+        self.push_quad(x, y, x + w, y + h, u, v, u, v, color, out);
+    }
+
+    fn push_glyph_quad(
+        &self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        glyph: Glyph,
+        color: [f32; 4],
+        out: &mut Vec<Vertex>,
+    ) {
+        let u0 = glyph.x as f32 / ATLAS_SIZE as f32;
+        let v0 = glyph.y as f32 / ATLAS_SIZE as f32;
+        let u1 = (glyph.x + glyph.w) as f32 / ATLAS_SIZE as f32;
+        let v1 = (glyph.y + glyph.h) as f32 / ATLAS_SIZE as f32;
+        self.push_quad(x, y, x + w, y + h, u0, v0, u1, v1, color, out);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_quad(
+        &self,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        u0: f32,
+        v0: f32,
+        u1: f32,
+        v1: f32,
+        color: [f32; 4],
+        out: &mut Vec<Vertex>,
+    ) {
+        let width = self.config.width as f32;
+        let height = self.config.height as f32;
+        let clip = |x: f32, y: f32| [x / width * 2.0 - 1.0, 1.0 - y / height * 2.0];
+
+        let tl = Vertex {
+            position: clip(x0, y0),
+            uv: [u0, v0],
+            color,
+        };
+        let tr = Vertex {
+            position: clip(x1, y0),
+            uv: [u1, v0],
+            color,
+        };
+        let br = Vertex {
+            position: clip(x1, y1),
+            uv: [u1, v1],
+            color,
+        };
+        let bl = Vertex {
+            position: clip(x0, y1),
+            uv: [u0, v1],
+            color,
+        };
+        out.extend_from_slice(&[tl, tr, br, tl, br, bl]);
+    }
+
+    fn push_text(
+        &mut self,
+        text: &str,
+        mut x: f32,
+        baseline: f32,
+        px: u32,
+        color: [f32; 4],
+        out: &mut Vec<Vertex>,
+    ) {
+        for ch in text.chars() {
+            if ch == '\t' {
+                x += self.advance_of(' ', px) * TAB_SPACES;
+                continue;
+            }
+            if ch == '\r' {
+                continue;
+            }
+            let Some(glyph) = self.glyph(ch, px) else {
+                continue;
+            };
+            if glyph.w > 0 && glyph.h > 0 {
+                let x0 = x + glyph.xmin as f32;
+                let y0 = baseline - (glyph.ymin as f32 + glyph.h as f32);
+                self.push_glyph_quad(
+                    x0,
+                    y0,
+                    glyph.w as f32,
+                    glyph.h as f32,
+                    glyph,
+                    color,
+                    out,
+                );
+            }
+            x += glyph.advance;
+        }
+    }
+
+    // ── 颜色 ────────────────────────────────────────────────────
+
+    fn color(&self, rgb: [u8; 3], alpha: f32) -> [f32; 4] {
+        [
+            self.channel(rgb[0]),
+            self.channel(rgb[1]),
+            self.channel(rgb[2]),
+            alpha,
+        ]
+    }
+
+    fn channel(&self, value: u8) -> f32 {
+        let normalized = value as f32 / 255.0;
+        if self.config.format.is_srgb() {
+            if normalized <= 0.04045 {
+                normalized / 12.92
+            } else {
+                ((normalized + 0.055) / 1.055).powf(2.4)
+            }
+        } else {
+            normalized
+        }
+    }
+
+    fn clear_color(&self, rgb: [u8; 3]) -> wgpu::Color {
+        let (r, g, b) = if self.config.format.is_srgb() {
+            (
+                srgb_to_linear(rgb[0]) as f64,
+                srgb_to_linear(rgb[1]) as f64,
+                srgb_to_linear(rgb[2]) as f64,
+            )
+        } else {
+            (
+                rgb[0] as f64 / 255.0,
+                rgb[1] as f64 / 255.0,
+                rgb[2] as f64 / 255.0,
+            )
+        };
+        wgpu::Color { r, g, b, a: 1.0 }
+    }
+}
+
+fn dim(rgb: [u8; 3]) -> [u8; 3] {
+    [rgb[0] / 2, rgb[1] / 2, rgb[2] / 2]
+}
+
+fn srgb_to_linear(value: u8) -> f32 {
+    let s = value as f32 / 255.0;
+    if s <= 0.04045 {
+        s / 12.92
+    } else {
+        ((s + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn load_font() -> Result<Font> {
+    let candidates = [
+        "C:\\Windows\\Fonts\\simhei.ttf",
+        "C:\\Windows\\Fonts\\msyh.ttc",
+        "C:\\Windows\\Fonts\\msyhbd.ttc",
+        "C:\\Windows\\Fonts\\simsun.ttc",
+        "C:\\Windows\\Fonts\\consola.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "fonts/NotoSansSC-Regular.ttf",
+        "fonts/SourceHanSansSC-Regular.otf",
+    ];
+    for path in candidates {
+        if let Ok(data) = std::fs::read(path) {
+            if let Ok(font) = Font::from_bytes(data, FontSettings::default()) {
+                return Ok(font);
+            }
+        }
+    }
+    Err(anyhow!(
+        "找不到可用字体（尝试了系统字体与 fonts/ 目录），无法绘制文本"
+    ))
+}
+
+const SHADER: &str = r#"
+struct VertexOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) color: vec4<f32>,
+};
+
+@vertex
+fn vs_main(
+    @location(0) pos: vec2<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) color: vec4<f32>,
+) -> VertexOut {
+    var out: VertexOut;
+    out.clip = vec4<f32>(pos, 0.0, 1.0);
+    out.uv = uv;
+    out.color = color;
+    return out;
+}
+
+@group(0) @binding(0) var glyph_atlas: texture_2d<f32>;
+@group(0) @binding(1) var glyph_sampler: sampler;
+
+@fragment
+fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
+    let coverage = textureSample(glyph_atlas, glyph_sampler, in.uv).a;
+    return vec4<f32>(in.color.rgb, in.color.a * coverage);
+}
+"#;

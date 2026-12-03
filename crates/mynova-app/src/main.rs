@@ -1,0 +1,214 @@
+//! MyNova 应用入口
+
+mod explorer;
+mod gui;
+mod lsp;
+mod runner;
+mod syntax;
+
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
+use gui::GuiApp;
+use mynova_gpu::Renderer;
+use winit::{
+    application::ApplicationHandler,
+    dpi::{LogicalPosition, LogicalSize},
+    event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    window::{Window, WindowId},
+};
+
+struct MyApp {
+    app: Option<GuiApp>,
+}
+
+impl MyApp {
+    fn create(event_loop: &ActiveEventLoop) -> Result<GuiApp> {
+        let size = preferred_window_size(event_loop);
+        let attributes = Window::default_attributes()
+            .with_title("MyNova 编辑器")
+            .with_inner_size(size)
+            .with_position(LogicalPosition::new(60.0, 30.0))
+            .with_min_inner_size(LogicalSize::new(640.0, 400.0));
+
+        let window = Arc::new(
+            event_loop
+                .create_window(attributes)
+                .context("创建窗口失败")?,
+        );
+        let renderer = pollster::block_on(Renderer::new(window.clone()))?;
+
+        let app = GuiApp::new(window, renderer);
+        app.update_title();
+        Ok(app)
+    }
+
+    fn open_cli_file(app: &mut GuiApp) {
+        for path in std::env::args_os().skip(1) {
+            let path = std::path::PathBuf::from(path);
+            if path.is_dir() {
+                app.open_folder(path);
+            } else if let Err(err) = app.open_path(path) {
+                eprintln!("打开文件失败: {err:#}");
+            }
+        }
+    }
+}
+
+impl ApplicationHandler for MyApp {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.app.is_some() {
+            return;
+        }
+        match Self::create(event_loop) {
+            Ok(mut app) => {
+                Self::open_cli_file(&mut app);
+                app.request_redraw();
+                self.app = Some(app);
+            }
+            Err(err) => {
+                eprintln!("启动失败: {err:#}");
+                event_loop.exit();
+            }
+        }
+    }
+
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        _window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        let Some(app) = self.app.as_mut() else {
+            return;
+        };
+
+        match event {
+            WindowEvent::CloseRequested => {
+                event_loop.exit();
+            }
+            WindowEvent::Resized(size) => {
+                app.renderer.resize(size);
+                app.request_redraw();
+            }
+            WindowEvent::ModifiersChanged(modifiers) => {
+                app.set_modifiers(modifiers.state());
+            }
+            WindowEvent::Ime(ime) => {
+                if app.on_ime(ime) {
+                    app.ensure_cursor_visible();
+                    app.request_redraw();
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                if event.state == ElementState::Pressed && app.handle_key_event(event) {
+                    app.ensure_cursor_visible();
+                    app.request_redraw();
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let (x, y) = (position.x as f32, position.y as f32);
+                app.cursor_pos = (x, y);
+                app.on_mouse_move(x, y);
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                if button == MouseButton::Left {
+                    match state {
+                        ElementState::Pressed => {
+                            let (x, y) = app.cursor_pos;
+                            if app.on_mouse_down(x, y) {
+                                app.request_redraw();
+                            }
+                        }
+                        ElementState::Released => {
+                            app.on_mouse_up();
+                        }
+                    }
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                if std::env::var_os("MYNOVA_DEBUG_RENDER").is_some() {
+                    eprintln!("WHEEL {:?}", delta);
+                }
+                let lines = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(position) => position.y as f32 / 40.0,
+                };
+                app.on_mouse_wheel(lines);
+            }
+            WindowEvent::RedrawRequested => {
+                if let Err(err) = app.render() {
+                    eprintln!("渲染错误: {err:#}");
+                    event_loop.exit();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(app) = self.app.as_mut() else {
+            return;
+        };
+        if app.panel_running()
+            || app.lsp_awaiting()
+            || app.lsp_starting()
+            || app.completion_pending()
+            || app.terminal_running()
+        {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                std::time::Instant::now() + std::time::Duration::from_millis(160),
+            ));
+            app.window.request_redraw();
+        } else {
+            event_loop.set_control_flow(ControlFlow::Wait);
+        }
+    }
+
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(app) = &self.app {
+            if let Some(client) = &app.lsp.client {
+                client.shutdown();
+            }
+        }
+    }
+}
+
+fn preferred_window_size(event_loop: &ActiveEventLoop) -> LogicalSize<f32> {
+    // 调试/自动化时可用 MYNOVA_WINDOW=900x600 指定逻辑尺寸。
+    if let Ok(value) = std::env::var("MYNOVA_WINDOW") {
+        let mut parts = value.split('x');
+        if let (Some(w), Some(h)) = (parts.next(), parts.next()) {
+            if let (Ok(w), Ok(h)) = (w.trim().parse::<f32>(), h.trim().parse::<f32>()) {
+                if w > 200.0 && h > 150.0 {
+                    return LogicalSize::new(w, h);
+                }
+            }
+        }
+    }
+    // 高分屏上 1200×800 逻辑像素会被放大到超出屏幕；按显示器逻辑尺寸取 90%/85%。
+    if let Some(monitor) = event_loop.primary_monitor() {
+        let logical = monitor.size().to_logical::<f32>(monitor.scale_factor());
+        let width = (logical.width * 0.85).clamp(800.0, 1400.0);
+        let height = (logical.height * 0.72).clamp(520.0, 800.0);
+        return LogicalSize::new(width, height);
+    }
+    LogicalSize::new(1200.0, 800.0)
+}
+
+fn main() -> Result<()> {
+    println!("🚀 MyNova 编辑器启动...");
+    println!("💡 快捷键:");
+    println!("  Ctrl+N 新建  Ctrl+O 打开  Ctrl+S 保存");
+    println!("  Ctrl+Z 撤销  Ctrl+Shift+Z / Ctrl+Y 重做");
+    println!("  Ctrl+C 复制  Ctrl+V 粘贴  Ctrl+X 剪切  Ctrl+A 全选");
+    println!("  Ctrl+F 查找  Ctrl+G 下一个  Ctrl+D 删除行  Ctrl+T 主题");
+
+    let event_loop = EventLoop::new().context("创建事件循环失败")?;
+    event_loop.set_control_flow(ControlFlow::Wait);
+
+    let mut app = MyApp { app: None };
+    event_loop.run_app(&mut app).context("事件循环异常退出")?;
+    Ok(())
+}

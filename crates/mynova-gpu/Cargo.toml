@@ -1,0 +1,11 @@
+[package]
+name = "mynova-gpu"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+winit.workspace = true
+wgpu.workspace = true
+fontdue.workspace = true
+bytemuck.workspace = true

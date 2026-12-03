@@ -1,0 +1,11 @@
+[package]
+name = "mynova-wasm"
+version = "0.6.0"
+edition = "2021"
+
+[dependencies]
+wasmtime = { workspace = true }
+wit-bindgen = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+anyhow = { workspace = true }

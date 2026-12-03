@@ -1,0 +1,425 @@
+//! mynova-core 行为测试
+//!
+//! 这些测试锁定的是**可验证的行为**：字符索引、中文/Emoji、行操作、
+//! 撤销重做、搜索替换。全部用公开 API，不依赖内部实现细节。
+
+use mynova_core::grapheme::Line;
+use mynova_core::{Editor, Rope};
+
+// ── Rope：索引单位 ──────────────────────────────────────────────
+
+#[test]
+fn rope_len_counts_chars_not_bytes() {
+    let rope = Rope::from_str("你好abc");
+    assert_eq!(rope.len(), 5);
+    assert_eq!(rope.to_string(), "你好abc");
+}
+
+#[test]
+fn rope_insert_after_chinese_text() {
+    let mut rope = Rope::from_str("你好abc");
+    rope.insert(2, "X");
+    assert_eq!(rope.to_string(), "你好Xabc");
+    assert_eq!(rope.len(), 6);
+}
+
+#[test]
+fn rope_remove_chars_after_chinese_text() {
+    let mut rope = Rope::from_str("你好abc");
+    rope.remove(1, 2); // 删掉"好a"
+    assert_eq!(rope.to_string(), "你bc");
+}
+
+#[test]
+fn rope_remove_at_end_is_safe() {
+    let mut rope = Rope::from_str("你好");
+    rope.remove(1, 100); // 越界应夹到末尾，不 panic
+    assert_eq!(rope.to_string(), "你");
+}
+
+#[test]
+fn rope_slice_uses_char_offsets() {
+    let rope = Rope::from_str("你好abc");
+    assert_eq!(rope.slice(1, 3), "好a");
+    assert_eq!(rope.slice(3, 5), "bc");
+    assert_eq!(rope.slice(99, 120), "");
+}
+
+#[test]
+fn rope_char_at_uses_char_offsets() {
+    let rope = Rope::from_str("你好abc");
+    assert_eq!(rope.char_at(1), '好');
+    assert_eq!(rope.char_at(2), 'a');
+    assert_eq!(rope.char_at(99), '\0');
+}
+
+// ── Rope：行列计算 ─────────────────────────────────────────────
+
+#[test]
+fn rope_line_and_col_with_chinese() {
+    let rope = Rope::from_str("你好\n世界\nabc");
+    assert_eq!(rope.line_at_pos(3), 1);
+    assert_eq!(rope.col_at_pos(3), 0);
+    assert_eq!(rope.line_at_pos(7), 2);
+    assert_eq!(rope.col_at_pos(7), 1);
+}
+
+#[test]
+fn rope_line_start_and_end() {
+    let rope = Rope::from_str("ab\ncd\nef");
+    assert_eq!(rope.line_start(4), 3);
+    assert_eq!(rope.line_end(4), 5); // 'c' 所在行行尾，不含 '\n'
+    assert_eq!(rope.line_end_with_newline(4), 6);
+}
+
+#[test]
+fn rope_line_end_on_last_line_without_newline() {
+    let rope = Rope::from_str("ab\ncd");
+    assert_eq!(rope.line_end(4), 5);
+    assert_eq!(rope.line_end_with_newline(4), 5);
+}
+
+#[test]
+fn rope_line_count_is_never_zero() {
+    assert_eq!(Rope::new().line_count(), 1);
+    assert_eq!(Rope::from_str("a\nb\nc").line_count(), 3);
+    assert_eq!(Rope::from_str("a\n").line_count(), 1);
+}
+
+// ── Rope：查找替换 ─────────────────────────────────────────────
+
+#[test]
+fn rope_find_all_includes_overlapping_matches() {
+    let rope = Rope::from_str("aaa");
+    let hits = rope.find_all("aa");
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0].start, 0);
+    assert_eq!(hits[1].start, 1);
+}
+
+#[test]
+fn rope_find_all_reports_char_offsets_for_chinese() {
+    let rope = Rope::from_str("你好你好");
+    let hits = rope.find_all("你好");
+    assert_eq!(hits.len(), 2);
+    assert_eq!((hits[0].start, hits[0].end), (0, 2));
+    assert_eq!((hits[1].start, hits[1].end), (2, 4));
+}
+
+#[test]
+fn rope_replace_all_is_non_overlapping() {
+    let mut rope = Rope::from_str("aaa");
+    assert_eq!(rope.replace_all("aa", "b"), 1);
+    assert_eq!(rope.to_string(), "ba");
+}
+
+#[test]
+fn rope_replace_all_handles_chinese() {
+    let mut rope = Rope::from_str("你好你好");
+    assert_eq!(rope.replace_all("你好", "hi"), 2);
+    assert_eq!(rope.to_string(), "hihi");
+}
+
+#[test]
+fn rope_replace_empty_query_is_noop() {
+    let mut rope = Rope::from_str("abc");
+    assert_eq!(rope.replace_all("", "x"), 0);
+    assert_eq!(rope.to_string(), "abc");
+}
+
+// ── Editor：编辑与光标 ─────────────────────────────────────────
+
+#[test]
+fn editor_insert_chinese_then_backspace() {
+    let mut editor = Editor::new();
+    editor.insert_text("你好");
+    assert_eq!(editor.cursor.pos, 2);
+    editor.delete_backward();
+    assert_eq!(editor.rope.to_string(), "你");
+    assert_eq!(editor.cursor.pos, 1);
+    assert_eq!(editor.cursor.col, 1);
+}
+
+#[test]
+fn editor_insert_replaces_selection() {
+    let mut editor = Editor::new();
+    editor.set_text("你好世界");
+    editor.selection.start = 0;
+    editor.selection.end = 2;
+    editor.cursor.pos = 2;
+    editor.insert_text("Hi");
+    assert_eq!(editor.rope.to_string(), "Hi世界");
+    assert_eq!(editor.cursor.pos, 2);
+}
+
+#[test]
+fn editor_delete_forward_chinese() {
+    let mut editor = Editor::new();
+    editor.set_text("你好");
+    editor.delete_forward();
+    assert_eq!(editor.rope.to_string(), "好");
+    assert_eq!(editor.cursor.pos, 0);
+}
+
+#[test]
+fn editor_cursor_line_col_with_chinese_lines() {
+    let mut editor = Editor::new();
+    editor.set_text("你好\n世界");
+    editor.move_cursor_to(3);
+    assert_eq!(editor.cursor.line, 1);
+    assert_eq!(editor.cursor.col, 0);
+}
+
+#[test]
+fn editor_current_line_text_excludes_newline() {
+    let mut editor = Editor::new();
+    editor.set_text("第一行\n第二行\n第三行");
+    editor.move_cursor_to(5);
+    assert_eq!(editor.current_line_text(), "第二行");
+}
+
+// ── Editor：行操作 ─────────────────────────────────────────────
+
+#[test]
+fn editor_delete_middle_line() {
+    let mut editor = Editor::new();
+    editor.set_text("a\nb\nc");
+    editor.move_cursor_to(2); // 'b' 行首
+    editor.delete_line();
+    assert_eq!(editor.rope.to_string(), "a\nc");
+    assert_eq!(editor.cursor.pos, 2);
+    assert_eq!(editor.cursor.line, 1);
+}
+
+#[test]
+fn editor_delete_first_line() {
+    let mut editor = Editor::new();
+    editor.set_text("a\nb\nc");
+    editor.delete_line();
+    assert_eq!(editor.rope.to_string(), "b\nc");
+    assert_eq!(editor.cursor.pos, 0);
+}
+
+#[test]
+fn editor_delete_last_line() {
+    let mut editor = Editor::new();
+    editor.set_text("a\nb\nc");
+    editor.move_cursor_to(4); // 'c'
+    editor.delete_line();
+    assert_eq!(editor.rope.to_string(), "a\nb");
+}
+
+#[test]
+fn editor_delete_only_line() {
+    let mut editor = Editor::new();
+    editor.set_text("abc");
+    editor.delete_line();
+    assert_eq!(editor.rope.to_string(), "");
+    assert_eq!(editor.cursor.pos, 0);
+}
+
+#[test]
+fn editor_indent_inserts_four_spaces() {
+    let mut editor = Editor::new();
+    editor.set_text("x");
+    editor.indent();
+    assert_eq!(editor.rope.to_string(), "    x");
+    assert_eq!(editor.cursor.pos, 4);
+}
+
+// ── Editor：选择 ───────────────────────────────────────────────
+
+#[test]
+fn editor_select_all_and_selected_text() {
+    let mut editor = Editor::new();
+    editor.set_text("你好abc");
+    editor.select_all();
+    assert_eq!(editor.get_selected_text(), "你好abc");
+    assert_eq!(editor.cursor.pos, 5);
+}
+
+#[test]
+fn editor_selection_anchor_survives_shift_moves() {
+    let mut editor = Editor::new();
+    editor.set_text("abcdef");
+    editor.move_cursor_to(2);
+    editor.move_cursor_with_selection(5);
+    assert_eq!(editor.selection.get_range(), (2, 5));
+    editor.move_cursor_with_selection(1);
+    assert_eq!(editor.selection.get_range(), (1, 2));
+    assert_eq!(editor.cursor.pos, 1);
+}
+
+#[test]
+fn editor_delete_selection_removes_range() {
+    let mut editor = Editor::new();
+    editor.set_text("你好abc");
+    editor.move_cursor_to(2);
+    editor.move_cursor_with_selection(5);
+    editor.delete_selection();
+    assert_eq!(editor.rope.to_string(), "你好");
+    assert_eq!(editor.cursor.pos, 2);
+}
+
+#[test]
+fn editor_plain_move_collapses_selection() {
+    let mut editor = Editor::new();
+    editor.set_text("abcdef");
+    editor.move_cursor_to(2);
+    editor.move_cursor_with_selection(4);
+    assert_eq!(editor.selection.get_range(), (2, 4));
+
+    // 不按 Shift 的移动必须折叠选区，否则下一次输入会替换旧选区
+    editor.move_cursor_to(5);
+    assert!(editor.selection.is_empty());
+    editor.insert_text("Z");
+    assert_eq!(editor.rope.to_string(), "abcdeZf");
+}
+
+// ── Editor：撤销 / 重做 ────────────────────────────────────────
+
+#[test]
+fn editor_undo_redo_roundtrip() {
+    let mut editor = Editor::new();
+    editor.set_text("A");
+    editor.move_cursor_to(1);
+    editor.insert_text("B");
+    assert_eq!(editor.rope.to_string(), "AB");
+
+    assert!(editor.undo());
+    assert_eq!(editor.rope.to_string(), "A");
+
+    assert!(editor.redo());
+    assert_eq!(editor.rope.to_string(), "AB");
+}
+
+#[test]
+fn editor_undo_multiple_steps() {
+    let mut editor = Editor::new();
+    editor.set_text("");
+    editor.insert_text("a");
+    editor.insert_text("b");
+    editor.insert_text("c");
+    assert_eq!(editor.rope.to_string(), "abc");
+
+    assert!(editor.undo());
+    assert!(editor.undo());
+    assert_eq!(editor.rope.to_string(), "a");
+
+    assert!(editor.redo());
+    assert!(editor.redo());
+    assert_eq!(editor.rope.to_string(), "abc");
+}
+
+#[test]
+fn editor_undo_without_history_returns_false() {
+    let mut editor = Editor::new();
+    assert!(!editor.undo());
+    assert!(!editor.redo());
+}
+
+#[test]
+fn editor_new_edit_clears_redo_stack() {
+    let mut editor = Editor::new();
+    editor.set_text("a");
+    editor.move_cursor_to(1);
+    editor.insert_text("b"); // "ab"
+    editor.undo(); // 回到 "a"，光标恢复到插入前的位置 1
+    editor.insert_text("z"); // 在"a"后面插入 → "az"
+    assert!(!editor.redo());
+    assert_eq!(editor.rope.to_string(), "az");
+}
+
+#[test]
+fn editor_set_text_resets_history() {
+    let mut editor = Editor::new();
+    editor.insert_text("abc");
+    editor.set_text("new");
+    assert!(!editor.undo());
+    assert_eq!(editor.rope.to_string(), "new");
+}
+
+// ── Editor：查找 ───────────────────────────────────────────────
+
+#[test]
+fn editor_find_and_cycle_through_results() {
+    let mut editor = Editor::new();
+    editor.set_text("a a a");
+    let hits = editor.find("a");
+    assert_eq!(hits.len(), 3);
+    assert_eq!(hits[0].start, 0);
+    assert_eq!(hits[1].start, 2);
+    assert_eq!(hits[2].start, 4);
+
+    assert_eq!(editor.find_next().unwrap().start, 2);
+    assert_eq!(editor.find_next().unwrap().start, 4);
+    assert_eq!(editor.find_next().unwrap().start, 0); // 回绕
+    assert_eq!(editor.find_prev().unwrap().start, 4);
+}
+
+#[test]
+fn editor_find_handles_chinese_query() {
+    let mut editor = Editor::new();
+    editor.set_text("你好世界你好");
+    let hits = editor.find("你好");
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0].line, 0);
+    assert_eq!(hits[0].col, 0);
+}
+
+#[test]
+fn editor_replace_reports_count() {
+    let mut editor = Editor::new();
+    editor.set_text("foo foo");
+    assert_eq!(editor.replace("foo", "bar"), 2);
+    assert_eq!(editor.rope.to_string(), "bar bar");
+}
+
+// ── 字素簇 ─────────────────────────────────────────────────────
+
+#[test]
+fn grapheme_index_counts_zwj_family_as_one_cluster() {
+    let family = "👨‍👩‍👧‍👦";
+    let mut line = Line::from_str(&format!("a{}b", family));
+
+    assert_eq!(line.byte_to_grapheme_index(0), 0);
+    assert_eq!(line.byte_to_grapheme_index(1), 1);
+    // 家庭表情内部任意字节都落在同一个字素簇里
+    assert_eq!(line.byte_to_grapheme_index(5), 1);
+    // 'b' 的起始字节
+    let b_byte = 1 + family.len();
+    assert_eq!(line.byte_to_grapheme_index(b_byte), 2);
+}
+
+#[test]
+fn grapheme_index_handles_combining_marks() {
+    // e + U+0301 组合成一个字素簇
+    let mut line = Line::from_str("e\u{0301}x");
+    assert_eq!(line.byte_to_grapheme_index(0), 0);
+    assert_eq!(line.byte_to_grapheme_index(3), 1); // 'x'
+}
+
+// ── History 上限 ───────────────────────────────────────────────
+
+#[test]
+fn history_respects_capacity() {
+    let mut history = mynova_core::History::with_capacity(2);
+    history.push_state("a".into(), 0);
+    history.push_state("b".into(), 0);
+    history.push_state("c".into(), 0);
+    assert_eq!(history.undo_len(), 2);
+    assert!(history.can_undo());
+}
+
+// ── 中文输入法上屏后的光标 ──────────────────────────────────────
+
+#[test]
+fn editor_ime_commit_advances_char_cursor() {
+    // 模拟 IME 上屏："中文" 走 insert_text 后光标应前进 2 个字符
+    let mut editor = Editor::new();
+    editor.insert_text("中文");
+    editor.insert_text("输入");
+    assert_eq!(editor.cursor.pos, 4);
+    assert_eq!(editor.cursor.col, 4);
+    assert_eq!(editor.rope.to_string(), "中文输入");
+}

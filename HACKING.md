@@ -1,0 +1,278 @@
+# MyNova HACKING.md — 当前实现说明
+
+版本：0.6.0
+定位：**能跑的 wgpu 文本编辑器原型**。不是 IDE，不要按 IDE 的完成度要求它。
+
+阅读时间约 10 分钟。建议对照 `crates/` 目录一起看。
+
+---
+
+## 1. 一句话架构
+
+```
+winit WindowEvent ──> GuiApp::handle_key_event / on_ime
+                         │
+                         ▼
+                    mynova_core::Editor
+             （字符索引、撤销历史、查找替换）
+                         │
+                         ▼
+              Renderer::render(text, 首行)
+        （fontdue 光栅化 → 1024² 字形图集 → 顶点 → wgpu 管线）
+```
+
+没有 Tokio 运行时，没有 LSP，没有后台任务。主线程做所有事。
+
+## 2. Crate 状态（诚实版）
+
+| crate | 状态 |
+|---|---|
+| `mynova-core` | ✅ Rope / Editor / Selection / History / Search，40 个测试 |
+| `mynova-gpu` | ✅ wgpu 22 文本渲染（surface、管线、图集） |
+| `mynova-editor` | ✅ `core::Editor` 的薄封装，9 个测试 |
+| `mynova-app` | ✅ winit 0.30 事件循环、按键/IME、文件打开保存、Python 词法着色、查找栏 |
+| `mynova-lsp` | ⬜ 占位（`LspClient` / `LspGuardian` 空类型） |
+| `mynova-debug` | ⬜ 占位 |
+| `mynova-notebook` | ⬜ 占位 |
+| `mynova-remote` | ⬜ 占位（`SshSession::connect()` 直接返回错误） |
+| `mynova-wasm` | ⬜ 占位 |
+| `mynova-terminal` | ⬜ 占位 |
+
+"占位"= 只有类型骨架、不干活。不要把它们写进 README 的"已实现"。
+
+## 3. 必须记住的约定
+
+### 3.1 位置一律是字符下标
+
+`Rope`、`Editor.cursor.pos`、`Selection.start/end`、`SearchResult.start/end`
+都是**字符**下标。`Rope` 内部的 `String` 是 UTF-8，只在 `byte_index()` 做换算。
+
+```rust
+rope.len()            // 字符数，不是字节数
+rope.insert(2, "X")   // 在第 2 个字符后插入
+rope.slice(1, 3)      // 第 1..3 个字符
+```
+
+把 `str::len()` 当成字符数是历史 bug 的源头：中文文本上光标会错位、
+删除会 panic。
+
+### 3.2 颜色要转线性
+
+`Renderer` 里 `wgpu::Color` 和顶点颜色都是**线性空间**的值。
+表面格式是 `*Srgb` 时如果直接送 sRGB 分量，深色背景会变成浅灰
+（36 → 105）。用 `srgb_to_linear()` / `channel()` 转换，`clear_color()`
+已经处理好了。
+
+### 3.3 渲染走 `Frame`，不要直接画文本
+
+`Renderer::render(&Frame)` 接收一整帧：可见行（每行带行号、起始字符、着色片段）、
+选区范围、光标位置、状态栏文本。排版（行号槽宽度、行高、字宽、矩形的裁剪坐标）
+都在渲染器里。`GuiApp::render()` 只负责组装 `Frame`。
+
+- 选中/光标/行高亮/状态栏/顶栏/查找命中都是矩形：用图集左上角 2×2 的白色像素采样
+  （`white_uv`），和文字共用同一条管线，没有第二条 render pass。
+- `Frame.selection`、`Frame.cursor`、`Frame.matches` 都是**文档字符下标**，不是屏幕坐标。
+- `GuiApp::ensure_cursor_visible()` 负责同步 `editor.scroll_offset`，
+  不要让渲染器去改编辑器状态。
+
+### 3.4 IME 与自动化测试
+
+Windows 开着 IME 时，普通按键会被 IME 吃掉，winit 只报
+`Key::Named(NamedKey::Process)`。所以：
+
+- 真实用户场景：保留 `set_ime_allowed(true)`，靠 `Ime::Commit` 上屏。
+- 自动化按键：启动时设 `MYNOVA_IME=0`，才能收到 `Key::Character`。
+- 排查：`MYNOVA_DEBUG_KEYS=1` 打印每个按键事件。
+
+### 3.5 窗口尺寸与高分屏
+
+Windows 125% 缩放下，逻辑尺寸会被放大 1.25 倍。窗口开得太大时，
+底部状态栏会掉到屏幕外（看起来像"没画状态栏"）。处理方式：
+
+- `preferred_window_size()` 按主显示器逻辑尺寸取 85% × 72%，
+  并固定在 (60, 30) 附近；最小 640×400。
+- 自动化/截图：`MYNOVA_WINDOW=900x600` 直接指定逻辑尺寸。
+- 调试：`MYNOVA_DEBUG_RENDER=1` 打印 surface 尺寸与状态栏 y 坐标。
+
+### 3.6 语法高亮与查找栏
+
+- 词法着色在 `mynova-app/src/syntax.rs`：纯函数 `highlight_python(line)`，
+  不依赖 GUI，11 个单元测试。**不变量**：所有 token 文本按顺序拼起来等于原行；
+  加新 token 类型时必须保持这个性质。
+- 只做行级：`"""` 跨行字符串每行重新开始判断。要修的话需要把
+  "进入/退出三引号"的状态缓存按行存起来，别在渲染循环里做。
+- 颜色表在 `GuiApp::syntax_color()`；暗色/亮色两套，跟随 Ctrl+T。
+- 查找栏的键盘分流在 `handle_key_event()` 开头：查找模式下字符进 `find_query`，
+  Backspace 删查询、Enter/Shift+Enter 跳转、Esc 退出。**不要**让这些键落到正文。
+- `Editor::move_cursor_to()` 会折叠选区；只有 `move_cursor_with_selection()`
+  才保留锚点。之前这里没折叠，导致"查找选中后按 End 再输入"会替换掉命中文本。
+
+### 3.7 多标签页的槽位不变量
+
+`GuiApp.tabs: Vec<TabState>` 是唯一文档列表，`GuiApp.editor` 是**活动文档**的
+编辑器实例。不变量：
+
+- `tabs[active].editor == None`（活动文档的 Editor 在 `GuiApp.editor`）；
+- 其他槽位必须是 `Some(editor)`。
+
+切换标签时 `stash_active()` 把当前 Editor 整体移进槽位、再从目标槽位 `take()`
+出来，所以撤销历史、光标、滚动位置都随文档走。**不要**为了省事复制 `Editor`
+或重建 `Editor::new()` 来切换——那会默默清空撤销栈。
+
+标签固定宽度 `TAB_WIDTH`，渲染与鼠标命中共用常量；窗口太窄时没画出来的标签
+不响应点击。`Ctrl+W` 关闭活动标签，只剩一个时重置为空白文档。
+
+`open_path()` 会先去重：路径已在某个标签里就切过去，不重复打开。
+否则从文件树/项目搜索反复点同一个文件会开出一堆同名标签。
+
+### 3.8 文件树与项目搜索
+
+- `mynova-app/src/explorer.rs` 是纯文件系统层，不依赖 GUI，8 个单元测试。
+- `scan_tree()` 按 `expanded: HashSet<PathBuf>` 决定是否下钻，返回**扁平可见行**；
+  排序是"目录优先、再按名字小写"。跳过隐藏文件与 `.git/target/node_modules/...`。
+- `search_project()` 只读常见文本扩展名、单文件上限 2MB、最多 200 条命中；
+  返回的 `col` 是**字符下标**（不是字节），`open_search_hit()` 直接拿它算光标。
+- 侧栏布局常量 `SIDEBAR_WIDTH / SIDEBAR_ROWS_TOP / TREE_ROW_HEIGHT` 由渲染器导出，
+  鼠标命中和绘制共用同一套，改一个地方即可。
+- 侧栏打开时编辑区整体右移（`gutter_x = sidebar_w`），行号/选区/光标都跟着偏移。
+
+### 3.9 运行面板
+
+- `mynova-app/src/runner.rs` 是纯进程层，5 个单测（stdout/stderr/退出码/启动失败/后台完成）。
+- GUI 用 F5 调 `run_current_file()`：后台线程跑 `run_capture`，结果写进
+  `Arc<Mutex<Vec<OutputLine>>>`，`Arc<AtomicBool>` 标记完成。
+- 运行期间 `about_to_wait` 用 `ControlFlow::WaitUntil(160ms)` 轮询重绘，
+  结束后回到 `Wait`；**不要**用 `Poll`，那样空转会烧 CPU。
+- 面板可见时 `visible_lines_with(true)` 会少算 `PANEL_HEIGHT`，
+  `ensure_cursor_visible` 也走同一个函数。
+- Windows 下 Python 管道输出默认是 GBK；`run_capture` 注入
+  `PYTHONIOENCODING=utf-8` 与 `PYTHONUTF8=1`，否则中文输出全是方框。
+- 输出最多保留 2000 行（超出丢最旧的），面板只显示最后若干行。
+
+### 3.10 LSP 客户端
+
+- `mynova-app/src/lsp.rs`：JSON-RPC 分帧（`Content-Length` 头）、请求/响应按 id 关联、
+  `publishDiagnostics` 通知、`textDocument/definition`。不依赖 tokio。
+- 启动顺序：`MYNOVA_LSP` → `pyright-langserver --stdio` → `pylsp` → `python -m pylsp`。
+  第一次可用的胜出；后台线程做 initialize，主线程通过 `Receiver` 收结果。
+- 位置编码：LSP 的列是 **UTF-16 code unit**，编辑器列是字符；`chars_to_utf16` /
+  `utf16_to_chars` 做转换（emoji 占 2 个 unit）。发送/接收位置都必须过这层。
+- 文档同步：`didOpen` 在切换文件时发一次，之后 render 时比较全文，变化才发
+  `didChange`（全量）。版本号自增。
+- 诊断到达时没有 winit 事件；`LspState.awaiting_diagnostics` 让 `about_to_wait`
+  用 `WaitUntil(160ms)` 有界轮询，诊断版本变化后停止。
+- 诊断面板（F8）只显示当前文件；正文不画波浪线。
+- `tools/mock_lsp.py` 是协议验证用的假服务端，**不要**把它当功能实现。
+
+### 3.11 补全弹层
+
+- Ctrl+Space → 后台线程发 `textDocument/completion`，结果经 `Receiver` 回主线程；
+  `about_to_wait` 在 `completion_pending()` 时轮询重绘。
+- 弹层位置由 `Renderer::caret_point(line_text, col, row_in_view, total, sidebar)`
+  计算（与正文排版共用同一套 gutter/字体度量），所以侧栏/行号变化时不会漂移。
+- 弹层绘制在 `Frame.completion`，行高 20、最多 10 行；超出底部会向上翻。
+- Enter/Tab 接受：先向前吃掉标识符片段（字母/数字/下划线），用选区替换后插入
+  `insertText`；Esc 关闭；继续打字则关闭弹层并正常输入。
+- 限制：没有前缀过滤、签名/文档、参数占位；服务端返回空列表时状态栏提示。
+
+### 3.12 终端命令面板
+
+- F6 聚焦/退出；聚焦时字符进 `terminal.input`，Enter 用 `runner::shell_command`
+  （Windows `cmd /C`，Unix `sh -c`）执行，输出进 `terminal.history`，结果复用底部面板。
+- 每条命令是独立进程：`cd`、环境变量不会跨命令保留。这不是 PTY 终端。
+- 空格键在 winit 里是 `Key::Named(NamedKey::Space)`，不是 `Character(" ")`。
+  所有输入模式（编辑器、查找、项目搜索、终端、补全关闭）都要单独处理，
+  否则空格会被静默吞掉——这个 bug 在终端测试 `echo terminal-ok` 时暴露过。
+- `terminal_running()` 参与 `about_to_wait` 轮询，命令结束后面板标题自动去掉"运行中"。
+
+### 3.13 鼠标命中测试
+
+- 屏幕坐标 → 文档字符下标在 `GuiApp::editor_hit()`：
+  1. 扣掉顶栏/状态栏/底部面板得到正文区；
+  2. `row = (y - TOP_BAR_HEIGHT) / body_line_height()`，加上 `scroll_offset`；
+  3. 用 `Renderer::text_origin_x()` 得到文本起点，逐字符累加 `char_advance()`，
+     落在字符左半边算该字符之前（`column_at_x`，有 2 个单测）。
+- 按下：定位光标、记 `mouse_anchor`、`mouse_dragging = true`；
+  移动：`move_cursor_to(pos)` 后把 `selection` 设成 anchor..pos；
+  抬起：清 anchor。
+- 滚轮：`3 行/格`，`scroll_offset` 夹在 `0..total-visible`，不移动光标。
+- 面板/侧栏/标签的命中与正文共用渲染器导出的常量，改布局只改一处。
+
+## 4. 构建 / 运行 / 测试
+
+```bash
+cargo build --release --bin mynova-app
+cargo run  --release --bin mynova-app -- README.md
+cargo run  --release --bin mynova-app -- a.py b.txt   # 多标签打开
+cargo run  --release --bin mynova-app -- src/         # 打开文件夹（文件树）
+cargo test --workspace
+```
+
+Windows 需要 MSVC 工具链；Linux 需要 x11/wayland 开发包。
+字体找不到时程序会报错退出（优先 `C:\Windows\Fonts\simhei.ttf`）。
+
+## 5. 测试规矩
+
+- 测试是可执行的行为契约，不是装饰。**禁止** `assert!(true)`、
+  `assert_eq!(1, 1)` 这类永远通过的"防护测试"。
+- 每个新行为至少一条测试；中文/Emoji 是必测项。
+- 测试位置：
+  - `crates/mynova-core/tests/core_tests.rs`（41 条：字符索引/行列/行操作/撤销/查找）
+  - `crates/mynova-editor/tests/editor_tests.rs`（9 条：视图层委托）
+  - `crates/mynova-app/src/syntax.rs` 的 `#[cfg(test)] mod tests`（11 条：词法着色）
+  - `crates/mynova-app/src/explorer.rs` 的 `#[cfg(test)] mod tests`（8 条：文件树/搜索）
+  - `crates/mynova-app/src/runner.rs` 的 `#[cfg(test)] mod tests`（6 条：进程输出/退出码/shell 包装）
+  - `crates/mynova-app/src/lsp.rs` 的 `#[cfg(test)] mod tests`（6 条：URI/UTF-16/分帧/诊断/补全解析）
+  - `crates/mynova-app/src/gui.rs` 的 `#[cfg(test)] mod tests`（2 条：鼠标列命中）
+- 测试失败先怀疑实现，再怀疑测试期望（本次修复中确实有 3 条测试期望写错）。
+
+## 6. 已知坑
+
+| 现象 | 原因 / 处理 |
+|---|---|
+| 启动即退出，提示找不到字体 | 系统缺 simhei/msyh/consola，放字体到 `fonts/` 或装字体 |
+| 背景发白、字发灰 | 颜色没转线性，见 3.2 |
+| 中文输入无反应 | 检查 `set_ime_allowed`；自动化测试记得 `MYNOVA_IME=0` |
+| 长文件只显示第一屏 | `Frame.lines` 没按 `scroll_offset` 截取，或没调 `ensure_cursor_visible` |
+| 看不到状态栏 | 窗口超出屏幕（高分屏），见 3.5；用 `MYNOVA_WINDOW` 调小 |
+| 查找选中后输入会替换命中文本 | `move_cursor_to()` 没折叠选区，见 3.6；已修 |
+| 切换标签后撤销历史没了 | 用了 `Editor::new()` 而不是整体搬移，见 3.7 |
+| 点同一个文件开出多个同名标签 | `open_path()` 的路径去重分支被绕过，见 3.7/3.8 |
+| 三引号跨行字符串只亮第一行 | 行级词法器的已知限制，见 3.6 |
+| 运行面板里中文变方框 | Python 管道输出是 GBK；见 3.9，`PYTHONIOENCODING` 已注入 |
+| F5 后界面不刷新 | 忘了在 `about_to_wait` 里用 `WaitUntil` 轮询，见 3.9 |
+| LSP 诊断一直显示 0 | 诊断通知不会触发事件，需 `awaiting_diagnostics` 轮询，见 3.10 |
+| Ctrl+Space 弹层不出现 | LSP 还没连上或没在 `about_to_wait` 轮询 `lsp_starting`，见 3.10/3.11 |
+| 终端里空格丢失、命令粘连 | 空格是 `Named(Space)`，见 3.12 |
+| 字形缺字 | 图集 1024² 满；目前策略是跳过不画（不 panic），后续做 LRU 淘汰 |
+| `cargo` 报 `invalid type: sequence` | `Cargo.toml` 的 `default-members` 掉进了 `[workspace.dependencies]` |
+
+## 7. 里程碑
+
+已完成：
+
+- **M1 编辑体验**：行号栏、光标准星、选区高亮、当前行高亮、状态栏（行/列/字符数/临时提示）。
+- **M2 Python 语法高亮 + 查找栏**：11 个词法单测；顶栏显示路径/语言或查询进度；
+  全部命中淡黄底、当前命中蓝色选区，Enter/Shift+Enter 跳转，Esc 退出。
+- **M3a 多标签页**：固定宽度标签条、点击/Ctrl+Tab 切换、Ctrl+W 关闭、
+  修改标记 `*`、每个标签独立撤销历史（槽位搬移，不重建）。
+- **M3b 文件树**：打开文件夹（CLI 传目录或 Ctrl+Shift+O）、目录展开/折叠、
+  点击文件开标签；跳过 `.git/target/node_modules/...`；8 个 explorer 单测。
+- **M3c 项目搜索**：Ctrl+Shift+F 在侧栏输入，跨文件逐行匹配；
+  结果点击/Enter 打开文件并跳到命中行（列号是字符下标）；已有标签不重复开。
+- **M4a 运行**：F5 运行当前 Python 文件，底部面板显示 stdout/stderr/退出码；
+  Ctrl+` 开关面板；5 个 runner 单测 + 端到端截图（中文输出、stderr 着色、退出码 3）。
+- **M4b LSP（诊断 + 定义跳转）**：自研 JSON-RPC over stdio；URI/UTF-16 转换；
+  F8 诊断面板、F12 定义跳转；5 个协议单测 + 用 `tools/mock_lsp.py` 做的端到端截图。
+- **M4b-2 LSP 补全**：Ctrl+Space 弹层，光标定位用 `caret_point`，Enter/Tab 替换
+  标识符前缀后插入；已用 mock 服务端截图 + 保存文件验证。
+- **M4c 终端命令面板**：F6 聚焦、Enter 执行 shell、输出复用底部面板；
+  端到端 `echo terminal-ok` + 编辑器空格回归（`a b` 落盘）。
+
+M1–M4 的交付项均已实现并有构建/测试/截图或磁盘证据。后续增强（非本轮目标）：
+
+1. 真正的 PTY 终端（ANSI、交互式程序、`cd` 保持）。
+2. 排版缓存与图集 LRU；长行横向滚动；侧栏拖宽。
+3. 真实 pyright 的端到端联调（当前 mock 服务端验证协议）。
+
+任何一项动工前，先写预期行为（测试），再写实现；渲染类改动必须附截图。

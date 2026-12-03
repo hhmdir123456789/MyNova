@@ -1,0 +1,44 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/mynova-core",
+    "crates/mynova-gpu",
+    "crates/mynova-editor",
+    "crates/mynova-lsp",
+    "crates/mynova-debug",
+    "crates/mynova-notebook",
+    "crates/mynova-remote",
+    "crates/mynova-wasm",
+    "crates/mynova-terminal",
+    "crates/mynova-app",
+]
+default-members = ["crates/mynova-app"]
+
+[workspace.package]
+version = "0.6.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+anyhow = "1.0"
+thiserror = "1.0"
+tracing = "0.1"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1", features = ["full"] }
+jsonrpc-lite = "0.7"
+wasmtime = "24.0"
+wit-bindgen = "0.30"
+
+# 图形
+wgpu = "22.0"
+winit = "0.30"
+fontdue = "0.7"
+bytemuck = { version = "1.0", features = ["derive"] }
+pollster = "1.0"
+rfd = "0.17"
+
+# 文本
+unicode-segmentation = "1.12"
+compact_str = "0.8"
+async-trait = "0.1"

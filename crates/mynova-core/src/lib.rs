@@ -1,0 +1,307 @@
+//! 编辑器核心库
+//!
+//! 位置约定：`Rope`、`Editor.cursor.pos`、`Selection`、`SearchResult`
+//! 全部使用**字符下标**。GUI 层不要再用字节长度去推断字符位置。
+
+mod rope;
+mod cursor;
+mod selection;
+mod search;
+mod history;
+pub mod grapheme;
+
+pub use rope::Rope;
+pub use rope::SearchResult;
+pub use cursor::Cursor;
+pub use selection::Selection;
+pub use search::Search;
+pub use history::History;
+pub use history::HistoryState;
+
+#[derive(Clone)]
+pub struct Theme {
+    pub bg: [u8; 3],
+    pub fg: [u8; 3],
+    pub cursor: [u8; 3],
+    pub selection: [u8; 3],
+    pub line_highlight: [u8; 3],
+    pub gutter_bg: [u8; 3],
+    pub status_bg: [u8; 3],
+    pub status_fg: [u8; 3],
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self {
+            bg: [36, 36, 36],
+            fg: [220, 220, 220],
+            cursor: [255, 255, 255],
+            selection: [60, 80, 120],
+            line_highlight: [50, 50, 50],
+            gutter_bg: [28, 28, 28],
+            status_bg: [60, 60, 60],
+            status_fg: [200, 200, 200],
+        }
+    }
+}
+
+pub struct Editor {
+    pub rope: Rope,
+    pub cursor: Cursor,
+    pub selection: Selection,
+    pub search: Search,
+    pub history: History,
+    pub file_path: Option<std::path::PathBuf>,
+    pub file_name: String,
+    pub scroll_offset: usize,
+    pub is_find_mode: bool,
+    pub find_query: String,
+    pub find_results: Vec<SearchResult>,
+    pub current_find_index: usize,
+}
+
+impl Editor {
+    pub fn new() -> Self {
+        Self {
+            rope: Rope::new(),
+            cursor: Cursor::new(0),
+            selection: Selection::new(),
+            search: Search::new(),
+            history: History::new(),
+            file_path: None,
+            file_name: String::from("未命名"),
+            scroll_offset: 0,
+            is_find_mode: false,
+            find_query: String::new(),
+            find_results: Vec::new(),
+            current_find_index: 0,
+        }
+    }
+
+    pub fn set_text(&mut self, text: &str) {
+        self.rope = Rope::from_str(text);
+        self.cursor = Cursor::new(0);
+        self.selection = Selection::new();
+        self.history.clear();
+        self.scroll_offset = 0;
+        self.find_results.clear();
+        self.current_find_index = 0;
+    }
+
+    pub fn insert_text(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        self.history
+            .push_state(self.rope.to_string(), self.cursor.pos);
+        if !self.selection.is_empty() {
+            let (start, end) = self.selection.get_range();
+            self.rope.remove(start, end - start);
+            self.cursor.pos = start;
+            self.selection.clear();
+        }
+        self.rope.insert(self.cursor.pos, text);
+        self.cursor.pos += text.chars().count();
+        self.update_line_col();
+        self.selection.clear();
+    }
+
+    pub fn delete_backward(&mut self) {
+        if !self.selection.is_empty() {
+            self.delete_selection();
+            return;
+        }
+        if self.cursor.pos > 0 {
+            self.history
+                .push_state(self.rope.to_string(), self.cursor.pos);
+            self.rope.remove(self.cursor.pos - 1, 1);
+            self.cursor.pos -= 1;
+            self.update_line_col();
+        }
+    }
+
+    pub fn delete_forward(&mut self) {
+        if !self.selection.is_empty() {
+            self.delete_selection();
+            return;
+        }
+        if self.cursor.pos < self.rope.len() {
+            self.history
+                .push_state(self.rope.to_string(), self.cursor.pos);
+            self.rope.remove(self.cursor.pos, 1);
+            self.update_line_col();
+        }
+    }
+
+    pub fn delete_selection(&mut self) {
+        if self.selection.is_empty() {
+            return;
+        }
+        self.history
+            .push_state(self.rope.to_string(), self.cursor.pos);
+        let (start, end) = self.selection.get_range();
+        self.rope.remove(start, end - start);
+        self.cursor.pos = start;
+        self.selection.clear();
+        self.update_line_col();
+    }
+
+    /// 删除当前整行（含行尾换行；末行则连同上一行的换行一起删）。
+    pub fn delete_line(&mut self) {
+        self.history
+            .push_state(self.rope.to_string(), self.cursor.pos);
+        let start = self.rope.line_start(self.cursor.pos);
+        let end = self.rope.line_end(self.cursor.pos);
+        if end < self.rope.len() {
+            // 行尾有 '\n'：删 [start, end] 共 end-start+1 个字符
+            self.rope.remove(start, end - start + 1);
+            self.cursor.pos = start;
+        } else if start > 0 {
+            // 末行没有 '\n'：连同上一行的 '\n' 一起删
+            self.rope.remove(start - 1, end - start + 1);
+            self.cursor.pos = start - 1;
+        } else {
+            self.rope.remove(start, end - start);
+            self.cursor.pos = 0;
+        }
+        self.cursor.pos = self.cursor.pos.min(self.rope.len());
+        self.update_line_col();
+    }
+
+    pub fn indent(&mut self) {
+        self.insert_text("    ");
+    }
+
+    pub fn move_cursor_to(&mut self, pos: usize) {
+        let pos = pos.min(self.rope.len());
+        self.cursor.pos = pos;
+        self.update_line_col();
+        // 不按 Shift 的移动一律折叠选区；否则选区会"粘"在旧位置，
+        // 下一次输入会意外替换掉被选中的文本。
+        self.selection.start = pos;
+        self.selection.end = pos;
+    }
+
+    /// Shift+方向键：保留选择锚点（锚点 = 选择起点）。
+    pub fn move_cursor_with_selection(&mut self, pos: usize) {
+        let pos = pos.min(self.rope.len());
+        let anchor = if self.selection.is_empty() {
+            self.cursor.pos
+        } else {
+            self.selection.start
+        };
+        self.selection.start = anchor;
+        self.selection.end = pos;
+        self.cursor.pos = pos;
+        self.update_line_col();
+    }
+
+    pub fn select_all(&mut self) {
+        self.selection.start = 0;
+        self.selection.end = self.rope.len();
+        self.cursor.pos = self.rope.len();
+        self.update_line_col();
+    }
+
+    pub fn get_selected_text(&self) -> String {
+        if self.selection.is_empty() {
+            String::new()
+        } else {
+            let (start, end) = self.selection.get_range();
+            self.rope.slice(start, end)
+        }
+    }
+
+    pub fn current_line_text(&self) -> String {
+        let start = self.rope.line_start(self.cursor.pos);
+        let end = self.rope.line_end(self.cursor.pos);
+        self.rope.slice(start, end)
+    }
+
+    pub fn scroll_to_cursor(&mut self) {
+        let line = self.cursor.line;
+        if line > self.scroll_offset + 20 {
+            self.scroll_offset = line - 10;
+        } else if line < self.scroll_offset {
+            self.scroll_offset = line.saturating_sub(5);
+        }
+    }
+
+    fn update_line_col(&mut self) {
+        self.cursor.line = self.rope.line_at_pos(self.cursor.pos);
+        self.cursor.col = self.rope.col_at_pos(self.cursor.pos);
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let current = HistoryState {
+            text: self.rope.to_string(),
+            cursor_pos: self.cursor.pos,
+        };
+        if let Some(state) = self.history.undo(current) {
+            self.rope = Rope::from_str(&state.text);
+            self.cursor.pos = state.cursor_pos.min(self.rope.len());
+            self.update_line_col();
+            self.selection.clear();
+            return true;
+        }
+        false
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let current = HistoryState {
+            text: self.rope.to_string(),
+            cursor_pos: self.cursor.pos,
+        };
+        if let Some(state) = self.history.redo(current) {
+            self.rope = Rope::from_str(&state.text);
+            self.cursor.pos = state.cursor_pos.min(self.rope.len());
+            self.update_line_col();
+            self.selection.clear();
+            return true;
+        }
+        false
+    }
+
+    pub fn find(&mut self, query: &str) -> Vec<SearchResult> {
+        self.find_query = query.to_string();
+        self.find_results = self.search.search(self.rope.as_str(), query);
+        self.current_find_index = 0;
+        self.find_results.clone()
+    }
+
+    pub fn find_next(&mut self) -> Option<SearchResult> {
+        if self.find_results.is_empty() {
+            return None;
+        }
+        self.current_find_index = (self.current_find_index + 1) % self.find_results.len();
+        Some(self.find_results[self.current_find_index].clone())
+    }
+
+    pub fn find_prev(&mut self) -> Option<SearchResult> {
+        if self.find_results.is_empty() {
+            return None;
+        }
+        self.current_find_index = if self.current_find_index == 0 {
+            self.find_results.len() - 1
+        } else {
+            self.current_find_index - 1
+        };
+        Some(self.find_results[self.current_find_index].clone())
+    }
+
+    pub fn replace(&mut self, query: &str, replacement: &str) -> usize {
+        self.history
+            .push_state(self.rope.to_string(), self.cursor.pos);
+        let count = self.rope.replace_all(query, replacement);
+        self.cursor.pos = self.cursor.pos.min(self.rope.len());
+        self.update_line_col();
+        self.selection.clear();
+        count
+    }
+}
+
+impl Default for Editor {
+    fn default() -> Self {
+        Self::new()
+    }
+}

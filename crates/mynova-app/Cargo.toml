@@ -1,0 +1,17 @@
+[package]
+name = "mynova-app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "mynova-app"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+winit.workspace = true
+rfd.workspace = true
+pollster.workspace = true
+serde_json.workspace = true
+mynova-core = { path = "../mynova-core" }
+mynova-gpu = { path = "../mynova-gpu" }
