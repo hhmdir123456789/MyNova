@@ -97,7 +97,8 @@ pub struct CompletionState {
     pub selected: usize,
 }
 
-pub struct LspState {    pub status: String,
+pub struct LspState {
+    pub status: String,
     pub client: Option<Arc<LspClient>>,
     pub receiver: Option<Receiver<Result<Arc<LspClient>, String>>>,
     pub last_opened: Option<PathBuf>,
@@ -105,6 +106,7 @@ pub struct LspState {    pub status: String,
     pub show_diagnostics: bool,
     pub last_diag_version: i64,
     pub awaiting_diagnostics: bool,
+    pub root: Option<PathBuf>,
 }
 
 impl LspState {
@@ -113,12 +115,13 @@ impl LspState {
         Self {
             status: "LSP 启动中…".to_string(),
             client: None,
-            receiver: Some(lsp::start_default(root)),
+            receiver: Some(lsp::start_default(root.clone())),
             last_opened: None,
             last_synced: String::new(),
             show_diagnostics: false,
             last_diag_version: 0,
             awaiting_diagnostics: false,
+            root: Some(root),
         }
     }
 }
@@ -2332,9 +2335,16 @@ impl GuiApp {
         if let Some(client) = self.lsp.client.clone() {
             if !client.is_alive() {
                 self.lsp.client = None;
-                self.lsp.status = "LSP 已退出".to_string();
                 self.lsp.awaiting_diagnostics = false;
-                self.show_status("LSP 服务端已退出（重新打开文件可重连）");
+                if let Some(root) = self.lsp.root.clone() {
+                    self.lsp.receiver = Some(crate::lsp::start_default(root));
+                    self.lsp.status = "LSP 重启中".to_string();
+                    self.show_status("LSP 服务端已退出，正在自动重启");
+                } else {
+                    self.lsp.status = "LSP 已退出".to_string();
+                    self.show_status("LSP 服务端已退出");
+                }
+                return;
             }
         }
         if let Some(receiver) = self.lsp.receiver.take() {
