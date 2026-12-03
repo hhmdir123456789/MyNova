@@ -207,6 +207,8 @@ pub struct GuiApp {
     pub goto_line: Option<String>,
     pub find_case_sensitive: bool,
     pub find_whole_word: bool,
+    pub last_watch: std::time::Instant,
+    pub external_note: String,
 }
 
 impl GuiApp {
@@ -262,6 +264,8 @@ impl GuiApp {
             goto_line: None,
             find_case_sensitive: true,
             find_whole_word: false,
+            last_watch: std::time::Instant::now(),
+            external_note: String::new(),
         }
     }
 
@@ -914,13 +918,50 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
-    pub fn set_selfcheck(&mut self, ok: bool, distro: &str) {
-        self.status_suffix = if ok {
+    pub fn set_selfcheck(&mut self, ok: bool, distro: &str) {        self.status_suffix = if ok {
             format!("WSL {distro} 可用")
         } else {
             format!("WSL {distro} 不可用（top 需导入）")
         };
         self.window.request_redraw();
+    }
+
+    /// 2 秒轮询一次打开中的文件，检测外部修改（保存冲突仍由 mtime 拒绝兜底）。
+    fn poll_external_changes(&mut self) {
+        if self.last_watch.elapsed() < std::time::Duration::from_secs(2) {
+            return;
+        }
+        self.last_watch = std::time::Instant::now();
+        let check = |editor: &Editor| {
+            editor
+                .file_path
+                .as_ref()
+                .zip(editor.disk_modified)
+                .and_then(|(path, expected)| {
+                    if external_change(path, expected) {
+                        Some(path.display().to_string())
+                    } else {
+                        None
+                    }
+                })
+        };
+        let mut changed = check(&self.editor);
+        if changed.is_none() {
+            for (index, tab) in self.tabs.iter().enumerate() {
+                if index == self.active {
+                    continue;
+                }
+                if let Some(editor) = &tab.editor {
+                    if let Some(path) = check(editor) {
+                        changed = Some(path);
+                        break;
+                    }
+                }
+            }
+        }
+        self.external_note = changed
+            .map(|path| format!("外部已修改: {path}"))
+            .unwrap_or_default();
     }
 
     /// 跨显示器/缩放变化：重建 surface 配置并按新尺寸重新布局。
@@ -2369,6 +2410,7 @@ impl GuiApp {
     // ── LSP ─────────────────────────────────────────────────────
 
     fn poll_lsp(&mut self) {
+        self.poll_external_changes();
         if let Some(client) = self.lsp.client.clone() {
             if !client.is_alive() {
                 self.lsp.client = None;
@@ -2771,6 +2813,11 @@ impl GuiApp {
             status
         } else {
             format!("{status}    输入: {}", self.preedit)
+        };
+        let status = if self.external_note.is_empty() {
+            status
+        } else {
+            format!("{status}    |    {}", self.external_note)
         };
 
         let sidebar_view = if self.sidebar.visible {
@@ -3345,7 +3392,14 @@ fn matching_brackets(text: &str, pos: usize) -> Option<(usize, usize)> {
     None
 }
 
-/// 解析跳行输入：1-based，越界夹到最后一行；0/空/非数字无效。
+/// 文件磁盘 mtime 是否与打开时记录的不一致。
+fn external_change(path: &std::path::Path, expected: std::time::SystemTime) -> bool {
+    std::fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .map(|modified| modified != expected)
+        .unwrap_or(false)
+}
+
 fn parse_goto_line(input: &str, line_count: usize) -> Option<usize> {
     let number: usize = input.trim().parse().ok()?;
     if number == 0 || line_count == 0 {
@@ -3367,9 +3421,24 @@ fn sidebar_divider_hit(x: f32, sidebar_width: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        clamp_sidebar_width, column_at_x, matching_brackets, parse_goto_line, scroll_for_drag,
-        selection_text, sidebar_divider_hit, word_bounds,
+        clamp_sidebar_width, column_at_x, external_change, matching_brackets, parse_goto_line,
+        scroll_for_drag, selection_text, sidebar_divider_hit, word_bounds,
     };
+
+    #[test]
+    fn external_change_detects_mtime_mismatch() {
+        let dir = std::env::temp_dir().join(format!("mynova-watch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.txt");
+        std::fs::write(&path, "x").unwrap();
+        let mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+        assert!(!external_change(&path, mtime));
+        assert!(external_change(
+            &path,
+            mtime - std::time::Duration::from_secs(5)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn bracket_matching_handles_nesting_and_cursor_sides() {
