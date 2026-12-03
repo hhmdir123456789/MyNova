@@ -364,3 +364,11 @@ M1–M4 的交付项均已实现并有构建/测试/截图或磁盘证据。后�
 3. 代码操作（重命名、格式化）、运行配置、调试器。
 
 任何一项动工前，先写预期行为（测试），再写实现；渲染类改动必须附截图。
+
+### 3.21 P1 收尾实现要点
+
+- 字体：Renderer.fallback，lookup_glyph_index==0 时切 fallback；atlas 溢出全清重建（glyphs.clear + 重置 next_x/y + upload）。
+- 搜索：SearchOptions{case_sensitive,whole_word,regex}；regex 分支字节→字符换算 + 行首表；GUI 防抖/缓存/上限在 update_find/run_find/poll_find。
+- 文件：poll_external_changes 2s 轮询；冲突模态 pply_conflict；侧栏 F2/Delete 走 start_rename/start_delete。
+- 会话：settings.rs 读写 %APPDATA%/MyNova/settings.json（width/height/dark/tabs/recent）。
+- 命令面板：PALETTE_COMMANDS + execute_command；关于框复用 ModalView。
