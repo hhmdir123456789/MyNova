@@ -84,6 +84,22 @@ mod tests {
         let listed = list();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0], path);
+        let metas: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| {
+                entry
+                    .path()
+                    .extension()
+                    .map(|ext| ext == "json")
+                    .unwrap_or(false)
+            })
+            .collect();
+        assert_eq!(metas.len(), 1);
+        let meta: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(metas[0].path()).unwrap()).unwrap();
+        assert_eq!(meta["name"], "a.py");
+        assert!(meta["original"].as_str().unwrap().contains("a.py"));
         std::env::remove_var("MYNOVA_BACKUP_DIR");
         let _ = std::fs::remove_dir_all(&dir);
     }
