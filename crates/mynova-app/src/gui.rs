@@ -10,7 +10,7 @@ use anyhow::Result;
 use mynova_core::{Editor, Theme};
 use mynova_gpu::{menu_label_rects,
     modal_geometry, CompletionView, ContextMenuView, Frame, HScrollbar, LineItem, ModalView,
-    MenuBarView, PanelLine, PanelView, Renderer, SidebarRow, SidebarView, Span, TerminalView, PANEL_HEIGHT, PANEL_LINE_HEIGHT,
+    ActivityBarView, MenuBarView, PanelLine, PanelView, Renderer, SidebarRow, SidebarView, Span, TerminalView, PANEL_HEIGHT, PANEL_LINE_HEIGHT,
     PANEL_TITLE_HEIGHT, SIDEBAR_ROWS_TOP,
     STATUS_BAR_HEIGHT, TAB_START_X, TAB_WIDTH, TOP_BAR_HEIGHT, TREE_ROW_HEIGHT,
 };
@@ -5997,6 +5997,16 @@ impl GuiApp {
             matches,
             cursor: Some(self.editor.cursor.pos),
             extra_selections: self.editor.extra_selections(),
+            activity_bar: Some(ActivityBarView {
+                items: vec![
+                    "☰".to_string(),
+                    "⌕".to_string(),
+                    "▶".to_string(),
+                    "◇".to_string(),
+                    "⚙".to_string(),
+                ],
+                active: Some(0),
+            }),
             menu_bar: Some(MenuBarView {
                 items: MENUS.iter().map(|(name, _)| name.to_string()).collect(),
                 active: self.menu_open,

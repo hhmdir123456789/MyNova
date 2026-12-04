@@ -25,6 +25,8 @@ const PAD_X: f32 = 6.0;
 const GUTTER_PAD: f32 = 10.0;
 const TAB_SPACES: f32 = 4.0;
 const SIDEBAR_W: f32 = 230.0;
+/// 左侧活动栏宽度（IntelliJ 风格）。
+const ACTIVITY_W: f32 = 44.0;
 const SIDEBAR_TITLE_H: f32 = 30.0;
 const TREE_ROW_H: f32 = 22.0;
 const PANEL_H: f32 = 190.0;
@@ -40,6 +42,8 @@ pub const TAB_WIDTH: f32 = TAB_W;
 pub const TAB_START_X: f32 = TAB_X;
 /// 侧栏宽度。
 pub const SIDEBAR_WIDTH: f32 = SIDEBAR_W;
+/// 活动栏宽度。
+pub const ACTIVITY_BAR_WIDTH: f32 = ACTIVITY_W;
 /// 侧栏第一行文件树条目的 y 坐标。
 pub const SIDEBAR_ROWS_TOP: f32 = TOP_H + SIDEBAR_TITLE_H;
 /// 文件树单行高度。
@@ -132,6 +136,11 @@ pub struct CompletionView {
 }
 
 /// 右键上下文菜单。
+pub struct ActivityBarView {
+    pub items: Vec<String>,
+    pub active: Option<usize>,
+}
+
 pub struct MenuBarView {
     pub items: Vec<String>,
     pub active: Option<usize>,
@@ -293,6 +302,7 @@ pub struct Frame {
     pub extra_selections: Vec<(usize, usize)>,
     /// 顶部菜单栏（右侧对齐）
     pub menu_bar: Option<MenuBarView>,
+    pub activity_bar: Option<ActivityBarView>,
 }
 
 pub struct Renderer {
@@ -736,7 +746,7 @@ impl Renderer {
             .unwrap_or(BODY_PX as f32 * 0.3);
         let digits = total_lines.max(1).to_string().len().max(2);
         let gutter_w = GUTTER_PAD * 2.0 + digits as f32 * space;
-        sidebar_width.max(0.0) + gutter_w + PAD_X
+        ACTIVITY_W + sidebar_width.max(0.0) + gutter_w + PAD_X
     }
 
     /// 正文字体下一个字符的步进（用于把鼠标 x 换算成列号）。
@@ -777,7 +787,7 @@ impl Renderer {
         let gutter_w = GUTTER_PAD * 2.0 + digits as f32 * space;
         let sidebar_w = sidebar_width.max(0.0);
         let prefix: String = line_text.chars().take(col).collect();
-        let x = sidebar_w + gutter_w + PAD_X + self.text_width(&prefix, BODY_PX) - scroll_x;
+        let x = ACTIVITY_W + sidebar_w + gutter_w + PAD_X + self.text_width(&prefix, BODY_PX) - scroll_x;
         let line_h = self.line_height(BODY_PX);
         let y = TOP_H + PAD_TOP + row_in_view as f32 * line_h + line_h;
         (x, y)
@@ -805,9 +815,9 @@ impl Renderer {
         } else {
             0.0
         };
-        let gutter_x = sidebar_w;
-        let text_left = sidebar_w + gutter_w + 1.0;
-        let text_x = sidebar_w + gutter_w + PAD_X - frame.scroll_x.max(0.0);
+        let gutter_x = ACTIVITY_W + sidebar_w;
+        let text_left = ACTIVITY_W + sidebar_w + gutter_w + 1.0;
+        let text_x = ACTIVITY_W + sidebar_w + gutter_w + PAD_X - frame.scroll_x.max(0.0);
 
         let mut vertices = Vec::new();
 
@@ -889,10 +899,42 @@ impl Renderer {
             }
         }
 
+        if let Some(bar) = &frame.activity_bar {
+            self.push_rect(
+                0.0,
+                TOP_H,
+                ACTIVITY_W,
+                content_bottom - TOP_H,
+                self.color(frame.top_bar_bg, 1.0),
+                &mut vertices,
+            );
+            for (index, item) in bar.items.iter().enumerate() {
+                let y = TOP_H + 14.0 + index as f32 * 40.0;
+                if bar.active == Some(index) {
+                    self.push_rect(
+                        4.0,
+                        y - 10.0,
+                        ACTIVITY_W - 8.0,
+                        32.0,
+                        self.color(frame.selection_bg, 0.5),
+                        &mut vertices,
+                    );
+                }
+                self.push_text(
+                    item,
+                    14.0,
+                    y + self.ascent(SMALL_PX) / 2.0,
+                    SMALL_PX,
+                    self.color(frame.top_bar_fg, 1.0),
+                    &mut vertices,
+                );
+            }
+        }
+
         // 侧栏（文件树/搜索结果）
         if let Some(sidebar) = &frame.sidebar {
             self.push_rect(
-                0.0,
+                ACTIVITY_W,
                 TOP_H,
                 sidebar_w,
                 content_bottom - TOP_H,
