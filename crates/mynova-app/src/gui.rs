@@ -4616,6 +4616,19 @@ impl GuiApp {
                             } else {
                                 scheme.files.join("; ")
                             };
+                            let recent = self
+                                .sidebar
+                                .root
+                                .as_ref()
+                                .map(|root| {
+                                    crate::run::load_all(root)
+                                        .into_iter()
+                                        .filter(|run| run.scheme_id == scheme.id)
+                                        .take(3)
+                                        .map(|run| format!("{} {}", run.id, run.output))
+                                        .collect::<Vec<_>>()
+                                })
+                                .unwrap_or_default();
                             (
                                 format!("方案详情  {}  Esc 返回列表", scheme.id),
                                 vec![
@@ -4646,6 +4659,17 @@ impl GuiApp {
                                     PanelLine {
                                         text: format!("updated: {}", scheme.updated_at),
                                         color: self.theme.fg,
+                                    },
+                                    PanelLine {
+                                        text: format!(
+                                            "recent runs: {}",
+                                            if recent.is_empty() {
+                                                "（无）".to_string()
+                                            } else {
+                                                recent.join(" | ")
+                                            }
+                                        ),
+                                        color: [90, 200, 120],
                                     },
                                 ],
                             )
