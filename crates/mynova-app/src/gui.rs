@@ -268,6 +268,9 @@ pub struct GuiApp {
     pub git_summary: Option<String>,
     pub git_commit_modal: bool,
     pub git_commit_message: String,
+    pub fold_ranges: Vec<mynova_core::folding::FoldRange>,
+    pub folded: std::collections::HashSet<usize>,
+    pub fold_text_len: usize,
     pub show_schemes: bool,
     pub diff_lines: Option<Vec<PanelLine>>,
     pub diff_disk: Option<String>,
@@ -384,6 +387,9 @@ impl GuiApp {
             git_summary: None,
             git_commit_modal: false,
             git_commit_message: String::new(),
+            fold_ranges: Vec::new(),
+            folded: std::collections::HashSet::new(),
+            fold_text_len: usize::MAX,
             show_schemes: false,
             diff_lines: None,
             diff_disk: None,
@@ -1287,6 +1293,7 @@ impl GuiApp {
             "编辑验收命令" => self.scheme_acceptance_input = Some(String::new()),
             "运行方案验收" => self.run_scheme_acceptance(),
             "重新加载文件" => self.reload_from_disk(),
+            "折叠/展开当前块" => self.toggle_fold_at_cursor(),
             "Git 提交" => {
                 self.git_commit_message.clear();
                 self.git_commit_modal = true;
@@ -2138,7 +2145,8 @@ impl GuiApp {
         }
         let total = self.editor.rope.line_count();
         let row = ((y - TOP_BAR_HEIGHT) / self.renderer.body_line_height()).floor() as usize;
-        let line_index = self.editor.scroll_offset + row;
+        let vis = self.visible_line_indices();
+        let line_index = *vis.get(self.editor.scroll_offset + row)?;
         if line_index >= total {
             return None;
         }
@@ -5010,6 +5018,52 @@ impl GuiApp {
         self.terminal.running
     }
 
+    fn refresh_folds(&mut self) {
+        if self.editor.rope.len() == self.fold_text_len {
+            return;
+        }
+        self.fold_text_len = self.editor.rope.len();
+        self.fold_ranges = mynova_core::folding::python_fold_ranges(&self.editor.rope.to_string());
+        let valid: std::collections::HashSet<usize> =
+            self.fold_ranges.iter().map(|r| r.start_line).collect();
+        self.folded.retain(|line| valid.contains(line));
+    }
+
+    fn visible_line_indices(&self) -> Vec<usize> {
+        let total = self.editor.rope.line_count();
+        (0..total)
+            .filter(|line| {
+                !self.fold_ranges.iter().any(|r| {
+                    self.folded.contains(&r.start_line) && *line > r.start_line && *line <= r.end_line
+                })
+            })
+            .collect()
+    }
+
+    fn toggle_fold_at_cursor(&mut self) {
+        let line = self.editor.cursor.line;
+        let Some(range) = self
+            .fold_ranges
+            .iter()
+            .find(|r| r.start_line <= line && line <= r.end_line)
+            .cloned()
+        else {
+            self.show_status("当前行不在可折叠块内");
+            return;
+        };
+        if self.fold_ranges.iter().all(|r| r.start_line != range.start_line) {
+            return;
+        }
+        if !self.folded.remove(&range.start_line) {
+            self.folded.insert(range.start_line);
+            self.show_status("已折叠");
+        } else {
+            self.show_status("已展开");
+        }
+        self.ensure_cursor_visible();
+        self.window.request_redraw();
+    }
+
     fn visible_lines(&self) -> usize {
         self.renderer.visible_lines_with(self.panel.visible)
     }
@@ -5052,13 +5106,15 @@ impl GuiApp {
         if self.terminal.running && self.terminal.done.load(Ordering::SeqCst) {
             self.terminal.running = false;
         }
-        let visible = self.visible_lines().max(1);
+        self.refresh_folds();
         let total = self.editor.rope.line_count();
-        let first = self.editor.scroll_offset.min(total.saturating_sub(1));
-        let last = (first + visible).min(total);
+        let visible = self.visible_lines().max(1);
+        let vis = self.visible_line_indices();
+        let first = self.editor.scroll_offset.min(vis.len().saturating_sub(1));
+        let last = (first + visible).min(vis.len());
 
         let mut lines = Vec::with_capacity(last.saturating_sub(first));
-        for index in first..last {
+        for &index in &vis[first..last] {
             let start = self.editor.rope.line_start_of(index);
             let end = self.editor.rope.line_end_of(index);
             let text = self.editor.rope.slice(start, end);
@@ -6267,10 +6323,15 @@ impl GuiApp {
     pub fn ensure_cursor_visible(&mut self) {
         let visible = self.visible_lines().max(1);
         let line = self.editor.cursor.line;
-        if line < self.editor.scroll_offset {
-            self.editor.scroll_offset = line;
-        } else if line >= self.editor.scroll_offset + visible {
-            self.editor.scroll_offset = line + 1 - visible;
+        let vis = self.visible_line_indices();
+        let position = vis
+            .iter()
+            .position(|&l| l == line)
+            .unwrap_or_else(|| vis.len().saturating_sub(1));
+        if position < self.editor.scroll_offset {
+            self.editor.scroll_offset = position;
+        } else if position >= self.editor.scroll_offset + visible {
+            self.editor.scroll_offset = position + 1 - visible;
         }
 
         // 横向：光标列超出文本区时滚动
@@ -6521,6 +6582,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "设置",
     "切换右侧面板",
     "Git 提交",
+    "折叠/展开当前块",
     "取消方案验收",
     "切换方案状态",
     "保存并格式化",
@@ -6661,6 +6723,7 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("settings", "设置"),
         ("toggle right panel", "切换右侧面板"),
         ("git commit", "Git 提交"),
+        ("fold toggle", "折叠/展开当前块"),
         ("cancel acceptance", "取消方案验收"),
         ("cycle scheme", "切换方案状态"),
         ("format and save", "保存并格式化"),
