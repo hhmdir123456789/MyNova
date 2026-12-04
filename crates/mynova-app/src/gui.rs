@@ -778,11 +778,19 @@ impl GuiApp {
                                 }
                             }));
                         }
+                        let command_started = std::time::Instant::now();
                         let exit = loop {
                             if cancel.load(std::sync::atomic::Ordering::SeqCst) {
                                 let _ = child.kill();
                                 let _ = child.wait();
                                 break -2;
+                            }
+                            if command_started.elapsed()
+                                >= std::time::Duration::from_secs(300)
+                            {
+                                let _ = child.kill();
+                                let _ = child.wait();
+                                break -3;
                             }
                             match child.try_wait() {
                                 Ok(Some(status)) => break status.code().unwrap_or(-1),
