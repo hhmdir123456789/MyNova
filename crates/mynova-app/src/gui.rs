@@ -2903,6 +2903,29 @@ impl GuiApp {
             return true;
         }
 
+        if self.menu_open.is_none()
+            && self.modifiers.alt_key()
+            && !self.modifiers.control_key()
+        {
+            if let Key::Character(ch) = &key_event.logical_key {
+                let index = match ch.to_lowercase().as_str() {
+                    "f" => Some(0),
+                    "e" => Some(1),
+                    "r" => Some(2),
+                    "v" => Some(3),
+                    "p" => Some(4),
+                    "h" => Some(5),
+                    _ => None,
+                };
+                if let Some(index) = index {
+                    self.menu_open = Some(index);
+                    self.menu_item = 0;
+                    self.window.request_redraw();
+                    return true;
+                }
+            }
+        }
+
         if let Some(open) = self.menu_open {
             match &key_event.logical_key {
                 Key::Named(NamedKey::Escape) => {
