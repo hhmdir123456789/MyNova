@@ -6084,6 +6084,16 @@ impl GuiApp {
                 ],
                 active: Some(self.activity_active),
             }),
+            text_clip_x: if self.right_panel_visible {
+                Some(
+                    self.renderer.size().width as f32
+                        - RIGHT_PANEL_WIDTH
+                        - RIGHT_RAIL_WIDTH
+                        - 4.0,
+                )
+            } else {
+                None
+            },
             right_rail: Some(RightRailView {
                 items: vec![
                     "◧".to_string(),

@@ -324,6 +324,8 @@ pub struct Frame {
     pub activity_bar: Option<ActivityBarView>,
     pub right_panel: Option<RightPanelView>,
     pub right_rail: Option<RightRailView>,
+    /// 正文文本裁剪右边界（None=不裁）。
+    pub text_clip_x: Option<f32>,
 }
 
 pub struct Renderer {
@@ -336,6 +338,7 @@ pub struct Renderer {
     atlas: wgpu::Texture,
     atlas_pixels: Vec<u8>,
     next_x: u32,
+    text_clip_x: f32,
     next_y: u32,
     row_height: u32,
     glyphs: HashMap<(char, u8), Glyph>,
@@ -501,6 +504,7 @@ impl Renderer {
             device,
             queue,
             config,
+            text_clip_x: f32::MAX,
             pipeline,
             bind_group,
             atlas,
@@ -547,6 +551,7 @@ impl Renderer {
     }
 
     pub fn render(&mut self, frame: &Frame) -> Result<()> {
+        self.text_clip_x = frame.text_clip_x.unwrap_or(f32::MAX);
         if std::env::var_os("MYNOVA_DEBUG_RENDER").is_some() {
             eprintln!(
                 "RENDER {}x{} lines={} status_y={:.0}",
@@ -1863,6 +1868,10 @@ impl Renderer {
                 continue;
             }
             if ch == '\r' {
+                continue;
+            }
+            if px == BODY_PX && x >= self.text_clip_x {
+                x += self.advance_of(ch, px);
                 continue;
             }
             let Some(glyph) = self.glyph(ch, px) else {
