@@ -11,6 +11,7 @@ members = [
     "crates/mynova-wasm",
     "crates/mynova-terminal",
     "crates/mynova-app",
+    "crates/mynova-mcp",
 ]
 default-members = ["crates/mynova-app"]
 

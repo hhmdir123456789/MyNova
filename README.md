@@ -307,3 +307,24 @@ crates/
 说明：插入/undo 用 `iter_batched` 固定文档；撤销改成区间 diff 后，插入与入栈成本
 降为原来的 1/6～1/12，且不再随文档大小线性增长。搜索与行首查找本轮未改代码，
 数值随机器状态波动（同一命令两次测量相差约 7%）。行首查找仍受线性索引影响。
+## MCP server（mynova-mcp）
+
+把方案管理与任务执行暴露给 Agent：
+
+`powershell
+cargo build -p mynova-mcp
+# stdio，JSON-RPC 2.0 按行；无参数
+target\debug\mynova-mcp.exe
+`
+
+工具：
+
+| 工具 | 参数 | 行为 |
+|---|---|---|
+| scheme_list | oot | 列出 <root>/.mynova/schemes 的 id/title/status/updated_at |
+| scheme_get | oot, id | 返回方案完整 JSON |
+| 	ask_run | oot, command, scheme_id? | 在 root 执行命令，返回 stdout/stderr/exit_code/duration，并写一条 .mynova/runs 记录 |
+
+注意：	ask_run 权限等价本机 shell，只应注册到本地 DSH；不要暴露到不可信网络。
+
+在 DSH 中注册为 **stdio MCP server**（command 指向上面的 exe，无 arguments）。

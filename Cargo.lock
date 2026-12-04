@@ -1652,6 +1652,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mynova-mcp"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+]
+
+[[package]]
 name = "mynova-notebook"
 version = "0.6.0"
 dependencies = [

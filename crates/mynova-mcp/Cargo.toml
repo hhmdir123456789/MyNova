@@ -1,0 +1,12 @@
+[package]
+name = "mynova-mcp"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "mynova-mcp"
+path = "src/main.rs"
+
+[dependencies]
+serde_json.workspace = true
+anyhow.workspace = true
