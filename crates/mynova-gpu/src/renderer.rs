@@ -1625,6 +1625,14 @@ impl Renderer {
                 self.color(frame.top_bar_fg, 1.0),
                 &mut vertices,
             );
+            self.push_text(
+                "×",
+                x + RIGHT_W - 22.0,
+                TOP_H + 22.0,
+                SMALL_PX,
+                self.color(dim(frame.fg), 1.0),
+                &mut vertices,
+            );
             for (index, line) in panel.lines.iter().enumerate() {
                 self.push_text(
                     line,

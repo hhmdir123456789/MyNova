@@ -1764,6 +1764,20 @@ impl GuiApp {
             }
         }
 
+        // 右侧工具窗：标题栏 × 折叠；面板区域吞掉点击
+        if self.right_panel_visible {
+            let width = self.renderer.size().width as f32;
+            let panel_x = width - RIGHT_PANEL_WIDTH;
+            if x >= panel_x && y > TOP_BAR_HEIGHT {
+                if y <= TOP_BAR_HEIGHT + 34.0 && x >= width - 36.0 {
+                    self.right_panel_visible = false;
+                    self.show_status("已隐藏右侧面板");
+                }
+                self.window.request_redraw();
+                return true;
+            }
+        }
+
         // 左侧活动栏（项目/查找/运行/方案/设置）
         if x < ACTIVITY_BAR_WIDTH && y > TOP_BAR_HEIGHT {
             let index = ((y - TOP_BAR_HEIGHT - 14.0) / 40.0).floor();
