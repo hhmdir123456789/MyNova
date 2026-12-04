@@ -222,6 +222,7 @@ pub struct GuiApp {
     pub rename_symbol_input: Option<String>,
     pub scheme_title_input: Option<String>,
     pub scheme_goal_input: Option<String>,
+    pub scheme_acceptance_input: Option<String>,
     pub find_case_sensitive: bool,
     pub find_whole_word: bool,
     pub find_regex: bool,
@@ -319,6 +320,7 @@ impl GuiApp {
             rename_symbol_input: None,
             scheme_title_input: None,
             scheme_goal_input: None,
+            scheme_acceptance_input: None,
             find_case_sensitive: true,
             find_whole_word: false,
             find_regex: false,
@@ -679,6 +681,38 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn apply_scheme_acceptance(&mut self) {
+        let Some(text) = self.scheme_acceptance_input.take() else {
+            return;
+        };
+        let acceptance: Vec<String> = text
+            .split(',')
+            .map(|item| item.trim().to_string())
+            .filter(|item| !item.is_empty())
+            .collect();
+        if acceptance.is_empty() {
+            self.show_status("至少需要一条验收命令");
+            return;
+        }
+        let Some(root) = self.sidebar.root.clone() else {
+            self.show_status("先打开一个文件夹");
+            return;
+        };
+        let Some(scheme) = self.schemes.get_mut(self.scheme_selected) else {
+            self.show_status("没有选中方案");
+            return;
+        };
+        scheme.acceptance = acceptance;
+        match crate::scheme::save(&root, scheme) {
+            Ok(_) => {
+                self.refresh_schemes();
+                self.show_status("验收命令已更新");
+            }
+            Err(err) => self.show_status(&format!("保存方案失败: {err}")),
+        }
+        self.window.request_redraw();
+    }
+
     fn apply_scheme_goal(&mut self) {
         let Some(goal) = self.scheme_goal_input.take() else {
             return;
@@ -861,6 +895,7 @@ impl GuiApp {
             "逐块对比" => self.open_hunks(),
             "重命名方案" => self.scheme_title_input = Some(String::new()),
             "编辑方案目标" => self.scheme_goal_input = Some(String::new()),
+            "编辑验收命令" => self.scheme_acceptance_input = Some(String::new()),
             "切换方案状态" => self.cycle_scheme_status(),
             "保存并格式化" => self.save_and_format(),
             "切换保存时格式化" => {
@@ -2874,6 +2909,38 @@ impl GuiApp {
             }
         }
 
+        if let Some(input) = self.scheme_acceptance_input.clone() {
+            match &key_event.logical_key {
+                Key::Character(ch) if !self.modifiers.control_key() && !ch.is_empty() => {
+                    self.scheme_acceptance_input = Some(format!("{input}{ch}"));
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Space) => {
+                    self.scheme_acceptance_input = Some(format!("{input} "));
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Backspace) => {
+                    let mut next = input;
+                    next.pop();
+                    self.scheme_acceptance_input = Some(next);
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    self.apply_scheme_acceptance();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.scheme_acceptance_input = None;
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => return true,
+            }
+        }
+
         if let Some(input) = self.scheme_goal_input.clone() {
             match &key_event.logical_key {
                 Key::Character(ch) if !self.modifiers.control_key() && !ch.is_empty() => {
@@ -4207,7 +4274,9 @@ impl GuiApp {
         }
 
         let language = if self.is_python() { "Python" } else { "Plain Text" };
-        let top_bar = if let Some(input) = &self.scheme_goal_input {
+        let top_bar = if let Some(input) = &self.scheme_acceptance_input {
+            format!("验收命令（逗号分隔）: {input}    Enter 确认 / Esc 取消")
+        } else if let Some(input) = &self.scheme_goal_input {
             format!("方案目标: {input}    Enter 确认 / Esc 取消")
         } else if let Some(input) = &self.scheme_title_input {
             format!("重命名方案: {input}    Enter 确认 / Esc 取消")
@@ -5291,6 +5360,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "逐块对比",
     "重命名方案",
     "编辑方案目标",
+    "编辑验收命令",
     "切换方案状态",
     "保存并格式化",
     "切换保存时格式化",
@@ -5386,6 +5456,7 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("hunks", "逐块对比"),
         ("rename scheme", "重命名方案"),
         ("edit scheme goal", "编辑方案目标"),
+        ("edit scheme acceptance", "编辑验收命令"),
         ("cycle scheme", "切换方案状态"),
         ("format and save", "保存并格式化"),
         ("format on save", "切换保存时格式化"),
