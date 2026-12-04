@@ -5817,7 +5817,13 @@ impl GuiApp {
                 items: MENUS[index]
                     .1
                     .iter()
-                    .map(|item| item.to_string())
+                    .map(|item| {
+                        if *item == "切换保存时格式化" && self.format_on_save {
+                            format!("✓ {item}")
+                        } else {
+                            item.to_string()
+                        }
+                    })
                     .collect(),
                 shortcuts: MENUS[index]
                     .1
