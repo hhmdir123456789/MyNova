@@ -23,6 +23,8 @@ const TAB_X: f32 = 6.0;
 const PAD_TOP: f32 = 8.0;
 const PAD_X: f32 = 6.0;
 const GUTTER_PAD: f32 = 10.0;
+/// 行号槽左侧给折叠标记（`+` / `-`）预留的宽度。
+const FOLD_MARK_W: f32 = 12.0;
 const TAB_SPACES: f32 = 4.0;
 const SIDEBAR_W: f32 = 230.0;
 /// 左侧活动栏宽度（IntelliJ 风格）。
@@ -326,6 +328,10 @@ pub struct Frame {
     pub right_rail: Option<RightRailView>,
     /// 正文文本裁剪右边界（None=不裁）。
     pub clip_right: Option<f32>,
+    /// 可折叠块的起始行号（1-based；折叠标记只画在可见行上）。
+    pub fold_starts: Vec<usize>,
+    /// 已折叠块的起始行号（1-based），标记显示 `+`；否则显示 `-`。
+    pub folded_starts: Vec<usize>,
 }
 
 pub struct Renderer {
@@ -822,14 +828,25 @@ impl Renderer {
         self.line_height(BODY_PX)
     }
 
-    /// 正文文本区左上角 x 坐标（含侧栏、行号槽）。
-    pub fn text_origin_x(&mut self, sidebar_width: f32, total_lines: usize) -> f32 {
+    /// 行号槽宽度：正文绘制、光标定位、鼠标命中共用同一公式。
+    /// 额外预留 `FOLD_MARK_W` 给折叠标记，避免标记压到行号。
+    fn gutter_width(&mut self, total_lines: usize) -> f32 {
         let space = self
             .glyph(' ', BODY_PX)
             .map(|glyph| glyph.advance)
             .unwrap_or(BODY_PX as f32 * 0.3);
         let digits = total_lines.max(1).to_string().len().max(2);
-        let gutter_w = GUTTER_PAD * 2.0 + digits as f32 * space;
+        GUTTER_PAD * 2.0 + FOLD_MARK_W + digits as f32 * space
+    }
+
+    /// 行号槽内折叠标记的横向范围（左, 右）；GUI 点击命中测试共用。
+    pub fn fold_marker_bounds(&self, sidebar_width: f32) -> (f32, f32) {
+        fold_marker_bounds_at(sidebar_width)
+    }
+
+    /// 正文文本区左上角 x 坐标（含侧栏、行号槽）。
+    pub fn text_origin_x(&mut self, sidebar_width: f32, total_lines: usize) -> f32 {
+        let gutter_w = self.gutter_width(total_lines);
         ACTIVITY_W + sidebar_width.max(0.0) + gutter_w + PAD_X
     }
 
@@ -863,12 +880,7 @@ impl Renderer {
         sidebar_width: f32,
         scroll_x: f32,
     ) -> (f32, f32) {
-        let space = self
-            .glyph(' ', BODY_PX)
-            .map(|glyph| glyph.advance)
-            .unwrap_or(BODY_PX as f32 * 0.3);
-        let digits = total_lines.max(1).to_string().len().max(2);
-        let gutter_w = GUTTER_PAD * 2.0 + digits as f32 * space;
+        let gutter_w = self.gutter_width(total_lines);
         let sidebar_w = sidebar_width.max(0.0);
         let prefix: String = line_text.chars().take(col).collect();
         let x = ACTIVITY_W + sidebar_w + gutter_w + PAD_X + self.text_width(&prefix, BODY_PX) - scroll_x;
@@ -888,12 +900,7 @@ impl Renderer {
         let content_bottom = (height - STATUS_H - panel_h).max(1.0);
         let line_h = self.line_height(BODY_PX);
         let ascent = self.ascent(BODY_PX);
-        let space = self
-            .glyph(' ', BODY_PX)
-            .map(|g| g.advance)
-            .unwrap_or(BODY_PX as f32 * 0.3);
-        let digits = frame.total_lines.max(1).to_string().len().max(2);
-        let gutter_w = GUTTER_PAD * 2.0 + digits as f32 * space;
+        let gutter_w = self.gutter_width(frame.total_lines);
         let sidebar_w = if frame.sidebar.is_some() {
             frame.sidebar_width
         } else {
@@ -1130,6 +1137,27 @@ impl Renderer {
                 gutter_fg,
                 &mut vertices,
             );
+
+            // 折叠标记：可折叠块的起始行画 `-`，已折叠画 `+`。
+            // 用 ASCII 字形（字体一定包含），位置在行号槽左侧预留区里居中。
+            if frame.fold_starts.contains(&line.number) {
+                let marker = if frame.folded_starts.contains(&line.number) {
+                    "+"
+                } else {
+                    "-"
+                };
+                let (mark_left, _) = self.fold_marker_bounds(sidebar_w);
+                let mark_baseline =
+                    y_top + line_h / 2.0 + self.ascent(SMALL_PX) / 2.0 - 1.0;
+                self.push_text(
+                    marker,
+                    mark_left + 2.0,
+                    mark_baseline,
+                    SMALL_PX,
+                    gutter_fg,
+                    &mut vertices,
+                );
+            }
 
             // 选区底色 + 文本
             let mut pen_x = text_x;
@@ -2032,6 +2060,15 @@ fn caret_col(cur: usize, line_start: usize, char_count: usize) -> Option<usize> 
     Some(cur - line_start)
 }
 
+/// 行号槽里折叠标记的横向范围（左, 右）。
+///
+/// 与 `build_vertices` 的绘制位置同源：左侧留 5px 内边距，占满 `FOLD_MARK_W`。
+/// GUI 点击命中测试调 `Renderer::fold_marker_bounds`（同一实现）。
+fn fold_marker_bounds_at(sidebar_width: f32) -> (f32, f32) {
+    let left = ACTIVITY_W + sidebar_width.max(0.0) + GUTTER_PAD * 0.5;
+    (left, left + FOLD_MARK_W)
+}
+
 fn dim(rgb: [u8; 3]) -> [u8; 3] {
     [rgb[0] / 2, rgb[1] / 2, rgb[2] / 2]
 }
@@ -2174,7 +2211,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{caret_col, clip_rect_width, modal_geometry};
+    use super::{caret_col, clip_rect_width, fold_marker_bounds_at, modal_geometry};
 
     #[test]
     fn modal_geometry_centers_and_buttons_stay_inside() {
@@ -2210,5 +2247,17 @@ mod tests {
         // 必须返回 None，而不是下溢 panic。
         assert_eq!(caret_col(0, 4, 3), None);
         assert_eq!(caret_col(8, 4, 3), None);
+    }
+
+    #[test]
+    fn fold_marker_bounds_sit_inside_gutter_left_padding() {
+        // 无侧栏：从活动栏右缘 + 5px 开始，宽 12px（FOLD_MARK_W）。
+        let (left, right) = fold_marker_bounds_at(0.0);
+        assert_eq!(left, 44.0 + 5.0);
+        assert_eq!(right - left, 12.0);
+        // 侧栏宽度参与偏移，负宽度按 0 处理。
+        let (left_with_sidebar, _) = fold_marker_bounds_at(230.0);
+        assert_eq!(left_with_sidebar, left + 230.0);
+        assert_eq!(fold_marker_bounds_at(-10.0), fold_marker_bounds_at(0.0));
     }
 }

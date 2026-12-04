@@ -1,10 +1,10 @@
-# docs/e2e — 九条窗口用例的截图证据
+# docs/e2e — 十二条窗口用例的截图证据
 
-由 `tools/e2e/cases.ps1` 生成（2026-12-05 02:07–02:10）。脚本只做 **tools/e2e*** 范围内的
+由 `tools/e2e/cases.ps1` 生成（2026-12-05 02:43–02:46）。脚本只做 **tools/e2e*** 范围内的
 自动化，不重新编译主应用，直接使用现有的 `target\debug\mynova-app.exe`。
 
-覆盖 9 类冒烟：`startup` / `menu` / `settings` / `find` / `terminal` / `panel` /
-`folding` / `git` / `multicursor`。
+覆盖 12 类冒烟：`startup` / `menu` / `settings` / `find` / `terminal` / `panel` /
+`folding` / `git` / `multicursor` / `settingskeys` / `altclick` / `foldclick`。
 
 ## 用例与期望
 
@@ -19,27 +19,33 @@
 | `folding` | 打开 `fixtures/fold.py` → `Alt+V` → 7×`↓` → `Enter`（视图菜单第 8 项「折叠/展开当前块」） | 第 1 个 `def` 折叠为一行：行号 `1,5,6,7,8`（`STATE.gutter`），状态栏「已折叠」 |
 | `git` | `%TEMP%` 临时仓库（`git init` + 基线提交 + 1 处未提交改动）→ `Ctrl+Shift+P` → `git commit` → `Enter` → 输入 `e2e commit` → `Enter` | `git log` 出现第 2 个提交且工作区干净；状态栏「已提交：[master …] …」+ `⎇ master`（无 ±N） |
 | `multicursor` | 打开 `fixtures/multi.py` → `Ctrl+Shift+P` → `add cursor` → `Enter` → 输入 `X`；第二步 `Ctrl+Z` | `multicursor-typed.png`（两行 `Xaaa`/`Xbbb` + 2 个光标）；`multicursor.png`（一次撤销回到 `aaa`/`bbb`） |
+| `settingskeys` | 打开设置模态 → 按 `a`（应被吞掉）→ `↓`+`Enter`（切「保存时格式化」）→ `↓`+`Enter`（关闭） | 4 张截图；无标题 `*`、`modified` 始终 false；`settings.format_on_save` 由 false→true |
+| `altclick` | 打开 `fixtures/multi.py` → `Alt`+点击第 3 行行中心 → 输入 `Y` | `altclick.png`（2 个光标，行 0 与行 2）；`altclick-typed.png`（`Yaaa` + `cccY` 两行同改） |
+| `foldclick` | 打开 `fixtures/fold.py` → 点第 6 行 `def second` 行号槽的 `-` → 再点同一位置 | `foldclick.png`（行号 1..6，`folded_starts=[6]`）；`foldclick-open.png`（展开回 1..8） |
 
 `panel` 的按键串在脚本里写成
 `ESC,CTRL+SHIFT+P,toggle,SPACE,r,i,g,h,t,SPACE,p,a,n,e,l,ENTER`，原因见下文
 「命令面板输入 toggle right panel 的两个坑」。
 
-## 本次运行结果（2026-12-05 02:13–02:15）
+## 本次运行结果（2026-12-05 02:43–02:46）
 
 `powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1` 退出码 **0**，
-9/9 PASS，单次运行约 2 分 20 秒：
+12/12 PASS，单次运行约 3 分 10 秒（`foldclick` 因共享桌面被抢前台重试 1 次后通过）：
 
 | 用例 | PNG | 大小 | 中心非白比例 | 画面 / 断言 |
 |---|---|---|---|---|
-| `startup` | `docs/e2e/startup.png` | 838,182 B | 1.0000 | README 正文 + 标签栏 + 菜单栏 + 右侧 Content 面板 |
-| `menu` | `docs/e2e/menu.png` | 857,204 B | 1.0000 | 右上角「编辑」下拉（撤销/重做/…/格式化文档），状态栏「已隐藏右侧面板」 |
-| `settings` | `docs/e2e/settings.png` | 786,794 B | 1.0000 | 居中「设置」模态：主题 深色、保存时格式化 关、三个按钮 |
-| `find` | `docs/e2e/find.png` | 843,272 B | 1.0000 | 查找栏「查找: MYNOVA  1/41」+ 正文 `MyNova`/`mynova` 黄色高亮；状态栏「区分大小写: 关」 |
-| `terminal` | `docs/e2e/terminal.png` | 643,910 B | 1.0000 | 终端面板「终端（PTY cmd.exe）」+ `C:\...\MyNova>ECHO E2E` / `E2E` / 新提示符 |
-| `panel` | `docs/e2e/panel.png` | 835,730 B | 1.0000 | 右侧 Content 面板消失、只剩图标栏；状态栏「已隐藏右侧面板」 |
-| `folding` | `docs/e2e/folding.png` | 118,858 B | 1.0000 | 行号 `1,5,6,7,8`（`STATE.gutter`），`STATE.folded=1`，状态栏「已折叠」 |
-| `git` | `docs/e2e/git.png` | 117,857 B | 1.0000 | `git log` 第 2 个提交 `E2E COMMIT`、工作区干净；状态栏 `⎇ master`（无 ±N） |
-| `multicursor` | `docs/e2e/multicursor-typed.png` + `multicursor.png` | 106,273 B | 1.0000 | `STATE` 序列：`lines=Xaaa,Xbbb` + `cursors=2`（两行同改）→ 一次 `Ctrl+Z` 后回到 `aaa,bbb` |
+| `startup` | `docs/e2e/startup.png` | 833,776 B | 1.0000 | README 正文 + 标签栏 + 菜单栏 + 右侧 Content 面板 |
+| `menu` | `docs/e2e/menu.png` | 852,314 B | 1.0000 | 右上角「编辑」下拉（撤销/重做/…/格式化文档），状态栏「已隐藏右侧面板」 |
+| `settings` | `docs/e2e/settings.png` | 779,939 B | 1.0000 | 居中「设置」模态：主题 深色、保存时格式化 关、三个按钮 |
+| `find` | `docs/e2e/find.png` | 839,024 B | 0.9999 | 查找栏「查找: MYNOVA  1/41」+ 正文 `MyNova`/`mynova` 黄色高亮；状态栏「区分大小写: 关」 |
+| `terminal` | `docs/e2e/terminal.png` | 640,325 B | 1.0000 | 终端面板「终端（PTY cmd.exe）」+ `C:\...\MyNova>ECHO E2E` / `E2E` / 新提示符 |
+| `panel` | `docs/e2e/panel.png` | 831,393 B | 1.0000 | 右侧 Content 面板消失、只剩图标栏；状态栏「已隐藏右侧面板」 |
+| `folding` | `docs/e2e/folding.png` | 114,727 B | 1.0000 | 行号 `1,5,6,7,8`（`STATE.gutter`），`STATE.folded=1`，状态栏「已折叠」；行号槽显示 `-`/`+` |
+| `git` | `docs/e2e/git.png` | 113,327 B | 1.0000 | `git log` 第 2 个提交 `e2e commit`、工作区干净；状态栏 `⎇ master`（无 ±N） |
+| `multicursor` | `docs/e2e/multicursor-typed.png` + `multicursor.png` | 103,027 B | 1.0000 | `STATE` 序列：`lines=Xaaa,Xbbb` + `cursors=2`（两行同改）→ 一次 `Ctrl+Z` 后回到 `aaa,bbb` |
+| `settingskeys` | `docs/e2e/settingskeys-{open,swallow,format,closed}.png` | 832,947 B | 1.0000 | 模态期间 `modified=false`（字母没进正文）；`settings.format_on_save` false→true；再 `↓+Enter` 关闭 |
+| `altclick` | `docs/e2e/altclick{,-before,-typed}.png` | 109,938 B | 1.0000 | `Alt`+点击 → `cursors=[0,2]`；输入 `Y` → `Yaaa` + `cccY` 两行同改 |
+| `foldclick` | `docs/e2e/foldclick{,-before,-open}.png` | 124,936 B | 1.0000 | 点行号槽 `-` → 行号 1..6、`folded_starts=[6]`；再点 → 行号 1..8 |
 
 截图均为 1900×1000（DPI 感知后的物理像素）。同目录 `.log` 是 e2e 的
 `center_nonwhite` / 退出码信息；`*.app.log` 是应用 stderr（含每帧 `STATE` JSON，
@@ -72,14 +78,14 @@
 ## 用例参数：`-File` / `-FixtureDir` / `-Only`（2026-12-05）
 
 ```powershell
-# 默认：6 条老用例打开 README.md，folding/multicursor 打开自己的 fixture
+# 默认：老用例打开 README.md，folding/foldclick 打开 fold.py，multicursor/altclick 打开 multi.py
 powershell -File tools\e2e\cases.ps1
 
 # 临时用某个文件跑全部用例（手工复现时用）
 powershell -File tools\e2e\cases.ps1 -File tools\e2e\fixtures\fold.py
 
-# 只跑新增的三条（调试时不必等 9 条跑完）
-powershell -File tools\e2e\cases.ps1 -Only folding,git,multicursor
+# 只跑某几条（调试时不必等 12 条跑完）
+powershell -File tools\e2e\cases.ps1 -Only folding,git,multicursor,settingskeys,altclick,foldclick
 ```
 
 用例结构（`$cases` 里的 hashtable）新增字段：
@@ -88,12 +94,33 @@ powershell -File tools\e2e\cases.ps1 -Only folding,git,multicursor
 |---|---|
 | `Fixture` | 打开 `tools/e2e/fixtures/` 下的哪个文件（默认 README.md） |
 | `Steps` | 多步：`@{ Keys=…; PostMs=…; Png=… }`，每步单独截图；第一步用标题精确锁窗，后续只按 pid |
+| `Click` / `ClickModifiers` | 点击坐标（`"x,y"`）与点击时按住的修饰键（`ALT/CTRL/SHIFT`） |
 | `Prepare` / `Cleanup` | 用例前后钩子（`git` 用例用它在 `%TEMP%` 建临时仓库并在跑完删除） |
 | `Check` | 接收 `States`（STATE 对象数组）、`Pngs`、`AppLog` 的断言脚本块，失败即抛异常 |
 | `AllowModified` | 允许正文被改（跳过标题守卫） |
 | `MinNonWhite` | 该用例的白帧比例下限（新用例 0.2） |
 
+`Click` 也可以写成脚本块：`param($ctx)` 里拿 `$ctx.States`，用应用上报的
+`STATE.layout`（`top/pad_top/line_h/fold=[左,右]`）**现算**点击坐标，
+而不是把行高、行号槽宽度复制进 PowerShell（`altclick`、`foldclick` 即如此）。
+
+脚本还会把 `MYNOVA_BACKUP_DIR` 指到 `%TEMP%\mynova-e2e-backup-*` 并在结束时删除：
+否则用户真实备份里的旧 `.bak` 会在启动时弹「恢复最近备份」，把后续按键吃掉
+（实测出现过一次串到旧文件、标题变成 `* multi.py`）。恢复功能由 `recovery.ps1` 专测。
+
 fixture：`fixtures/fold.py`（两个 `def`，第一个占 1–4 行）、`fixtures/multi.py`（`aaa/bbb/ccc`）。
+
+## `--click` 以前不移动鼠标（2026-12-05 修复）
+
+`e2e-core::click_at` 原来只发 `MOUSEEVENTF_LEFTDOWN/UP`，`MOUSEINPUT.dx/dy` 在不带
+`MOUSEEVENTF_MOVE|ABSOLUTE` 时被系统忽略——点击总是落在**当前物理光标位置**，
+而 MyNova 的 `on_mouse_down` 取的是上一条 `CursorMoved` 的坐标（`cursor_pos`）。
+结果：`--click 400,112` 在自动化里可能点不到目标，甚至因为 `cursor_pos` 停在 (0,0)
+而落在顶栏上被忽略。
+
+修复：`click_at` 先 `SetCursorPos(ClientToScreen(...))` 并等 80ms（让 Windows 生成
+`WM_MOUSEMOVE`、应用更新 `cursor_pos`），再发按下/抬起。`find`/`altclick`/`foldclick`
+都依赖这条路径；`Alt+点击` 的修饰键在点击前按下、点击后逆序松开。
 
 ## P0-02 裁剪决策：保留顶点裁剪，不引入 GPU scissor（2026-12-05，已验收）
 
@@ -224,18 +251,18 @@ BitBlt 拿到的是 1536 宽的逻辑坐标，而窗口实际是 1920 宽物理�
 # 只构建 e2e 工具（独立 workspace，不会碰主应用的编译产物）
 cargo build --manifest-path tools\e2e\Cargo.toml
 
-# 跑九条用例（默认会先拿桌面锁）
+# 跑十二条用例（默认会先拿桌面锁）
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1
 
-# 只跑新增三条 / 临时换文件
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -Only folding,git,multicursor
+# 只跑某几条 / 临时换文件
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -Only settingskeys,altclick,foldclick
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -File tools\e2e\fixtures\fold.py
 
 # 确认桌面空闲、不想等锁时：
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -NoLock
 ```
 
-脚本输出 `docs/e2e/{startup,menu,settings,find,terminal,panel,folding,git}.png`
+脚本输出 `docs/e2e/{startup,menu,settings,find,terminal,panel,folding,git,settingskeys-*,altclick*,foldclick*}.png`
 和 `multicursor-{typed,}.png`，以及同名 `.log`（e2e 的 `center_nonwhite` 与退出码）
 和 `<case>.app.log`（应用 stderr，含 `STATE` 行）。退出码：0 = 全部 PASS，
 1 = 有用例失败，2 = 没拿到桌面锁（未启动 GUI）。
@@ -248,8 +275,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -NoLock
 
 ## 工具单测
 
-`tools/e2e-core` 10 passed（含 3 条像素比例断言）、`tools/e2e` 的 CLI 测试 2 passed；
-`mynova-gpu` 3 passed（模态几何 + 顶点裁剪 + 光标列边界）；`cargo build` 0 warning。
+`tools/e2e-core` 10 passed（含 3 条像素比例断言）、`tools/e2e` 的 CLI 测试 3 passed
+（新增「坏修饰键在找窗口前就失败」）；`mynova-gpu` 4 passed（模态几何 + 顶点裁剪 +
+光标列边界 + 折叠标记范围）；`cargo build` 0 warning。
 
 ## 崩溃恢复用例（`tools/e2e/recovery.ps1`）
 

@@ -33,6 +33,11 @@ struct Cli {
     #[arg(long)]
     click: Option<String>,
 
+    /// 点击时按住的修饰键（逗号分隔：ALT/CTRL/SHIFT），例如 "ALT"。
+    /// Alt+点击用于验证"点击处添加光标"。
+    #[arg(long = "click-modifiers", default_value = "")]
+    click_modifiers: String,
+
     /// 把窗口移到屏幕内的指定矩形（物理像素），"x,y,w,h"，
     /// 例如 "0,0,1900,1000"。DPI 感知下用于避免右侧菜单栏被裁掉。
     #[arg(long = "window-rect")]
@@ -108,6 +113,9 @@ fn main() -> anyhow::Result<()> {
             cli.capture_mode
         );
     }
+    // 坏修饰键要在找窗口之前就拒绝，否则错误信息会变成"找不到窗口"。
+    e2e_core::validate_click_modifiers(&cli.click_modifiers)
+        .context("--click-modifiers 无效")?;
 
     let deadline = Instant::now() + Duration::from_millis(cli.wait_ms);
     let hwnd = loop {
@@ -142,7 +150,7 @@ fn main() -> anyhow::Result<()> {
     }
     if let Some(click) = &cli.click {
         let (x, y) = e2e_core::parse_xy(click)?;
-        e2e_core::click_at(hwnd, x, y)?;
+        e2e_core::click_at(hwnd, x, y, &cli.click_modifiers)?;
     }
     if cli.post_keys_ms > 0 {
         std::thread::sleep(Duration::from_millis(cli.post_keys_ms));

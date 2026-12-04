@@ -8,6 +8,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOUSEEVENTF_LEFTUP, MOUSE_EVENT_FLAGS, VIRTUAL_KEY, VK_CONTROL,
     VK_LWIN, VK_MENU, VK_SHIFT,
 };
+use windows::Win32::UI::WindowsAndMessaging::SetCursorPos;
 
 use crate::error::{E2eError, Result};
 
@@ -216,9 +217,55 @@ pub fn send_key_sequence(hwnd: HWND, spec: &str, delay_ms: u64) -> Result<()> {
     Ok(())
 }
 
-pub fn click_at(hwnd: HWND, x: i32, y: i32) -> Result<()> {
+/// 点击修饰键：`ALT` / `CTRL` / `SHIFT`（逗号分隔，忽略大小写）。
+///
+/// 先全部按下再点鼠标，点完逆序松开——应用在 `MouseInput` 里读的是
+/// `ModifiersChanged` 维护的状态，修饰键必须先到。
+fn parse_click_modifiers(spec: &str) -> Result<Vec<VIRTUAL_KEY>> {
+    let mut modifiers = Vec::new();
+    for part in spec.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let vk = match part.to_ascii_uppercase().as_str() {
+            "ALT" | "MENU" => VK_MENU,
+            "CTRL" | "CONTROL" => VK_CONTROL,
+            "SHIFT" => VK_SHIFT,
+            other => {
+                return Err(E2eError::InvalidKeySpec(format!(
+                    "未知点击修饰键: {other}（只支持 ALT/CTRL/SHIFT）"
+                )))
+            }
+        };
+        modifiers.push(vk);
+    }
+    Ok(modifiers)
+}
+
+/// 只校验 `--click-modifiers` 是否合法（在找窗口之前就能拒绝坏参数）。
+pub fn validate_click_modifiers(spec: &str) -> Result<()> {
+    parse_click_modifiers(spec).map(|_| ())
+}
+
+pub fn click_at(hwnd: HWND, x: i32, y: i32, modifiers: &str) -> Result<()> {
+    let modifiers = parse_click_modifiers(modifiers)?;
+    for modifier in &modifiers {
+        send(&[key_input(*modifier, false)])?;
+        std::thread::sleep(Duration::from_millis(MODIFIER_HOLD_MS));
+    }
+    std::thread::sleep(Duration::from_millis(STEP_MS));
+
     let mut pt = POINT { x, y };
     unsafe { ClientToScreen(hwnd, &mut pt) }.ok()?;
+
+    // SendInput 的 `MOUSEEVENTF_LEFTDOWN` 不会使用 dx/dy（除非同时带 MOVE/ABSOLUTE），
+    // 所以先 SetCursorPos 把光标移到目标点：既让 Windows 生成 WM_MOUSEMOVE，
+    // 也让 MyNova 的 `cursor_pos`（取自上一条 CursorMoved）与点击点一致。
+    unsafe {
+        let _ = SetCursorPos(pt.x, pt.y);
+    }
+    std::thread::sleep(Duration::from_millis(80));
 
     let ev = |flags: MOUSE_EVENT_FLAGS| INPUT {
         r#type: INPUT_MOUSE,
@@ -233,7 +280,14 @@ pub fn click_at(hwnd: HWND, x: i32, y: i32) -> Result<()> {
             },
         },
     };
-    send(&[ev(MOUSEEVENTF_LEFTDOWN), ev(MOUSEEVENTF_LEFTUP)])
+    send(&[ev(MOUSEEVENTF_LEFTDOWN), ev(MOUSEEVENTF_LEFTUP)])?;
+
+    std::thread::sleep(Duration::from_millis(STEP_MS));
+    for modifier in modifiers.iter().rev() {
+        send(&[key_input(*modifier, true)])?;
+        std::thread::sleep(Duration::from_millis(STEP_MS));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

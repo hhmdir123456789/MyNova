@@ -441,3 +441,38 @@ M1–M4 的交付项均已实现并有构建/测试/截图或磁盘证据。后�
   新增 `fixtures/fold.py`（两个 def）、`fixtures/multi.py`（三行等长文本），
   用例 `folding`（Alt+V → 7×DOWN → Enter，行号 1→5）、
   `git`（%TEMP% 临时仓库，禁止碰真实仓库）、`multicursor`（两行同改 + 一步撤销）。
+
+### 3.25 设置键盘 / Alt+点击 / 折叠标记（2026-12-05）
+
+- **设置模态原来只接鼠标**：`settings_modal` 只有打开、鼠标命中、渲染三处，
+  `handle_key_event` 里没有分支——模态打开时字母直接落进正文（底下看不见），
+  属于能改坏文件的交互缺陷。现在在 git 模态之后加分支：
+  `↑/←` 后退、`↓/→/Tab` 前进（Tab+Shift 反向）、`Enter/Space` 执行、
+  `Esc` 关闭，其余按键全部吞掉并 `return true`。
+  按钮动作抽成 `activate_setting(index)`，鼠标点击与键盘共用；
+  导航循环抽成纯函数 `setting_step(selected, forward)` +
+  单测 `setting_step_cycles_three_buttons_both_ways`（含越界夹紧）。
+- **Alt+点击加光标**：core 早就有 `add_extra_cursor_at(pos)`，GUI 从没调用。
+  现在 `on_mouse_down` 在 Alt（非 Ctrl）时先走：命中正文位置就
+  `add_extra_cursor_at(pos)`，**不动主光标**；点击处空白/顶栏时退回普通点击。
+  点击坐标依赖 `cursor_pos`（上一条 `CursorMoved`），所以 E2E 侧先修了
+  `click_at`：加 `SetCursorPos`（见 `docs/e2e/README.md`「--click 以前不移动鼠标」）。
+- **折叠标记 + 点击折叠**：行号槽左侧永远预留 `FOLD_MARK_W = 12px`，
+  `Renderer::gutter_width()` 成为正文/光标定位/鼠标命中共用的唯一公式
+  （`text_origin_x`、`caret_point`、`build_vertices` 都改用它）；
+  可折叠块起始行画 `-`、已折叠画 `+`（ASCII，字体一定包含）。
+  `Renderer::fold_marker_bounds()` 与绘制同源，GUI 的 `fold_gutter_hit()`
+  用它做命中测试，点到就 `toggle_fold_start(line)`。
+  折叠动作统一到 `toggle_fold_range()`：菜单/命令（`toggle_fold_at_cursor`
+  先找包含光标的区间）与行号槽点击（`toggle_fold_start` 按起始行找）都走这里。
+  单测 `fold_marker_bounds_sit_inside_gutter_left_padding` 锁住范围。
+- **STATE 扩展**：新增 `fold_starts` / `folded_starts`、`settings.{open,selected,format_on_save}`、
+  `layout.{top,pad_top,line_h,fold=[左,右]}`——E2E 的 `Click` 脚本块用 `layout`
+  现算坐标，不把行高/行号槽宽度复制进 PowerShell。
+- **E2E 新增 3 条**：`settingskeys`（模态吞键 + ↓/Enter 切格式化保存 + 关闭）、
+  `altclick`（Alt+点击 → `cursors=[0,2]`，输入 Y → 两行同改）、
+  `foldclick`（点行号槽 `-` → 行号 1..6，再点 → 1..8）。
+  另外把 `MYNOVA_BACKUP_DIR` 指到临时目录：用户真实备份里的旧 `.bak` 会弹
+  「恢复最近备份」，把按键吃掉（实测串到旧文件、标题变成 `* multi.py`）。
+- **test 计数**：`cargo test --workspace` 197 → **199**（+设置导航、+折叠标记范围），
+  22 套件 / 0 warning；`tools/e2e` CLI 测试 2 → 3。

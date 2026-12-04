@@ -1,5 +1,5 @@
-﻿# MyNova 窗口 E2E 冒烟用例（9 类：startup / menu / settings / find / terminal / panel /
-# folding / git / multicursor）。
+﻿# MyNova 窗口 E2E 冒烟用例（12 类：startup / menu / settings / find / terminal / panel /
+# folding / git / multicursor / settingskeys / altclick / foldclick）。
 #
 # 依赖（已构建好，脚本不会重新编译主应用）：
 #   target\debug\mynova-app.exe
@@ -93,6 +93,11 @@ $env:MYNOVA_IME = '0'
 # 让应用每帧往 stderr 打一行 `STATE {...}` JSON：用例据此断言"画面内容"
 # （可见行号/行文本/光标数/Git 摘要），而不是只看截图非白。
 $env:MYNOVA_DEBUG_STATE = '1'
+# 隔离崩溃备份目录：否则用户真实备份里的旧 .bak 会在启动时弹「恢复最近备份」，
+# 把后续按键吃掉（E2E 实测过一次串到旧文件）。恢复功能由 recovery.ps1 专测。
+$e2eBackupDir = Join-Path $env:TEMP ("mynova-e2e-backup-" + [System.IO.Path]::GetRandomFileName())
+New-Item -ItemType Directory -Force -Path $e2eBackupDir | Out-Null
+$env:MYNOVA_BACKUP_DIR = $e2eBackupDir
 
 # ── 桌面互斥锁 ──────────────────────────────────────────────────
 
@@ -203,7 +208,7 @@ function Resolve-CaseFile {
         if ([System.IO.Path]::IsPathRooted($File)) { return $File }
         return (Join-Path $Root $File)
     }
-    if ($Case.Fixture) { return (Join-Path $FixtureDir $Case.Fixture) }
+    if ($Case['Fixture']) { return (Join-Path $FixtureDir $Case['Fixture']) }
     return (Join-Path $Root 'README.md')
 }
 
@@ -310,6 +315,81 @@ function Assert-MulticursorCase {
     return "两行同改（STATE #$typedIndex），一步撤销（STATE #$undoneIndex）"
 }
 
+# 设置模态键盘：打开后按字母不能被正文吃掉；↓ 选择「格式化保存」并 Enter，
+# 再 ↓ + Enter 选「关闭」。断言 settings.open 的变化与 modified 始终为 false。
+function Assert-SettingsKeysCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    if ($states.Count -eq 0) { throw '没有收到 STATE 行（MYNOVA_DEBUG_STATE 没生效？）' }
+    $openIndex = -1
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        if (@($states[$i].settings)[0].open) { $openIndex = $i; break }
+    }
+    if ($openIndex -lt 0) { throw '设置模态没有打开（settings.open 一直为 false）' }
+    if (@($states[$openIndex].settings)[0].format_on_save) { throw '打开时格式化保存不应已开启' }
+    $toggled = -1
+    for ($i = $openIndex + 1; $i -lt $states.Count; $i++) {
+        $s = @($states[$i].settings)[0]
+        if ($s.open -and $s.format_on_save) { $toggled = $i; break }
+    }
+    if ($toggled -lt 0) { throw '↓+Enter 没有切换「保存时格式化」' }
+    $closed = -1
+    for ($i = $toggled + 1; $i -lt $states.Count; $i++) {
+        if (-not @($states[$i].settings)[0].open) { $closed = $i; break }
+    }
+    if ($closed -lt 0) { throw '↓+Enter 没有关闭设置模态' }
+    # 模态期间按的字母绝不能改正文。
+    $leaked = @($states | Where-Object { $_.modified -eq $true })
+    if ($leaked.Count -gt 0) { throw "模态打开时按键漏进了正文（modified=true，STATE #$($leaked.Count) 条）" }
+    return "设置模态键盘：打开（STATE #$openIndex）→ 格式化保存开（STATE #$toggled）→ 关闭（STATE #$closed），正文未被修改"
+}
+
+# Alt+点击：第 3 行行中心点一下（带 ALT），断言出现第 2 个光标；
+# 随后输入 Y，断言两行同时出现 Y（主光标行 + 点击行）。
+function Assert-AltClickCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    if ($states.Count -eq 0) { throw '没有收到 STATE 行（MYNOVA_DEBUG_STATE 没生效？）' }
+    $clicked = -1
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $cursors = @($states[$i].cursors)
+        if ($cursors.Count -eq 2 -and $cursors[0] -ne $cursors[1]) { $clicked = $i; break }
+    }
+    if ($clicked -lt 0) { throw 'Alt+点击后没有出现第二个光标（cursors 仍 <2 或两光标同行）' }
+    $cursorLines = @($states[$clicked].cursors)
+    $typed = -1
+    for ($i = $clicked + 1; $i -lt $states.Count; $i++) {
+        $lines = @($states[$i].lines)
+        $hit = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match 'Y' })
+        if ($hit.Count -eq 2 -and $hit -contains 0) { $typed = $i; break }
+    }
+    if ($typed -lt 0) { throw '输入 Y 后没有两行同时出现 Y（只有一行被改）' }
+    return "Alt+点击新增光标（行 $($cursorLines -join ',')，STATE #$clicked），两行同改（STATE #$typed）"
+}
+
+# 行号槽折叠标记：点第 6 行（def second）的标记 → 行号 1..6 + folded_starts 含 6；
+# 再点同一位置 → 展开回 1..8。
+function Assert-FoldClickCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    if ($states.Count -eq 0) { throw '没有收到 STATE 行（MYNOVA_DEBUG_STATE 没生效？）' }
+    $foldedAt = -1
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $gutter = @($states[$i].gutter)
+        $folded = @($states[$i].folded_starts)
+        if ($gutter.Count -eq 6 -and $gutter[5] -eq 6 -and $folded -contains 6) { $foldedAt = $i; break }
+    }
+    if ($foldedAt -lt 0) { throw '点行号槽标记后行号应为 1..6 且 folded_starts 含 6' }
+    $openedAt = -1
+    for ($i = $foldedAt + 1; $i -lt $states.Count; $i++) {
+        $gutter = @($states[$i].gutter)
+        $folded = @($states[$i].folded_starts)
+        if ($gutter.Count -eq 8 -and $gutter[7] -eq 8 -and $folded.Count -eq 0) { $openedAt = $i; break }
+    }
+    if ($openedAt -lt 0) { throw '再点一次标记后没有展开回 1..8' }
+    return "点行号槽折叠（行号 1..6，STATE #$foldedAt），再点展开（行号 1..8，STATE #$openedAt）"
+}
+
 # ── 单条用例执行 ───────────────────────────────────────────────
 
 function Invoke-MyNovaCaseOnce {
@@ -317,14 +397,19 @@ function Invoke-MyNovaCaseOnce {
 
     $name = $Case.Name
 
-    $steps = $Case.Steps
+    $steps = $Case['Steps']
     if (-not $steps) {
-        $steps = @(@{ Keys = $Case.Keys; Click = $Case.Click; PostMs = $Case.PostMs; Png = "$name.png" })
+        $steps = @(@{
+            Keys   = $Case['Keys']
+            Click  = $Case['Click']
+            PostMs = $Case['PostMs']
+            Png    = "$name.png"
+        })
     }
 
     $pngs = @()
     foreach ($step in $steps) {
-        $pngName = if ($step.Png) { $step.Png } else { "$name.png" }
+        $pngName = if ($step['Png']) { $step['Png'] } else { "$name.png" }
         $pngs += (Join-Path $OutDir $pngName)
     }
     $appLog = Join-Path $OutDir "$name.app.log"
@@ -350,14 +435,14 @@ function Invoke-MyNovaCaseOnce {
         # 用例文件在 try 里解析：Prepare 失败（例如 git 不可用）也要记成该用例
         # FAIL，而不是中断整个脚本。
         $openFile = Resolve-CaseFile $Case
-        if ($Case.Prepare) { $openFile = & $Case.Prepare }
+        if ($Case['Prepare']) { $openFile = & $Case['Prepare'] }
         if (-not (Test-Path -LiteralPath $openFile)) { throw "找不到用例文件: $openFile" }
         $openFile = (Resolve-Path -LiteralPath $openFile).Path
         $windowTitle = ([System.IO.Path]::GetFileName($openFile)) + ' - MyNova 编辑器'
 
         Write-Host "== 用例 $name =="
         Write-Host "   文件: $openFile"
-        if ($Case.Expect) { Write-Host "   期望: $($Case.Expect)" }
+        if ($Case['Expect']) { Write-Host "   期望: $($Case['Expect'])" }
 
         # 重定向应用 stdout/stderr：留下启动日志，也作为 STATE 断言的来源。
         $proc = Start-Process -FilePath $AppExe -ArgumentList ('"' + $openFile + '"') `
@@ -374,8 +459,8 @@ function Invoke-MyNovaCaseOnce {
                 if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
             }
 
-            $minRatio = if ($step.MinNonWhite) { [double]$step.MinNonWhite }
-                        elseif ($Case.MinNonWhite) { [double]$Case.MinNonWhite }
+            $minRatio = if ($step['MinNonWhite']) { [double]$step['MinNonWhite'] }
+                        elseif ($Case['MinNonWhite']) { [double]$Case['MinNonWhite'] }
                         else { [double]$MinNonWhite }
 
             $e2eArgs = @(
@@ -390,9 +475,24 @@ function Invoke-MyNovaCaseOnce {
             # 只有第一步用标题精确锁定；后续步骤正文可能被改（标题多出 "*"），
             # 这时只按 pid 找窗口，避免把"已修改"误判成"窗口不存在"。
             if ($stepIndex -eq 1) { $e2eArgs += @('--title', $windowTitle) }
-            if ($step.Keys) { $e2eArgs += @('--keys', $step.Keys) }
-            if ($step.Click) { $e2eArgs += @('--click', $step.Click) }
-            if ($step.PostMs -gt 0) { $e2eArgs += @('--post-keys-ms', [string]$step.PostMs) }
+            # 注意：hashtable 上没有某 key 时 `$step.Keys` 会掉到 Hashtable 的 .NET
+            # 属性（这里会拿到 KeyCollection），必须用索引器 `$step['Keys']`。
+            if ($step['Keys']) { $e2eArgs += @('--keys', [string]$step['Keys']) }
+            # Click 可以是固定 "x,y"，也可以是脚本块：用应用自己上报的 layout
+            # （行高/行号槽标记范围）算坐标，避免把布局常量复制进脚本。
+            $click = $step['Click']
+            if ($click -is [scriptblock]) {
+                $click = & $click ([pscustomobject]@{
+                    States = @(Read-StateObjects -LogPath $appLog)
+                })
+            }
+            if ($click) { $e2eArgs += @('--click', [string]$click) }
+            if ($step['ClickModifiers']) {
+                $e2eArgs += @('--click-modifiers', [string]$step['ClickModifiers'])
+            }
+            if ($step['PostMs'] -gt 0) { $e2eArgs += @('--post-keys-ms', [string]$step['PostMs']) }
+
+            if ($env:MYNOVA_DEBUG_ARGS) { Write-Host ("   args> " + ($e2eArgs -join ' | ')) }
 
             # 用 Start-Process 重定向，避免 PowerShell 5.1 把原生 stderr 当成
             # terminating error（$ErrorActionPreference=Stop 时 2>&1 会提前抛异常）。
@@ -426,7 +526,7 @@ function Invoke-MyNovaCaseOnce {
             $result.Bytes = $info.Length
         }
 
-        if (-not $Case.AllowModified) {
+        if (-not $Case['AllowModified']) {
             # 标题校验：按键若漏进正文，MyNova 会给标题加 "*"。
             # 本脚本所有用例的按键都应落在命令面板 / 查找栏 / 菜单 / 终端里，
             # 正文不应被改（multicursor 用例主动改正文，用 AllowModified 显式放行）。
@@ -450,8 +550,8 @@ function Invoke-MyNovaCaseOnce {
             States  = $states
             OpenFile = $openFile
         }
-        if ($Case.Check) {
-            $result.Detail = (& $Case.Check $ctx)
+        if ($Case['Check']) {
+            $result.Detail = (& $Case['Check'] $ctx)
         } else {
             $result.Detail = "center_nonwhite=$($result.Ratio)"
         }
@@ -470,7 +570,7 @@ function Invoke-MyNovaCaseOnce {
             Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
             Start-Sleep -Milliseconds 400
         }
-        if ($Case.Cleanup) { & $Case.Cleanup }
+        if ($Case['Cleanup']) { & $Case['Cleanup'] }
     }
     return $result
 }
@@ -585,6 +685,78 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-MulticursorCase $ctx }
         Expect = '两行同时插入 X（两个光标），一次 CTRL+Z 两行同时复原'
+    },
+    @{
+        # 设置模态键盘：以前按键会漏进正文。现在打开后按 a（应被吞掉）、
+        # ↓+Enter 切「格式化保存」、再 ↓+Enter 选「关闭」。
+        Name        = 'settingskeys'
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,settings,ENTER'; PostMs = 600; Png = 'settingskeys-open.png' },
+            @{ Keys = 'a'; PostMs = 400; Png = 'settingskeys-swallow.png' },
+            @{ Keys = 'DOWN,ENTER'; PostMs = 400; Png = 'settingskeys-format.png' },
+            @{ Keys = 'DOWN,ENTER'; PostMs = 400; Png = 'settingskeys-closed.png' }
+        )
+        Check  = { param($ctx) Assert-SettingsKeysCase $ctx }
+        Expect = '模态期间字母不改正文；↓+Enter 切格式化保存并刷新状态栏；再 ↓+Enter 关闭'
+    },
+    @{
+        # Alt+点击：在正文第 3 行行中心按下 ALT 再点，新增第二个光标；
+        # 随后输入 Y，两行同时插入。点击坐标由 STATE.layout 现算，不写死布局。
+        Name          = 'altclick'
+        Fixture       = 'multi.py'
+        AllowModified = $true
+        MinNonWhite   = 0.2
+        Steps         = @(
+            @{ Keys = 'ESC'; PostMs = 400; Png = 'altclick-before.png' },
+            @{
+                Click = {
+                    param($ctx)
+                    $layout = @($ctx.States)[-1].layout
+                    $y = [double]$layout.top + [double]$layout.pad_top + 2.5 * [double]$layout.line_h
+                    "400,$([int][math]::Round($y))"
+                }
+                ClickModifiers = 'ALT'
+                PostMs         = 500
+                Png            = 'altclick.png'
+            },
+            @{ Keys = 'Y'; PostMs = 500; Png = 'altclick-typed.png' }
+        )
+        Check  = { param($ctx) Assert-AltClickCase $ctx }
+        Expect = 'Alt+点击第 3 行新增光标（cursors=2），输入 Y 后两行同时出现 Y'
+    },
+    @{
+        # 行号槽折叠标记：点第 6 行（def second）的 "-" 折叠成 1..6，再点变回 1..8。
+        Name        = 'foldclick'
+        Fixture     = 'fold.py'
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC'; PostMs = 400; Png = 'foldclick-before.png' },
+            @{
+                Click = {
+                    param($ctx)
+                    $layout = @($ctx.States)[-1].layout
+                    $x = [int][math]::Round(([double]$layout.fold[0] + [double]$layout.fold[1]) / 2)
+                    $y = [double]$layout.top + [double]$layout.pad_top + 5.5 * [double]$layout.line_h
+                    "$x,$([int][math]::Round($y))"
+                }
+                PostMs = 600
+                Png    = 'foldclick.png'
+            },
+            @{
+                Click = {
+                    param($ctx)
+                    $layout = @($ctx.States)[-1].layout
+                    $x = [int][math]::Round(([double]$layout.fold[0] + [double]$layout.fold[1]) / 2)
+                    $y = [double]$layout.top + [double]$layout.pad_top + 5.5 * [double]$layout.line_h
+                    "$x,$([int][math]::Round($y))"
+                }
+                PostMs = 600
+                Png    = 'foldclick-open.png'
+            }
+        )
+        Check  = { param($ctx) Assert-FoldClickCase $ctx }
+        Expect = '点第 6 行折叠标记 → 行号 1..6（folded_starts=6）；再点 → 行号 1..8'
     }
 )
 
@@ -620,6 +792,9 @@ try {
 }
 finally {
     if ($lockHeld) { Remove-DesktopLock }
+    if ($e2eBackupDir -and (Test-Path -LiteralPath $e2eBackupDir)) {
+        Remove-Item -LiteralPath $e2eBackupDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 Write-Host ''

@@ -1595,19 +1595,10 @@ impl GuiApp {
         if self.settings_modal {
             let size = self.renderer.size();
             let geo = modal_geometry(size.width as f32, size.height as f32);
-            for index in 0..3 {
+            for index in 0..SETTINGS_BUTTONS {
                 let (bx, by, bw, bh) = geo.button_rect(index);
                 if x >= bx && x <= bx + bw && y >= by && y <= by + bh {
-                    self.settings_selected = index;
-                    match index {
-                        0 => self.toggle_theme(),
-                        1 => {
-                            self.format_on_save = !self.format_on_save;
-                            self.save_session();
-                        }
-                        _ => self.settings_modal = false,
-                    }
-                    self.window.request_redraw();
+                    self.activate_setting(index);
                     return true;
                 }
             }
@@ -1883,6 +1874,26 @@ impl GuiApp {
                 }
             }
             return true;
+        }
+
+        // 行号槽折叠标记：点在标记区就折叠/展开该行开始的块（标记画 `-`/`+`）。
+        if let Some(line) = self.fold_gutter_hit(x, y) {
+            self.toggle_fold_start(line);
+            return true;
+        }
+
+        // Alt+点击：在点击处加一个额外光标，不移动主光标（与 VSCode 一致）。
+        if self.modifiers.alt_key() && !self.modifiers.control_key() {
+            if let Some(pos) = self.editor_hit(x, y) {
+                self.terminal.focused = false;
+                self.completion = None;
+                self.context_menu = None;
+                if self.editor.add_extra_cursor_at(pos) {
+                    self.show_status("已添加光标");
+                }
+                self.window.request_redraw();
+                return true;
+            }
         }
 
         // 编辑区：单击定位 / 双击选词 / 三击选行
@@ -2184,6 +2195,22 @@ impl GuiApp {
         } else {
             0.0
         }
+    }
+
+    /// 点击是否落在行号槽的折叠标记区；命中返回 0-based 行号。
+    fn fold_gutter_hit(&self, x: f32, y: f32) -> Option<usize> {
+        if y < TOP_BAR_HEIGHT || y >= self.content_bottom() {
+            return None;
+        }
+        let (left, right) = self
+            .renderer
+            .fold_marker_bounds(self.visible_sidebar_width());
+        if x < left - 2.0 || x > right + 2.0 {
+            return None;
+        }
+        let row = ((y - TOP_BAR_HEIGHT) / self.renderer.body_line_height()).floor() as usize;
+        let vis = self.visible_line_indices();
+        vis.get(self.editor.scroll_offset + row).copied()
     }
 
     fn content_bottom(&self) -> f32 {
@@ -2662,6 +2689,20 @@ impl GuiApp {
                 self.show_status(&format!("已提交：{summary}"));
             }
             Err(err) => self.show_status(&format!("提交失败：{err}")),
+        }
+        self.window.request_redraw();
+    }
+
+    /// 设置模态的按钮动作（鼠标点击与键盘 Enter 共用）。
+    fn activate_setting(&mut self, index: usize) {
+        self.settings_selected = index.min(SETTINGS_BUTTONS - 1);
+        match self.settings_selected {
+            0 => self.toggle_theme(),
+            1 => {
+                self.format_on_save = !self.format_on_save;
+                self.save_session();
+            }
+            _ => self.settings_modal = false,
         }
         self.window.request_redraw();
     }
@@ -3961,6 +4002,34 @@ impl GuiApp {
             self.window.request_redraw();
             return true;
         }
+        if self.settings_modal {
+            // 模态期间的按键全部吞掉：以前没有这个分支，字母会落进正文
+            // （设置框底下看不到），属于能改坏文件的交互缺陷。
+            match &key_event.logical_key {
+                Key::Named(NamedKey::ArrowUp) | Key::Named(NamedKey::ArrowLeft) => {
+                    self.settings_selected = setting_step(self.settings_selected, false);
+                }
+                Key::Named(NamedKey::ArrowDown) | Key::Named(NamedKey::ArrowRight) => {
+                    self.settings_selected = setting_step(self.settings_selected, true);
+                }
+                Key::Named(NamedKey::Tab) => {
+                    self.settings_selected =
+                        setting_step(self.settings_selected, !self.modifiers.shift_key());
+                }
+                Key::Named(NamedKey::Enter) | Key::Named(NamedKey::Space) => {
+                    let index = self.settings_selected.min(SETTINGS_BUTTONS - 1);
+                    self.activate_setting(index);
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.settings_modal = false;
+                    self.show_status("已关闭设置");
+                }
+                _ => {}
+            }
+            self.window.request_redraw();
+            return true;
+        }
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
@@ -5115,6 +5184,7 @@ impl GuiApp {
 
     fn toggle_fold_at_cursor(&mut self) {
         let line = self.editor.cursor.line;
+        self.refresh_folds();
         let Some(range) = self
             .fold_ranges
             .iter()
@@ -5124,9 +5194,26 @@ impl GuiApp {
             self.show_status("当前行不在可折叠块内");
             return;
         };
-        if self.fold_ranges.iter().all(|r| r.start_line != range.start_line) {
+        self.toggle_fold_range(range);
+    }
+
+    /// 折叠/展开"起始于该行"的块（行号槽点击用，0-based 行号）。
+    fn toggle_fold_start(&mut self, line: usize) {
+        self.refresh_folds();
+        let Some(range) = self
+            .fold_ranges
+            .iter()
+            .find(|r| r.start_line == line)
+            .cloned()
+        else {
+            self.show_status("该行不是可折叠块起始行");
             return;
-        }
+        };
+        self.toggle_fold_range(range);
+    }
+
+    /// 真正的折叠状态切换：命令、菜单、行号槽点击都走这里。
+    fn toggle_fold_range(&mut self, range: mynova_core::folding::FoldRange) {
         if !self.folded.remove(&range.start_line) {
             self.folded.insert(range.start_line);
             self.show_status("已折叠");
@@ -6278,6 +6365,17 @@ impl GuiApp {
             } else {
                 None
             },
+            fold_starts: self
+                .fold_ranges
+                .iter()
+                .map(|range| range.start_line + 1)
+                .collect(),
+            folded_starts: self
+                .fold_ranges
+                .iter()
+                .filter(|range| self.folded.contains(&range.start_line))
+                .map(|range| range.start_line + 1)
+                .collect(),
             right_rail: Some(RightRailView {
                 items: vec![
                     "◧".to_string(),
@@ -6360,15 +6458,31 @@ impl GuiApp {
                     text.chars().take(80).collect()
                 })
                 .collect();
+            let (fold_left, fold_right) = self
+                .renderer
+                .fold_marker_bounds(self.visible_sidebar_width());
             let state = serde_json::json!({
                 "gutter": gutter,
                 "cursors": cursor_lines,
                 "lines": lines,
                 "folded": self.folded.len(),
+                "fold_starts": frame.fold_starts,
+                "folded_starts": frame.folded_starts,
                 "total_lines": frame.total_lines,
                 "git": self.git_summary.clone().unwrap_or_default(),
                 "modified": self.is_modified,
                 "commit_modal": self.git_commit_modal,
+                "settings": {
+                    "open": self.settings_modal,
+                    "selected": self.settings_selected,
+                    "format_on_save": self.format_on_save,
+                },
+                "layout": {
+                    "top": TOP_BAR_HEIGHT,
+                    "pad_top": 8.0,
+                    "line_h": self.renderer.body_line_height(),
+                    "fold": [fold_left, fold_right],
+                },
                 "status": frame.status,
             });
             eprintln!("STATE {state}");
@@ -6883,6 +6997,19 @@ fn clamp_sidebar_width(x: f32) -> f32 {
     x.clamp(170.0, 420.0)
 }
 
+/// 设置模态的按钮数：0 切换主题 / 1 格式化保存 / 2 关闭。
+const SETTINGS_BUTTONS: usize = 3;
+
+/// 设置模态的键盘导航：在 `0..SETTINGS_BUTTONS` 内循环，越界输入先夹紧。
+fn setting_step(selected: usize, forward: bool) -> usize {
+    let selected = selected.min(SETTINGS_BUTTONS - 1);
+    if forward {
+        (selected + 1) % SETTINGS_BUTTONS
+    } else {
+        (selected + SETTINGS_BUTTONS - 1) % SETTINGS_BUTTONS
+    }
+}
+
 /// 鼠标是否落在侧栏分隔线上（±4px）。
 fn sidebar_divider_hit(x: f32, sidebar_width: f32) -> bool {
     (x - sidebar_width).abs() <= 4.0
@@ -6892,7 +7019,7 @@ fn sidebar_divider_hit(x: f32, sidebar_width: f32) -> bool {
 mod tests {
     use super::{
         clamp_sidebar_width, column_at_x, external_change, matching_brackets, parse_goto_line,
-        scroll_for_drag, selection_text, sidebar_divider_hit, word_bounds,
+        scroll_for_drag, selection_text, setting_step, sidebar_divider_hit, word_bounds,
     };
 
     #[test]
@@ -7030,5 +7157,18 @@ mod tests {
             RenameEdit { path: std::path::PathBuf::from("a.py"), start_line: 1, start_character: 3, end_line: 1, end_character: 6, new_text: "bar".to_string() },
         ];
         assert_eq!(super::apply_rename_edits(text, &edits), "bar = 1\n中文 bar\n");
+    }
+
+    #[test]
+    fn setting_step_cycles_three_buttons_both_ways() {
+        // 前进：0→1→2→0；后退：0→2→1→0。
+        assert_eq!(setting_step(0, true), 1);
+        assert_eq!(setting_step(1, true), 2);
+        assert_eq!(setting_step(2, true), 0);
+        assert_eq!(setting_step(0, false), 2);
+        assert_eq!(setting_step(2, false), 1);
+        // 越界输入先夹紧到最后一个按钮，不会 panic/绕圈。
+        assert_eq!(setting_step(9, true), 0);
+        assert_eq!(setting_step(9, false), 1);
     }
 }
