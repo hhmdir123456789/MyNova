@@ -247,7 +247,7 @@ fn preferred_window_size(event_loop: &ActiveEventLoop) -> LogicalSize<f32> {
     LogicalSize::new(1200.0, 800.0)
 }
 
-/// 启动自检：WSL 发行版是否可用（top 依赖它）。最多等 2 秒。
+/// 启动自检：WSL 发行版是否可用（top 依赖它）。最多等 300ms，超时按不可用处理，避免拖慢首帧。
 fn check_wsl_top() -> (bool, String) {
     let distro = std::env::var("MYNOVA_WSL_DISTRO").unwrap_or_else(|_| "Alpine".to_string());
     let mut child = match std::process::Command::new("wsl")
@@ -259,7 +259,7 @@ fn check_wsl_top() -> (bool, String) {
         Ok(child) => child,
         Err(_) => return (false, distro),
     };
-    for _ in 0..20 {
+    for _ in 0..3 {
         match child.try_wait() {
             Ok(Some(status)) => return (status.success(), distro),
             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
