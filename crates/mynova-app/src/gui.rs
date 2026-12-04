@@ -1061,9 +1061,25 @@ impl GuiApp {
         current
     }
 
+    fn menu_disabled_reason(&self, item: &str) -> &'static str {
+        match item {
+            "撤销" => "没有可撤销的操作",
+            "重做" => "没有可重做的操作",
+            "复制" | "剪切" => "没有选区",
+            "粘贴" => "剪贴板为空",
+            "与磁盘比较" | "逐块对比" => "当前文件没有路径",
+            "重命名符号" => "当前文件没有路径或 LSP 未就绪",
+            "方案列表" | "新建方案" => "还没有打开文件夹",
+            "编辑方案目标" | "编辑验收命令" | "运行方案验收" => "没有选中方案",
+            "取消方案验收" => "当前没有运行中的验收",
+            _ => "当前不可用",
+        }
+    }
+
     fn execute_menu_item(&mut self, name: &str) {
         if self.menu_item_disabled(name) {
-            self.show_status("该命令当前不可用");
+            let reason = self.menu_disabled_reason(name);
+            self.show_status(&format!("不可用：{reason}"));
             return;
         }
         match name {
