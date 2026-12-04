@@ -5044,8 +5044,15 @@ impl GuiApp {
         } else {
             format!("    {} 光标", self.editor.extra_cursors().len() + 1)
         };
+        let task = if self.acceptance_running {
+            "    ⟳ 验收运行中…".to_string()
+        } else if self.lsp_starting() {
+            "    ⟳ LSP 启动中…".to_string()
+        } else {
+            String::new()
+        };
         let status = format!(
-            "{}{}  ({language} · {} · {})    行 {}，列 {}    {} 字符{}{}    {}",
+            "{}{}  ({language} · {} · {})    行 {}，列 {}    {} 字符{}{}{}    {}",
             modified,
             self.editor.file_name,
             crate::fileio::encoding_label(self.editor.encoding),
@@ -5055,6 +5062,7 @@ impl GuiApp {
             self.editor.rope.len(),
             hint,
             cursors,
+            task,
             self.lsp_short_status()
         );
 
