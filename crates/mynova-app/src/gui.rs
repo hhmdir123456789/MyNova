@@ -4446,6 +4446,12 @@ impl GuiApp {
                     true
                 }
                 NamedKey::Escape => {
+                    if !self.editor.extra_cursors().is_empty() {
+                        self.editor.clear_extra_cursors();
+                        self.show_status("已清除多光标");
+                        self.window.request_redraw();
+                        return true;
+                    }
                     if self.editor.is_find_mode {
                         self.editor.is_find_mode = false;
                         self.show_status("退出查找模式");
