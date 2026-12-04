@@ -736,3 +736,17 @@ fn multi_cursor_shift_tab_unindents_all_cursors() {
     assert!(editor.undo());
     assert_eq!(editor.rope.as_str(), "    ab\n    cd");
 }
+#[test]
+fn history_reports_undo_redo_availability() {
+    let mut editor = Editor::new();
+    assert!(!editor.history.can_undo());
+    assert!(!editor.history.can_redo());
+    editor.insert_text("a");
+    assert!(editor.history.can_undo());
+    assert!(editor.undo());
+    assert!(editor.history.can_redo());
+    assert!(!editor.history.can_undo());
+    assert!(editor.redo());
+    assert!(editor.history.can_undo());
+    assert!(!editor.history.can_redo());
+}
