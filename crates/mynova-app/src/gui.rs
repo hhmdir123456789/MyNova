@@ -233,6 +233,7 @@ pub struct GuiApp {
     pub rename_target: Option<(PathBuf, String)>,
     pub delete_target: Option<PathBuf>,
     pub recent: Vec<PathBuf>,
+    pub format_on_save: bool,
     pub palette: Option<PaletteState>,
     pub about_modal: bool,
     pub last_backup: std::time::Instant,
@@ -322,6 +323,7 @@ impl GuiApp {
             rename_target: None,
             delete_target: None,
             recent: Vec::new(),
+            format_on_save: false,
             palette: None,
             about_modal: false,
             last_backup: std::time::Instant::now(),
@@ -712,6 +714,14 @@ impl GuiApp {
             "格式化文档" => self.format_document(),
             "重命名符号" => self.rename_symbol_input = Some(String::new()),
             "保存并格式化" => self.save_and_format(),
+            "切换保存时格式化" => {
+                self.format_on_save = !self.format_on_save;
+                self.show_status(if self.format_on_save {
+                    "保存时格式化：开"
+                } else {
+                    "保存时格式化：关"
+                });
+            }
             "清除多光标" => {
                 self.editor.clear_extra_cursors();
                 self.show_status("已清除多光标");
@@ -823,6 +833,7 @@ impl GuiApp {
             dark: self.is_dark(),
             tabs,
             recent: self.recent.clone(),
+            format_on_save: self.format_on_save,
             width: size.width as f32 / scale,
             height: size.height as f32 / scale,
         }
@@ -1965,6 +1976,16 @@ impl GuiApp {
     }
 
     pub fn save_file(&mut self) -> Result<()> {
+        if self.format_on_save && self.is_python() {
+            let text = self.editor.rope.as_str().to_string();
+            if let Some((_, formatted)) = format_text(&text) {
+                if formatted != text {
+                    self.editor.replace_all_undoable(&formatted);
+                    self.is_modified = true;
+                    self.update_title();
+                }
+            }
+        }
         let Some(path) = self.editor.file_path.clone() else {
             return self.save_file_as();
         };
@@ -3261,7 +3282,11 @@ impl GuiApp {
                         return true;
                     }
                     "f" => {
-                        self.toggle_find();
+                        if shift {
+                            self.format_document();
+                        } else {
+                            self.toggle_find();
+                        }
                         return true;
                     }
                     "p" => {
@@ -4858,6 +4883,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "格式化文档",
     "重命名符号",
     "保存并格式化",
+    "切换保存时格式化",
     "添加光标向下",
     "添加光标向上",
 ];
@@ -4948,6 +4974,7 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("format", "格式化文档"),
         ("rename symbol", "重命名符号"),
         ("format and save", "保存并格式化"),
+        ("format on save", "切换保存时格式化"),
         ("add cursor", "添加光标向下"),
     ];
     let query = query.to_lowercase();

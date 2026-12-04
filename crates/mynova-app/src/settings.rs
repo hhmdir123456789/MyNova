@@ -11,6 +11,7 @@ pub struct Session {
     pub recent: Vec<PathBuf>,
     pub width: f32,
     pub height: f32,
+    pub format_on_save: bool,
 }
 
 impl Default for Session {
@@ -21,6 +22,7 @@ impl Default for Session {
             recent: Vec::new(),
             width: 0.0,
             height: 0.0,
+            format_on_save: false,
         }
     }
 }
@@ -79,6 +81,7 @@ pub fn load_from(path: &Path) -> Session {
         recent: strings("recent"),
         width: value["width"].as_f64().unwrap_or(0.0) as f32,
         height: value["height"].as_f64().unwrap_or(0.0) as f32,
+        format_on_save: value["format_on_save"].as_bool().unwrap_or(false),
     }
 }
 
@@ -102,6 +105,7 @@ pub fn save_to(path: &Path, session: &Session) -> std::io::Result<()> {
         "recent": recent,
         "width": session.width,
         "height": session.height,
+        "format_on_save": session.format_on_save,
     });
     std::fs::write(path, serde_json::to_string_pretty(&value).unwrap_or_default())
 }
@@ -121,6 +125,7 @@ mod tests {
             recent: vec![PathBuf::from("C:/b.py"), PathBuf::from("C:/c.py")],
             width: 1200.0,
             height: 800.0,
+            format_on_save: true,
         };
         save_to(&path, &session).unwrap();
         assert_eq!(load_from(&path), session);
