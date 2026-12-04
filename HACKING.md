@@ -272,16 +272,14 @@ Windows 需要 MSVC 工具链；Linux 需要 x11/wayland 开发包。
 - 测试是可执行的行为契约，不是装饰。**禁止** `assert!(true)`、
   `assert_eq!(1, 1)` 这类永远通过的"防护测试"。
 - 每个新行为至少一条测试；中文/Emoji 是必测项。
-- 基线：`cargo test --workspace` → **179 passed**（2026-12-04，含 mcp/benches）。
-- 测试位置：
-  - `crates/mynova-core/tests/core_tests.rs`（64 条：字符索引/行列/行操作/撤销/查找/多光标/diff/merge3）
-  - `crates/mynova-editor/tests/editor_tests.rs`（30 条：视图层委托）
-  - `crates/mynova-app/src/syntax.rs` 的 `#[cfg(test)] mod tests`（11 条：词法着色）
-  - `crates/mynova-app/src/explorer.rs` 的 `#[cfg(test)] mod tests`（8 条：文件树/搜索）
-  - `crates/mynova-app/src/runner.rs` 的 `#[cfg(test)] mod tests`（6 条：进程输出/退出码/shell 包装）
-  - `crates/mynova-app/src/lsp.rs` 的 `#[cfg(test)] mod tests`（7 条：URI/UTF-16/分帧/诊断/补全/引号清洗）
-  - `crates/mynova-app/src/gui.rs` 的 `#[cfg(test)] mod tests`（4 条：鼠标列命中 + 选词）
-  - `crates/mynova-app/src/pty.rs` 的 `#[cfg(test)] mod tests`（2 条：ANSI 剥离）
+- 基线：`cargo test --workspace` → **197 passed, 0 failed**（2026-12-05，22 个套件，0 warning）。
+- 测试位置（按套件实测条数）：
+  - `crates/mynova-core/src/lib.rs` 内部单测 36 条
+  - `crates/mynova-core/tests/core_tests.rs`（65 条：字符索引/行列/行操作/撤销/查找/多光标/diff/merge3）
+  - `crates/mynova-editor/tests/editor_tests.rs`（9 条：视图层委托）
+  - `crates/mynova-gpu/src/renderer.rs`（3 条：模态几何 / 顶点裁剪 / 光标列边界）
+  - `crates/mynova-app/src/*.rs` 各 `mod tests`（合计 75 条：syntax/explorer/runner/lsp/pty/gui/settings…）
+  - `crates/mynova-mcp/src/main.rs`（9 条：白名单/只读/审计/超时）
 - 测试失败先怀疑实现，再怀疑测试期望（本次修复中确实有 3 条测试期望写错）。
 
 ## 6. 已知坑
@@ -305,6 +303,8 @@ Windows 需要 MSVC 工具链；Linux 需要 x11/wayland 开发包。
 | 右键"复制"复制不到选区 | 右键时先 `move_cursor_to` 把选区清了，见 3.15 |
 | PTY 里 vim/top 花屏 | 只剥离 ANSI、不做 ANSI 仿真，见 3.14 |
 | 字形缺字 | 图集 1024² 满；目前策略是跳过不画（不 panic），后续做 LRU 淘汰 |
+| 多光标时窗口闪退 | 主光标不在当前绘制行、额外光标在该行时 `cur - line.start_char` 下溢，见 3.24；已修 |
+| Git 提交模态没反应 | 模态只画不接键盘，见 3.24；已修 |
 | `cargo` 报 `invalid type: sequence` | `Cargo.toml` 的 `default-members` 掉进了 `[workspace.dependencies]` |
 
 ## 7. 里程碑
@@ -402,3 +402,42 @@ M1–M4 的交付项均已实现并有构建/测试/截图或磁盘证据。后�
 - 禁用规则集中在 `menu_item_disabled`，原因在 `menu_disabled_reason`。
 - 多光标：`extra_anchors` + `apply_multi_ranges`（合并重叠、一步撤销）；Esc 清空；状态栏计数。
 - 重新加载：`reload_from_disk` 走 `fileio::read_file` + `replace_all_undoable`。
+
+### 3.24 Git 提交模态 / 多光标输入 / E2E 状态通道（2026-12-05）
+
+这一轮把 STATE.md「下一步」1–5 落完，并修掉 E2E 暴露的两个真缺陷。
+
+- **Git 提交模态原来只是"画出来"**：`execute_command("Git 提交")` 只置
+  `git_commit_modal = true`，键盘分支里没有任何代码处理它，Enter/字符都落进正文。
+  现在 `handle_key_event` 在 `close_confirm` 之后加了模态分支：字符/Space 追加、
+  Backspace 退格、Enter 调 `commit_git_message()`、Esc 取消；失败保留输入可重试。
+  `commit_git_message()` 用 `git::commit_all(parent, msg)`，成功后 `refresh_git_at`
+  刷新 `git_summary`，状态栏出现 `⎇ 分支`（有改动时 `±N`）。
+  打开前先用 `git::is_repo()` 拦一层：不是仓库直接提示，不会在没意识到的目录提交。
+- **多光标输入只改主光标**：`Key::Character` / `Named(Space)` / IME Commit 原来都调
+  `insert_text()`，额外光标不动（与 `apply_multi_ranges` 的一步撤销能力不匹配）。
+  三处统一改 `insert_text_multi()`：无额外光标时它退化为单点插入，有额外光标时
+  所有光标同时插入并记成**一个 compound Edit**，一次 Ctrl+Z 全部还原。
+- **多光标渲染 panic（E2E 抓到）**：`cursor_here` 是"本行有任意光标"（含额外光标），
+  主光标在别的行时 `cur - line.start_char` 下溢 panic（`renderer.rs`）。
+  抽出 `caret_col(cur, line_start, char_count) -> Option<usize>` 显式判边界，
+  单测 `caret_col_rejects_primary_cursor_from_another_line` 锁住"主光标不在本行 → None"。
+  没有这条 E2E，这个 panic 只有在"主光标在上一行 + 额外光标在下一行"时才复现。
+- **`MYNOVA_DEBUG_STATE=1`**：`GuiApp::render()` 每帧往 stderr 打一行
+  `STATE {json}`，字段 `gutter/cursors/lines/folded/total_lines/git/modified/commit_modal/status`。
+  `cases.ps1` 用它做语义断言（可见行号、两行文本、光标数、Git 摘要），
+  比"截图不是白帧"强一档；`MYNOVA_DEBUG_KEYS/RENDER/START` 语义不变。
+- **P0-02 裁剪决策：保留顶点裁剪，不引入 GPU scissor**。
+  理由：正文层的裁剪已经在顶点生成期完成（`push_text` 按 `clip_right` 跳过、
+  `push_rect` 收窄），语义等价于右边界 scissor；改成两次 draw call 需要把
+  `build_vertices` 的顶点分桶，而"画面是否被误裁"目前只能靠人看截图，
+  白帧比例在深色主题下恒为 1.0，**没有自动判据**能兜住 scissor 坐标写错的回归。
+  因此把语义收进纯函数 `clip_rect_width()` 并加单测
+  （`clip_rect_width_drops_fully_hidden_and_clamps_crossing`），
+  行为验收记录写在 `docs/e2e/README.md`「P0-02 裁剪决策」。
+- **E2E 扩展**：`tools/e2e/cases.ps1` 支持 `-File`（覆盖所有用例打开的文件）、
+  `-FixtureDir`、`-Only`（按名字过滤，`folding,git,multicursor` 便于单跑）、
+  用例内 `Fixture/Steps/Prepare/Cleanup/Check/AllowModified/MinNonWhite`；
+  新增 `fixtures/fold.py`（两个 def）、`fixtures/multi.py`（三行等长文本），
+  用例 `folding`（Alt+V → 7×DOWN → Enter，行号 1→5）、
+  `git`（%TEMP% 临时仓库，禁止碰真实仓库）、`multicursor`（两行同改 + 一步撤销）。

@@ -1295,8 +1295,22 @@ impl GuiApp {
             "重新加载文件" => self.reload_from_disk(),
             "折叠/展开当前块" => self.toggle_fold_at_cursor(),
             "Git 提交" => {
-                self.git_commit_message.clear();
-                self.git_commit_modal = true;
+                // 只在真实仓库里打开模态：没有 .git 时直接提示，避免提交到用户
+                // 没意识到的目录（E2E 也在临时仓库里跑）。
+                let root = self
+                    .editor
+                    .file_path
+                    .as_ref()
+                    .and_then(|path| path.parent())
+                    .map(|parent| parent.to_path_buf());
+                match root {
+                    Some(root) if crate::git::is_repo(&root) => {
+                        self.git_commit_message.clear();
+                        self.git_commit_modal = true;
+                    }
+                    Some(_) => self.show_status("当前目录不是 Git 仓库"),
+                    None => self.show_status("当前文件没有磁盘路径，无法提交"),
+                }
                 self.window.request_redraw();
             }
             "切换右侧面板" => {
@@ -2620,6 +2634,38 @@ impl GuiApp {
         });
     }
 
+    /// 执行「Git 提交」模态里输入的信息，并刷新状态栏摘要。
+    ///
+    /// 失败时保留模态与输入，用户可以直接再按 Enter 重试（例如先配置 user.email）。
+    fn commit_git_message(&mut self) {
+        let root = self
+            .editor
+            .file_path
+            .as_ref()
+            .and_then(|path| path.parent())
+            .map(|parent| parent.to_path_buf());
+        let Some(root) = root else {
+            self.git_commit_modal = false;
+            self.show_status("当前文件没有磁盘路径，无法提交");
+            self.window.request_redraw();
+            return;
+        };
+        match crate::git::commit_all(&root, &self.git_commit_message) {
+            Ok(out) => {
+                self.git_commit_modal = false;
+                self.refresh_git_at(&root);
+                let summary = out
+                    .lines()
+                    .next()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| "提交成功".to_string());
+                self.show_status(&format!("已提交：{summary}"));
+            }
+            Err(err) => self.show_status(&format!("提交失败：{err}")),
+        }
+        self.window.request_redraw();
+    }
+
     pub fn open_folder(&mut self, path: PathBuf) {
         self.refresh_git_at(&path);
         self.sidebar.root = Some(path);
@@ -3210,7 +3256,8 @@ impl GuiApp {
             }
             Ime::Commit(text) if !text.is_empty() => {
                 self.preedit.clear();
-                self.editor.insert_text(&text);
+                // 与键盘输入一致：多光标时每个光标都插入。
+                self.editor.insert_text_multi(&text);
                 self.is_modified = true;
                 self.update_title();
                 self.report_cursor();
@@ -3889,6 +3936,30 @@ impl GuiApp {
                 }
                 _ => return true,
             }
+        }
+        if self.git_commit_modal {
+            match &key_event.logical_key {
+                Key::Character(ch) if !self.modifiers.control_key() => {
+                    self.git_commit_message.push_str(ch);
+                }
+                Key::Named(NamedKey::Space) if !self.modifiers.control_key() => {
+                    self.git_commit_message.push(' ');
+                }
+                Key::Named(NamedKey::Backspace) => {
+                    self.git_commit_message.pop();
+                }
+                Key::Named(NamedKey::Enter) => {
+                    self.commit_git_message();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.git_commit_modal = false;
+                    self.show_status("已取消提交");
+                }
+                _ => {}
+            }
+            self.window.request_redraw();
+            return true;
         }
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
@@ -4608,7 +4679,7 @@ impl GuiApp {
                     true
                 }
                 NamedKey::Space => {
-                    self.editor.insert_text(" ");
+                    self.editor.insert_text_multi(" ");
                     self.is_modified = true;
                     self.update_title();
                     true
@@ -4650,7 +4721,7 @@ impl GuiApp {
                 // AltGr（Ctrl+Alt）是字符输入，不是快捷键
                 if ctrl && alt {
                     if !ch.is_empty() && !ch.chars().any(|c| c.is_control()) {
-                        self.editor.insert_text(ch);
+                        self.editor.insert_text_multi(ch);
                         self.is_modified = true;
                         self.update_title();
                         return true;
@@ -4661,7 +4732,9 @@ impl GuiApp {
                 }
                 let text = ch.as_str();
                 if !text.is_empty() && !text.chars().any(|c| c.is_control()) {
-                    self.editor.insert_text(text);
+                    // 多光标下每个光标都要插入；`insert_text_multi` 在没有额外
+                    // 光标时退化为普通单点插入，并记成一步撤销。
+                    self.editor.insert_text_multi(text);
                     self.is_modified = true;
                     self.update_title();
                     true
@@ -5221,8 +5294,13 @@ impl GuiApp {
         } else {
             String::new()
         };
+        let git = self
+            .git_summary
+            .as_deref()
+            .map(|summary| format!("    {summary}"))
+            .unwrap_or_default();
         let status = format!(
-            "{}{}  ({language} · {} · {})   |   行 {}，列 {}   |   {} 字符{}{}{}   |   {}",
+            "{}{}  ({language} · {} · {})   |   行 {}，列 {}   |   {} 字符{}{}{}{}   |   {}",
             modified,
             self.editor.file_name,
             crate::fileio::encoding_label(self.editor.encoding),
@@ -5233,6 +5311,7 @@ impl GuiApp {
             hint,
             cursors,
             task,
+            git,
             self.lsp_short_status()
         );
 
@@ -6260,6 +6339,39 @@ impl GuiApp {
                     }
                 }
             }
+        }
+        if std::env::var_os("MYNOVA_DEBUG_STATE").is_some() {
+            // E2E 用的机器可读状态：每一帧一行 JSON，写 stderr。
+            // 断言"画面"而不是"日志口径"：gutter/lines 都是本帧真正送去绘制的内容。
+            let gutter: Vec<usize> = frame.lines.iter().take(40).map(|line| line.number).collect();
+            let mut cursor_lines = vec![self.editor.cursor.line];
+            cursor_lines.extend(
+                self.editor
+                    .extra_cursors()
+                    .iter()
+                    .map(|cursor| cursor.line),
+            );
+            let lines: Vec<String> = frame
+                .lines
+                .iter()
+                .take(6)
+                .map(|line| {
+                    let text: String = line.spans.iter().map(|span| span.text.as_str()).collect();
+                    text.chars().take(80).collect()
+                })
+                .collect();
+            let state = serde_json::json!({
+                "gutter": gutter,
+                "cursors": cursor_lines,
+                "lines": lines,
+                "folded": self.folded.len(),
+                "total_lines": frame.total_lines,
+                "git": self.git_summary.clone().unwrap_or_default(),
+                "modified": self.is_modified,
+                "commit_modal": self.git_commit_modal,
+                "status": frame.status,
+            });
+            eprintln!("STATE {state}");
         }
         self.renderer.render(&frame)
     }

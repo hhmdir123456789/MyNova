@@ -1,13 +1,18 @@
-﻿# MyNova 窗口 E2E 冒烟用例（6 类：startup / menu / settings / find / terminal / panel）。
+﻿# MyNova 窗口 E2E 冒烟用例（9 类：startup / menu / settings / find / terminal / panel /
+# folding / git / multicursor）。
 #
 # 依赖（已构建好，脚本不会重新编译主应用）：
 #   target\debug\mynova-app.exe
 #   tools\e2e\target\debug\e2e.exe
 #
-# 每条用例都会：Start-Process 启动 mynova-app（打开 README.md）
+# 每条用例都会：Start-Process 启动 mynova-app（打开用例文件）
 #   → 按 PID + 标题锁定窗口 → 把窗口摆到屏幕内 → 发按键/点击 → 截图
 #   → 校验 e2e 退出码 / PNG 是否生成 / 白帧比例 / 标题未被改成 "*"（按键漏进正文）
+#   → 解析应用 stderr 里的 STATE JSON 做语义断言（折叠行号、Git 提交、多光标同改）
 #   → 只杀掉本用例启动的进程。
+#
+# 用例文件：默认 README.md；用例可用 Fixture 指定 tools\e2e\fixtures\ 下的文件，
+# 命令行 -File 可临时覆盖**所有**用例打开的文件（逐个手工复现时用）。
 #
 # 桌面互斥：本脚本会在 %TEMP%\mynova-desktop-e2e.lock 上拿锁再跑 GUI 用例，
 # 避免和其它子代理/用户的自动化同时抢前台导致按键串窗。锁内容为 pid/时间戳/用例名；
@@ -16,6 +21,7 @@
 # 用法：
 #   pwsh -File tools\e2e\cases.ps1
 #   pwsh -File tools\e2e\cases.ps1 -OutDir docs\e2e -SettleMs 800
+#   pwsh -File tools\e2e\cases.ps1 -File tools\e2e\fixtures\fold.py
 #   pwsh -File tools\e2e\cases.ps1 -LockWaitSec 0 -NoLock   # 明确知道桌面空闲时跳过锁
 [CmdletBinding()]
 param(
@@ -45,7 +51,15 @@ param(
     # 锁超过这个秒数视为陈旧锁并接管
     [int]$LockStaleSec = 600,
     # 明确跳过桌面锁（仅当确认桌面空闲时使用）
-    [switch]$NoLock
+    [switch]$NoLock,
+    # 覆盖所有用例打开的文件（绝对路径或相对 Root）；空 = 各用例自己的 Fixture/README.md
+    [string]$File = '',
+    # fixture 目录（默认 tools\e2e\fixtures）
+    [string]$FixtureDir = '',
+    # 白帧判定的中心非白比例下限；新用例会在用例内单独提高
+    [double]$MinNonWhite = 0.005,
+    # 只跑指定用例（逗号分隔、支持通配符），如 -Only folding,git,multicursor
+    [string]$Only = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -59,6 +73,7 @@ if (-not $OutDir) {
 if (-not $AppExe) { $AppExe = Join-Path $Root 'target\debug\mynova-app.exe' }
 if (-not $E2eExe) { $E2eExe = Join-Path $Root 'tools\e2e\target\debug\e2e.exe' }
 if (-not $LockPath) { $LockPath = Join-Path $env:TEMP 'mynova-desktop-e2e.lock' }
+if (-not $FixtureDir) { $FixtureDir = Join-Path $Root 'tools\e2e\fixtures' }
 
 if (-not (Test-Path -LiteralPath $AppExe)) {
     throw "找不到应用 exe: $AppExe（不重新构建主应用，请先确认现有构建存在）"
@@ -72,11 +87,12 @@ if (-not (Test-Path -LiteralPath (Join-Path $Root 'README.md'))) {
 $OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
-$title = 'README.md - MyNova 编辑器'
-
 # 自动化时关掉 IME：Windows 开着输入法时按键会被送进 IME，
 # 应用只会收到 Named(Process)，Alt+E / 字母都不可靠。
 $env:MYNOVA_IME = '0'
+# 让应用每帧往 stderr 打一行 `STATE {...}` JSON：用例据此断言"画面内容"
+# （可见行号/行文本/光标数/Git 摘要），而不是只看截图非白。
+$env:MYNOVA_DEBUG_STATE = '1'
 
 # ── 桌面互斥锁 ──────────────────────────────────────────────────
 
@@ -179,127 +195,296 @@ function Acquire-DesktopLock {
     }
 }
 
-function Invoke-MyNovaCaseOnce {
-    param(
-        [Parameter(Mandatory = $true)][string]$Name,
-        [string]$Keys = '',
-        [string]$Click = '',
-        [int]$PostMs = 0,
-        [string]$Expect = ''
-    )
+# ── 用例文件 / 状态断言 ────────────────────────────────────────
 
-    $png = Join-Path $OutDir "$Name.png"
-    $log = Join-Path $OutDir "$Name.log"
-    $stdout = Join-Path $OutDir "$Name.stdout.log"
-    foreach ($path in @($png, $log, $stdout)) {
+function Resolve-CaseFile {
+    param($Case)
+    if ($File) {
+        if ([System.IO.Path]::IsPathRooted($File)) { return $File }
+        return (Join-Path $Root $File)
+    }
+    if ($Case.Fixture) { return (Join-Path $FixtureDir $Case.Fixture) }
+    return (Join-Path $Root 'README.md')
+}
+
+# 读应用 stderr 里的 STATE JSON 行（MYNOVA_DEBUG_STATE=1 时每帧一行）。
+function Read-StateObjects {
+    param([string]$LogPath)
+    $objects = @()
+    if (-not (Test-Path -LiteralPath $LogPath)) { return $objects }
+    foreach ($line in @(Get-Content -LiteralPath $LogPath -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+        if ($line -notmatch '^STATE (.+)$') { continue }
+        try { $objects += ($Matches[1] | ConvertFrom-Json) } catch { }
+    }
+    return $objects
+}
+
+# 折叠：用「视图」菜单（ALT+V 打开，第 8 项）折叠第 1 行的 def 块。
+# fold.py 第 1 个 def 占 1–4 行，折叠后行号应变成 1,5,6,...
+function Assert-FoldingState {
+    param($Ctx)
+    $states = @($Ctx.States)
+    if ($states.Count -eq 0) { throw '没有收到 STATE 行（MYNOVA_DEBUG_STATE 没生效？）' }
+    $last = $states[-1]
+    $gutter = @($last.gutter)
+    if ($gutter.Count -lt 2) { throw "可见行号不足：$($gutter -join ',')" }
+    if ($gutter[0] -ne 1 -or $gutter[1] -ne 5) {
+        throw "折叠后行号应以 1,5 开头，实际 $($gutter -join ',')"
+    }
+    if ([int]$last.folded -lt 1) { throw "folded=$($last.folded)（没有折叠任何块）" }
+    return "folded=$($last.folded)，gutter=$($gutter -join ',')"
+}
+
+# Git：在 %TEMP% 的临时仓库里造 1 个基线提交 + 1 个未提交改动，
+# 应用里「Git 提交」输入 e2e commit，断言仓库出现第 2 个提交且工作区干净。
+function New-GitFixture {
+    $dir = Join-Path $env:TEMP ("mynova-git-e2e-" + [System.IO.Path]::GetRandomFileName())
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    # 原生命令的 stderr 一律丢进 $null：脚本开了 $ErrorActionPreference=Stop，
+    # `2>&1` 会把 git 的 "LF will be replaced by CRLF" 警告变成终止性错误。
+    git -C $dir init -q 2>$null | Out-Null
+    git -C $dir config user.email 'e2e@example.com' 2>$null
+    git -C $dir config user.name 'e2e' 2>$null
+    git -C $dir config core.autocrlf false 2>$null
+    $file = Join-Path $dir 'git_case.py'
+    [System.IO.File]::WriteAllText($file, "print('base')`n", [System.Text.UTF8Encoding]::new($false))
+    git -C $dir add -A 2>$null | Out-Null
+    git -C $dir commit -q -m 'base' 2>$null | Out-Null
+    [System.IO.File]::WriteAllText($file, "print('changed')`n", [System.Text.UTF8Encoding]::new($false))
+    $script:gitRepo = $dir
+    return $file
+}
+
+function Assert-GitCase {
+    param($Ctx)
+    $repo = $script:gitRepo
+    if (-not $repo) { throw '临时仓库未创建' }
+    if (-not $repo.StartsWith($env:TEMP, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "拒绝在临时目录外断言 Git 提交：$repo"
+    }
+    $log = @(git -C $repo log --format='%s' 2>$null)
+    if ($LASTEXITCODE -ne 0) { throw "git log 失败：$($log -join ' ')" }
+    if ($log.Count -ne 2) { throw "提交数应为 2，实际 $($log.Count)：$($log -join ' / ')" }
+    # 宿主 CapsLock 可能为 ON，模态里输入的是大写，所以忽略大小写断言。
+    if ($log[0] -notmatch '(?i)^e2e commit$') { throw "最新提交信息不对：$($log[0])" }
+    $dirty = @(git -C $repo status --porcelain 2>$null | Where-Object { $_ -match '\S' })
+    if ($dirty.Count -ne 0) { throw "提交后工作区应干净：$($dirty -join '; ')" }
+    $states = @($Ctx.States)
+    if ($states.Count -eq 0) { throw '没有收到 STATE 行（MYNOVA_DEBUG_STATE 没生效？）' }
+    $last = $states[-1]
+    if ("$($last.git)" -notmatch '⎇\s+(master|main)$') {
+        throw "提交后状态栏 Git 摘要应为「⎇ 分支」且无 ±N，实际 '$($last.git)'"
+    }
+    return "提交 '$($log[0])'，状态栏 '$($last.git)'，工作区干净"
+}
+
+# 多光标：Ctrl+Shift+P → 别名 add cursor → 添加光标向下 → 输入 X。
+# 断言 STATE 里出现 lines=Xaaa/Xbbb（两行同改，cursors=2），随后 Ctrl+Z
+# 一次撤销回到 aaa/bbb（history 里是 compound Edit）。
+function Assert-MulticursorCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    if ($states.Count -eq 0) { throw '没有收到 STATE 行（MYNOVA_DEBUG_STATE 没生效？）' }
+    $typedIndex = -1
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $s = $states[$i]
+        $lines = @($s.lines)
+        if ($lines.Count -ge 2 -and $lines[0].ToLower() -eq 'xaaa' -and $lines[1].ToLower() -eq 'xbbb' -and @($s.cursors).Count -eq 2) {
+            $typedIndex = $i
+            break
+        }
+    }
+    if ($typedIndex -lt 0) {
+        throw "没有观察到两行同改（期望 lines=xaaa,xbbb 且 cursors=2）"
+    }
+    $undoneIndex = -1
+    for ($i = $typedIndex + 1; $i -lt $states.Count; $i++) {
+        $s = $states[$i]
+        $lines = @($s.lines)
+        if ($lines.Count -ge 2 -and $lines[0] -eq 'aaa' -and $lines[1] -eq 'bbb') {
+            $undoneIndex = $i
+            break
+        }
+    }
+    if ($undoneIndex -lt 0) { throw '一步撤销后没有回到 aaa/bbb' }
+    return "两行同改（STATE #$typedIndex），一步撤销（STATE #$undoneIndex）"
+}
+
+# ── 单条用例执行 ───────────────────────────────────────────────
+
+function Invoke-MyNovaCaseOnce {
+    param($Case)
+
+    $name = $Case.Name
+
+    $steps = $Case.Steps
+    if (-not $steps) {
+        $steps = @(@{ Keys = $Case.Keys; Click = $Case.Click; PostMs = $Case.PostMs; Png = "$name.png" })
+    }
+
+    $pngs = @()
+    foreach ($step in $steps) {
+        $pngName = if ($step.Png) { $step.Png } else { "$name.png" }
+        $pngs += (Join-Path $OutDir $pngName)
+    }
+    $appLog = Join-Path $OutDir "$name.app.log"
+    $appOut = Join-Path $OutDir "$name.app.stdout.log"
+    $e2eLog = Join-Path $OutDir "$name.log"
+    foreach ($path in (@($appLog, $appOut, $e2eLog) + $pngs)) {
         if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
     }
 
-    Write-Host "== 用例 $Name =="
-    if ($Expect) { Write-Host "   期望: $Expect" }
-    $proc = Start-Process -FilePath $AppExe -ArgumentList 'README.md' `
-        -WorkingDirectory $Root -PassThru
-    Write-Host "   启动 mynova-app pid=$($proc.Id)"
-
     $result = [pscustomobject]@{
-        Name   = $Name
+        Name   = $name
         Ok     = $false
-        Path   = $png
+        Path   = ($pngs -join ', ')
         Bytes  = 0
         Ratio  = ''
         Detail = ''
         Error  = ''
     }
+
+    $proc = $null
+    $e2eLines = @()
     try {
-        $e2eArgs = @(
-            '--pid', [string]$proc.Id,
-            '--title', $title,
-            '--wait-ms', [string]$WaitMs,
-            '--settle-ms', [string]$SettleMs,
-            '--window-rect', $WindowRect,
-            '--key-delay-ms', [string]$KeyDelayMs,
-            '--out', $png
-        )
-        if ($Keys) { $e2eArgs += @('--keys', $Keys) }
-        if ($Click) { $e2eArgs += @('--click', $Click) }
-        if ($PostMs -gt 0) { $e2eArgs += @('--post-keys-ms', [string]$PostMs) }
+        # 用例文件在 try 里解析：Prepare 失败（例如 git 不可用）也要记成该用例
+        # FAIL，而不是中断整个脚本。
+        $openFile = Resolve-CaseFile $Case
+        if ($Case.Prepare) { $openFile = & $Case.Prepare }
+        if (-not (Test-Path -LiteralPath $openFile)) { throw "找不到用例文件: $openFile" }
+        $openFile = (Resolve-Path -LiteralPath $openFile).Path
+        $windowTitle = ([System.IO.Path]::GetFileName($openFile)) + ' - MyNova 编辑器'
 
-        # 用 Start-Process 重定向，避免 PowerShell 5.1 把原生 stderr 当成
-        # terminating error（$ErrorActionPreference=Stop 时 2>&1 会提前抛异常）。
-        $quoted = foreach ($arg in $e2eArgs) {
-            if ($arg -match '\s') { '"' + $arg.Replace('"', '\"') + '"' } else { $arg }
-        }
-        $e2eProc = Start-Process -FilePath $E2eExe -ArgumentList ($quoted -join ' ') `
-            -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $log
-        $code = $e2eProc.ExitCode
-        $outLines = @(Get-Content -LiteralPath $stdout -ErrorAction SilentlyContinue)
-        $errLines = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue)
-        foreach ($line in (@($outLines) + @($errLines))) { Write-Host "   e2e> $line" }
-        (@($outLines) + @($errLines)) | Set-Content -LiteralPath $log -Encoding UTF8
-        Remove-Item -LiteralPath $stdout -Force -ErrorAction SilentlyContinue
+        Write-Host "== 用例 $name =="
+        Write-Host "   文件: $openFile"
+        if ($Case.Expect) { Write-Host "   期望: $($Case.Expect)" }
 
-        if ($code -ne 0) {
-            throw "e2e 退出码 $code（窗口/按键/白帧检查失败）"
-        }
-        if (-not (Test-Path -LiteralPath $png)) {
-            throw "截图未生成: $png"
-        }
-        $info = Get-Item -LiteralPath $png
-        if ($info.Length -lt 10000) {
-            throw "截图过小（疑似白帧/未绘制）: $($info.Length) bytes"
+        # 重定向应用 stdout/stderr：留下启动日志，也作为 STATE 断言的来源。
+        $proc = Start-Process -FilePath $AppExe -ArgumentList ('"' + $openFile + '"') `
+            -WorkingDirectory $Root -PassThru `
+            -RedirectStandardOutput $appOut -RedirectStandardError $appLog
+        Write-Host "   启动 mynova-app pid=$($proc.Id)"
+        $stepIndex = 0
+        foreach ($step in $steps) {
+            $stepIndex += 1
+            $png = $pngs[$stepIndex - 1]
+            $stdout = Join-Path $OutDir "$name.$stepIndex.stdout.tmp"
+            $stderr = Join-Path $OutDir "$name.$stepIndex.stderr.tmp"
+            foreach ($path in @($stdout, $stderr)) {
+                if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+            }
+
+            $minRatio = if ($step.MinNonWhite) { [double]$step.MinNonWhite }
+                        elseif ($Case.MinNonWhite) { [double]$Case.MinNonWhite }
+                        else { [double]$MinNonWhite }
+
+            $e2eArgs = @(
+                '--pid', [string]$proc.Id,
+                '--wait-ms', [string]$WaitMs,
+                '--settle-ms', [string]$SettleMs,
+                '--window-rect', $WindowRect,
+                '--key-delay-ms', [string]$KeyDelayMs,
+                '--min-nonwhite-ratio', [string]$minRatio,
+                '--out', $png
+            )
+            # 只有第一步用标题精确锁定；后续步骤正文可能被改（标题多出 "*"），
+            # 这时只按 pid 找窗口，避免把"已修改"误判成"窗口不存在"。
+            if ($stepIndex -eq 1) { $e2eArgs += @('--title', $windowTitle) }
+            if ($step.Keys) { $e2eArgs += @('--keys', $step.Keys) }
+            if ($step.Click) { $e2eArgs += @('--click', $step.Click) }
+            if ($step.PostMs -gt 0) { $e2eArgs += @('--post-keys-ms', [string]$step.PostMs) }
+
+            # 用 Start-Process 重定向，避免 PowerShell 5.1 把原生 stderr 当成
+            # terminating error（$ErrorActionPreference=Stop 时 2>&1 会提前抛异常）。
+            $quoted = foreach ($arg in $e2eArgs) {
+                if ($arg -match '\s') { '"' + $arg.Replace('"', '\"') + '"' } else { $arg }
+            }
+            $e2eProc = Start-Process -FilePath $E2eExe -ArgumentList ($quoted -join ' ') `
+                -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            $code = $e2eProc.ExitCode
+            $outLines = @(Get-Content -LiteralPath $stdout -ErrorAction SilentlyContinue)
+            $errLines = @(Get-Content -LiteralPath $stderr -ErrorAction SilentlyContinue)
+            foreach ($line in (@($outLines) + @($errLines))) { Write-Host "   e2e> $line" }
+            $e2eLines += @($outLines) + @($errLines)
+            Remove-Item -LiteralPath $stdout, $stderr -Force -ErrorAction SilentlyContinue
+
+            if ($code -ne 0) {
+                throw "第 $stepIndex 步 e2e 退出码 $code（窗口/按键/白帧检查失败）"
+            }
+            if (-not (Test-Path -LiteralPath $png)) {
+                throw "第 $stepIndex 步截图未生成: $png"
+            }
+            $info = Get-Item -LiteralPath $png
+            if ($info.Length -lt 10000) {
+                throw "第 $stepIndex 步截图过小（疑似白帧/未绘制）: $($info.Length) bytes"
+            }
+            $ratioLine = @($errLines | Where-Object { $_ -match 'center_nonwhite=([0-9.]+)' }) |
+                Select-Object -Last 1
+            if ($ratioLine -and ($ratioLine -match 'center_nonwhite=([0-9.]+)')) {
+                $result.Ratio = $Matches[1]
+            }
+            $result.Bytes = $info.Length
         }
 
-        # 标题校验：按键若漏进正文，MyNova 会给标题加 "*"。
-        # 本脚本所有用例的按键都应落在命令面板 / 查找栏 / 终端里，正文不应被改。
-        Start-Sleep -Milliseconds 200
-        $winProc = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
-        if ($winProc) {
-            $winProc.Refresh()
-            if ($winProc.MainWindowTitle -match '^\*') {
-                throw "编辑器标题出现 '*'（$($winProc.MainWindowTitle)）：按键进了正文，目标 UI（命令面板/查找栏/终端）没有打开或按键串窗"
+        if (-not $Case.AllowModified) {
+            # 标题校验：按键若漏进正文，MyNova 会给标题加 "*"。
+            # 本脚本所有用例的按键都应落在命令面板 / 查找栏 / 菜单 / 终端里，
+            # 正文不应被改（multicursor 用例主动改正文，用 AllowModified 显式放行）。
+            Start-Sleep -Milliseconds 200
+            $winProc = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
+            if ($winProc) {
+                $winProc.Refresh()
+                if ($winProc.MainWindowTitle -match '^\*') {
+                    throw "编辑器标题出现 '*'（$($winProc.MainWindowTitle)）：按键进了正文，目标 UI（命令面板/查找栏/菜单）没有打开或按键串窗"
+                }
             }
         }
 
-        # e2e 会打印 center_nonwhite，白帧时不会以 0 退出；这里再记一份便于审计。
-        $ratioLine = @($errLines | Where-Object { $_ -match 'center_nonwhite=([0-9.]+)' }) |
-            Select-Object -Last 1
-        $ratio = ''
-        if ($ratioLine -and ($ratioLine -match 'center_nonwhite=([0-9.]+)')) {
-            $ratio = $Matches[1]
+        # 语义断言：读 STATE（应用还活着时读，确保最后几帧已落盘）。
+        $states = @(Read-StateObjects -LogPath $appLog)
+        $ctx = [pscustomobject]@{
+            Name    = $name
+            Pngs    = $pngs
+            OutDir  = $OutDir
+            AppLog  = $appLog
+            States  = $states
+            OpenFile = $openFile
+        }
+        if ($Case.Check) {
+            $result.Detail = (& $Case.Check $ctx)
+        } else {
+            $result.Detail = "center_nonwhite=$($result.Ratio)"
         }
         $result.Ok = $true
-        $result.Bytes = $info.Length
-        $result.Ratio = $ratio
-        $result.Detail = "center_nonwhite=$ratio"
-        Write-Host ("   [PASS] {0} bytes, {1}" -f $info.Length, $result.Detail)
+        Write-Host ("   [PASS] {0} bytes, {1}" -f $result.Bytes, $result.Detail)
     }
     catch {
         $result.Error = $_.Exception.Message
         Write-Host "   [FAIL] $($result.Error)"
     }
     finally {
-        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-        Start-Sleep -Milliseconds 400
+        if ($e2eLines.Count -gt 0) {
+            $e2eLines | Set-Content -LiteralPath $e2eLog -Encoding UTF8
+        }
+        if ($proc) {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Milliseconds 400
+        }
+        if ($Case.Cleanup) { & $Case.Cleanup }
     }
     return $result
 }
 
 # 有并发 GUI 活动（别的 Agent/用户在用桌面）时前台可能被抢走，重试一次。
 function Invoke-MyNovaCase {
-    param(
-        [Parameter(Mandatory = $true)][string]$Name,
-        [string]$Keys = '',
-        [string]$Click = '',
-        [int]$PostMs = 0,
-        [string]$Expect = ''
-    )
+    param($Case)
     $last = $null
     for ($attempt = 1; $attempt -le 2; $attempt++) {
         if ($attempt -gt 1) {
-            Write-Host "   重试 $Name（第 $attempt 次）"
+            Write-Host "   重试 $($Case.Name)（第 $attempt 次）"
             Start-Sleep -Milliseconds 800
         }
-        $last = Invoke-MyNovaCaseOnce -Name $Name -Keys $Keys -Click $Click -PostMs $PostMs -Expect $Expect
+        $last = Invoke-MyNovaCaseOnce -Case $Case
         if ($last.Ok) { return $last }
     }
     return $last
@@ -356,11 +541,67 @@ $cases = @(
         Click  = ''
         PostMs = 900
         Expect = '右侧面板收起为图标栏；状态栏「已隐藏右侧面板」'
+    },
+    @{
+        # 折叠：ALT+V 打开「视图」菜单（第 8 项是「折叠/展开当前块」），
+        # 初始选中第 1 项，7×DOWN → ENTER。fold.py 第 1 个 def 占 1–4 行，
+        # 折叠后可见行号应为 1,5,6,7,8。
+        Name      = 'folding'
+        Fixture   = 'fold.py'
+        MinNonWhite = 0.2
+        Steps     = @(@{
+            Keys   = 'ESC,ALT+V,DOWN,DOWN,DOWN,DOWN,DOWN,DOWN,DOWN,ENTER'
+            PostMs = 800
+            Png    = 'folding.png'
+        })
+        Check  = { param($ctx) Assert-FoldingState $ctx }
+        Expect = '第 1 行 def 折叠为一行，行号 1→5；状态栏「已折叠」'
+    },
+    @{
+        # Git：临时仓库（git init 在 %TEMP%），先把「未提交改动」提交掉。
+        # 面板别名 git commit → 「Git 提交」模态，输入 e2e commit 后 Enter。
+        Name      = 'git'
+        Prepare   = { New-GitFixture }
+        Cleanup   = { if ($script:gitRepo -and (Test-Path -LiteralPath $script:gitRepo)) { Remove-Item -LiteralPath $script:gitRepo -Recurse -Force -ErrorAction SilentlyContinue } }
+        MinNonWhite = 0.2
+        Steps     = @(@{
+            Keys   = 'ESC,CTRL+SHIFT+P,git,SPACE,commit,ENTER,e2e,SPACE,commit,ENTER'
+            PostMs = 1200
+            Png    = 'git.png'
+        })
+        Check  = { param($ctx) Assert-GitCase $ctx }
+        Expect = '模态提交成功：临时仓库第 2 个提交 = e2e commit；状态栏 ⎇ 分支（无 ±N）'
+    },
+    @{
+        # 多光标：命令面板 add cursor → 添加光标向下 → 输入 X（两行同改），
+        # 再一步 CTRL+Z 撤销回原文。两张截图 + STATE 顺序断言双证据。
+        Name      = 'multicursor'
+        Fixture   = 'multi.py'
+        AllowModified = $true
+        MinNonWhite = 0.2
+        Steps     = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,add,SPACE,cursor,ENTER,X'; PostMs = 700; Png = 'multicursor-typed.png' },
+            @{ Keys = 'CTRL+Z'; PostMs = 700; Png = 'multicursor.png' }
+        )
+        Check  = { param($ctx) Assert-MulticursorCase $ctx }
+        Expect = '两行同时插入 X（两个光标），一次 CTRL+Z 两行同时复原'
     }
 )
 
 $lockHeld = $false
 $results = @()
+$runCases = $cases
+if ($Only) {
+    $patterns = @($Only.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $runCases = @($cases | Where-Object {
+        $case = $_
+        @($patterns | Where-Object { $case.Name -like $_ }).Count -gt 0
+    })
+    if ($runCases.Count -eq 0) {
+        throw "-Only '$Only' 没有匹配任何用例（可用：$($cases.Name -join ', ')）"
+    }
+    Write-Host "只跑用例: $($runCases.Name -join ', ')"
+}
 try {
     if ($NoLock) {
         Write-Host '桌面锁: 已按 -NoLock 跳过'
@@ -373,9 +614,8 @@ try {
         $lockHeld = $true
     }
 
-    foreach ($case in $cases) {
-        $results += Invoke-MyNovaCase -Name $case.Name -Keys $case.Keys -Click $case.Click `
-            -PostMs $case.PostMs -Expect $case.Expect
+    foreach ($case in $runCases) {
+        $results += Invoke-MyNovaCase -Case $case
     }
 }
 finally {
@@ -389,6 +629,7 @@ Write-Host '截图:'
 foreach ($r in $results) {
     $state = if ($r.Ok) { 'PASS' } else { 'FAIL' }
     Write-Host ("  [{0}] {1}  {2}  {3} bytes" -f $state, $r.Name, $r.Path, $r.Bytes)
+    if ($r.Detail) { Write-Host ("          {0}" -f $r.Detail) }
 }
 Write-Host "截图目录: $OutDir"
 
@@ -397,5 +638,5 @@ if ($failed.Count -gt 0) {
     Write-Host ("结果: {0}/{1} 条用例失败" -f $failed.Count, $results.Count) -ForegroundColor Red
     exit 1
 }
-Write-Host ("结果: {0}/{0} 用例产出通过白帧检查的截图（具体画面见 docs/e2e/README.md 的「期望画面」）" -f $results.Count) -ForegroundColor Green
+Write-Host ("结果: {0}/{0} 用例通过（白帧 + 标题守卫 + STATE 语义断言）" -f $results.Count) -ForegroundColor Green
 exit 0

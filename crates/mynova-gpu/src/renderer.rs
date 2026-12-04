@@ -1225,28 +1225,32 @@ impl Renderer {
 
             // 光标准星
             if let Some(cur) = frame.cursor {
+                // `cursor_here` 对"本行有任意光标"为真（主光标或额外光标），
+                // 但主光标可能根本不在本行：多光标时 cur < line.start_char，
+                // 直接相减会下溢并 panic（E2E multicursor 用例复现）。
                 if cursor_here {
-                    let col = cur - line.start_char;
-                    let mut x = text_x;
-                    let mut walked = 0;
-                    'walk: for span in &line.spans {
-                        for ch in span.text.chars() {
-                            if walked >= col {
-                                break 'walk;
+                    if let Some(col) = caret_col(cur, line.start_char, char_count) {
+                        let mut x = text_x;
+                        let mut walked = 0;
+                        'walk: for span in &line.spans {
+                            for ch in span.text.chars() {
+                                if walked >= col {
+                                    break 'walk;
+                                }
+                                x += self.advance_of(ch, BODY_PX);
+                                walked += 1;
                             }
-                            x += self.advance_of(ch, BODY_PX);
-                            walked += 1;
                         }
-                    }
-                    if x >= text_left && x <= width {
-                        self.push_rect(
-                            x,
-                            y_top + 1.0,
-                            2.0,
-                            line_h - 2.0,
-                            self.color(frame.cursor_color, 0.95),
-                            &mut vertices,
-                        );
+                        if x >= text_left && x <= width {
+                            self.push_rect(
+                                x,
+                                y_top + 1.0,
+                                2.0,
+                                line_h - 2.0,
+                                self.color(frame.cursor_color, 0.95),
+                                &mut vertices,
+                            );
+                        }
                     }
                 }
             }
@@ -1857,11 +1861,9 @@ impl Renderer {
     ) {
         // 正文层裁剪：起点已越界直接丢弃，跨界则收窄到 `rect_clip_x`。
         // `rect_clip_x` 默认为 f32::MAX，非正文层不受影响。
-        let clip = self.rect_clip_x;
-        if x >= clip {
+        let Some(w) = clip_rect_width(x, w, self.rect_clip_x) else {
             return;
-        }
-        let w = if x + w > clip { clip - x } else { w };
+        };
         let u = self.white_uv[0];
         let v = self.white_uv[1];
         self.push_quad(x, y, x + w, y + h, u, v, u, v, color, out);
@@ -2008,6 +2010,28 @@ impl Renderer {
     }
 }
 
+/// 正文层顶点裁剪：把矩形右边界收窄到 `clip`，起点已在裁剪线右侧时返回 `None`。
+///
+/// P0-02 决策：保留顶点裁剪（不引入 GPU scissor），语义由本函数单测锁定；
+/// 理由与验收记录见 `docs/e2e/README.md`「P0-02 裁剪决策」。
+fn clip_rect_width(x: f32, w: f32, clip: f32) -> Option<f32> {
+    if x >= clip {
+        return None;
+    }
+    Some(if x + w > clip { clip - x } else { w })
+}
+
+/// 主光标在本行时的相对列号；不在本行返回 `None`。
+///
+/// 多光标时 `cursor_here` 可能由**额外光标**置真，而主光标在别的行
+/// （`cur < line_start`）；这里显式挡住，避免 `cur - line_start` 下溢 panic。
+fn caret_col(cur: usize, line_start: usize, char_count: usize) -> Option<usize> {
+    if cur < line_start || cur > line_start + char_count {
+        return None;
+    }
+    Some(cur - line_start)
+}
+
 fn dim(rgb: [u8; 3]) -> [u8; 3] {
     [rgb[0] / 2, rgb[1] / 2, rgb[2] / 2]
 }
@@ -2150,7 +2174,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 
 #[cfg(test)]
 mod tests {
-    use super::modal_geometry;
+    use super::{caret_col, clip_rect_width, modal_geometry};
 
     #[test]
     fn modal_geometry_centers_and_buttons_stay_inside() {
@@ -2164,5 +2188,27 @@ mod tests {
         let narrow = modal_geometry(500.0, 400.0);
         let (nx, _, nw, _) = narrow.button_rect(1);
         assert!(nx + nw <= narrow.box_x + narrow.box_w);
+    }
+
+    #[test]
+    fn clip_rect_width_drops_fully_hidden_and_clamps_crossing() {
+        // 无裁剪（f32::MAX）：宽度原样保留。
+        assert_eq!(clip_rect_width(10.0, 20.0, f32::MAX), Some(20.0));
+        // 跨界：收窄到裁剪线。
+        assert_eq!(clip_rect_width(10.0, 20.0, 25.0), Some(15.0));
+        // 起点正好在裁剪线上 / 已在右侧：整块丢弃。
+        assert_eq!(clip_rect_width(25.0, 20.0, 25.0), None);
+        assert_eq!(clip_rect_width(30.0, 20.0, 25.0), None);
+    }
+
+    #[test]
+    fn caret_col_rejects_primary_cursor_from_another_line() {
+        // 本行（"aaa" 起始 4，长度 3）内的光标：列号 = 相对位移。
+        assert_eq!(caret_col(4, 4, 3), Some(0));
+        assert_eq!(caret_col(7, 4, 3), Some(3));
+        // 主光标在上一行（多光标时 cursor_here 由额外光标置真）：
+        // 必须返回 None，而不是下溢 panic。
+        assert_eq!(caret_col(0, 4, 3), None);
+        assert_eq!(caret_col(8, 4, 3), None);
     }
 }

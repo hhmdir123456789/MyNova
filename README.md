@@ -52,6 +52,9 @@
 | Tab 缩进 / 回车保持缩进 | ✅ | 手动验证 + 截图 |
 | 长文件滚动 | ✅ | `docs/editor-long.png`（120 行文件滚到第 51–76 行） |
 | 中文 IME 上屏 | ✅ 基本 | 接 `Ime::Commit`；不画预编辑串 |
+| **代码折叠**（视图菜单「折叠/展开当前块」，Python 缩进块，可见行映射） | ✅ | `docs/e2e/folding.png`（行号 1→5） |
+| **Git 提交**（命令面板「Git 提交」→ 模态输入信息 → 状态栏 `⎇ 分支 ±N` 刷新） | ✅ | `docs/e2e/git.png`；E2E 在 `%TEMP%` 临时仓库里提交并断言 `git log` |
+| **多光标输入 / 一步撤销**（「添加光标向下」后所有光标同时插入，Ctrl+Z 一次还原） | ✅ | `docs/e2e/multicursor-typed.png`、`docs/e2e/multicursor.png` |
 | LSP / DAP / 终端 / Notebook / SSH / WASM | ❌ 仅占位 | 对应 crate 是 3–6 行类型骨架 |
 
 ## 快速开始
@@ -62,7 +65,7 @@
 cargo build --release --bin mynova-app
 cargo run --release --bin mynova-app -- README.md
 cargo run --release --bin mynova-app -- path/to/project   # 打开文件夹
-cargo test --workspace        # 185 passed（2026-12-05）
+cargo test --workspace        # 197 passed（2026-12-05）
 ```
 
 字体：优先用系统 `simhei.ttf` / `msyh.ttc` / `consola.ttf`；都不存在时启动会报错退出。
@@ -118,7 +121,7 @@ powershell -ExecutionPolicy Bypass -File scripts\import-wsl-alpine.ps1
 
 ## 端到端验证记录（2026-12-04）
 
-- `cargo test --workspace` → **185 passed, 0 failed**（2026-12-05），0 warning
+- `cargo test --workspace` → **197 passed, 0 failed**（2026-12-05），0 warning
 - 启动窗口后键入 `abc`，Ctrl+S → 磁盘文件出现 `abc`
 - 键入 `abc`，Ctrl+Z，Ctrl+S → 磁盘文件回到原文，没有 `abc`
 - 打开 120 行文件，连按 3 次 PageDown → 窗口显示 `LINE 051`–`LINE 076`
@@ -340,4 +343,4 @@ target\debug\mynova-mcp.exe
 - 菜单项右侧显示快捷键；禁用项灰显，点击/悬停显示原因。
 - 多光标：状态栏显示 N 光标；Esc 清除额外光标；Tab/Shift+Tab、Enter、粘贴均支持全部光标（一步撤销）。
 - 新增 重新加载文件（别名 eload file）：按磁盘重读，保留编码/换行，可撤销。
-- 测试基线：185 passed，0 warnings（2026-12-05）。
+- 测试基线：197 passed，0 warnings（2026-12-05）。
