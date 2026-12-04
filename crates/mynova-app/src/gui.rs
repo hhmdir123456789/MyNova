@@ -793,6 +793,30 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn open_run_scheme(&mut self) {
+        let Some(run) = self.runs.get(self.run_selected) else {
+            return;
+        };
+        let scheme_id = run.scheme_id.clone();
+        if scheme_id.is_empty() {
+            self.show_status("这条运行没有关联方案");
+            return;
+        }
+        self.refresh_schemes();
+        let Some(index) = self.schemes.iter().position(|scheme| scheme.id == scheme_id) else {
+            self.show_status(&format!("找不到方案 {scheme_id}"));
+            return;
+        };
+        self.scheme_selected = index;
+        self.scheme_detail = true;
+        self.show_schemes = true;
+        self.show_runs = false;
+        self.run_detail = false;
+        self.panel.visible = true;
+        self.show_status(&format!("已打开方案 {scheme_id}"));
+        self.window.request_redraw();
+    }
+
     fn open_hunks(&mut self) {
         let Some(path) = self.editor.file_path.clone() else {
             self.show_status("当前文件还没有路径");
@@ -2688,7 +2712,9 @@ impl GuiApp {
                     return true;
                 }
                 Key::Named(NamedKey::Enter) => {
-                    if self.runs.get(self.run_selected).is_some() {
+                    if self.run_detail {
+                        self.open_run_scheme();
+                    } else if self.runs.get(self.run_selected).is_some() {
                         self.run_detail = true;
                         self.window.request_redraw();
                     }
@@ -4735,7 +4761,7 @@ impl GuiApp {
                                 run.scheme_id.clone()
                             };
                             (
-                                format!("运行详情  {}  Esc 返回列表", run.id),
+                                format!("运行详情  {}  Esc 返回列表  Enter 打开方案", run.id),
                                 vec![
                                     PanelLine {
                                         text: format!("id: {}", run.id),
