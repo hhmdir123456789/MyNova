@@ -6107,7 +6107,7 @@ impl GuiApp {
                 ],
                 active: Some(0),
             }),
-            right_panel: if self.right_panel_visible {
+            right_panel: if self.right_panel_visible && self.menu_open.is_none() {
                 Some(RightPanelView {
                     title: "Content".to_string(),
                     lines: vec![

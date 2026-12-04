@@ -1,0 +1,174 @@
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use anyhow::{bail, Context};
+use clap::Parser;
+
+#[derive(Parser, Debug)]
+#[command(about = "参数化窗口 E2E：找窗口、发按键、点击、截图（带白帧重试）")]
+struct Cli {
+    /// 窗口标题（精确匹配）；与 --pid 同时给出时要求两者都匹配
+    #[arg(long, required_unless_present = "pid")]
+    title: Option<String>,
+
+    /// 目标窗口所属进程 ID。多实例同名窗口时用它锁定本次启动的实例
+    #[arg(long)]
+    pid: Option<u32>,
+
+    /// 逗号分隔的按键序列，如 "ESC,CTRL+SHIFT+P,settings,ENTER"
+    #[arg(long)]
+    keys: Option<String>,
+
+    /// 按键序列中相邻两条描述之间的等待（毫秒）
+    #[arg(long, default_value_t = 300)]
+    key_delay_ms: u64,
+
+    /// 相对客户区点击坐标，"x,y"
+    #[arg(long)]
+    click: Option<String>,
+
+    /// 把窗口移到屏幕内的指定矩形（物理像素），"x,y,w,h"，
+    /// 例如 "0,0,1900,1000"。DPI 感知下用于避免右侧菜单栏被裁掉。
+    #[arg(long = "window-rect")]
+    window_rect: Option<String>,
+
+    /// 截图输出（PNG）
+    #[arg(long)]
+    out: Option<PathBuf>,
+
+    /// full | client
+    #[arg(long, default_value = "full")]
+    capture_mode: String,
+
+    /// 等待窗口出现的最长时间（毫秒）
+    #[arg(long, default_value_t = 7000)]
+    wait_ms: u64,
+
+    /// 窗口出现后/两次截图之间的稳定等待（毫秒），避免抓到未绘制帧
+    #[arg(long, default_value_t = 600)]
+    settle_ms: u64,
+
+    /// 中心区域“非白像素”比例下限；低于此值视为白帧并重试
+    #[arg(long, default_value_t = 0.005)]
+    min_nonwhite_ratio: f64,
+
+    /// RGB 三通道都 >= 该值才算“白”像素
+    #[arg(long, default_value_t = 245)]
+    white_threshold: u8,
+
+    /// 白帧最多重试次数
+    #[arg(long, default_value_t = 30)]
+    max_attempts: u32,
+}
+
+fn window_desc(title: Option<&str>, pid: Option<u32>) -> String {
+    match (title, pid) {
+        (Some(title), Some(pid)) => format!("pid={pid} title={title}"),
+        (Some(title), None) => format!("title={title}"),
+        (None, Some(pid)) => format!("pid={pid}"),
+        (None, None) => "(无过滤条件)".to_string(),
+    }
+}
+
+fn parse_rect(spec: &str) -> anyhow::Result<(i32, i32, i32, i32)> {
+    let parts: Vec<&str> = spec.split(',').map(str::trim).collect();
+    if parts.len() != 4 {
+        bail!("--window-rect 需要 4 个整数 x,y,w,h，收到 {spec}");
+    }
+    let mut values = [0i32; 4];
+    for (index, part) in parts.iter().enumerate() {
+        values[index] = part
+            .parse()
+            .with_context(|| format!("--window-rect 第 {} 项不是整数: {part}", index + 1))?;
+    }
+    if values[2] <= 0 || values[3] <= 0 {
+        bail!("--window-rect 的宽高必须为正，收到 {}x{}", values[2], values[3]);
+    }
+    Ok((values[0], values[1], values[2], values[3]))
+}
+
+fn main() -> anyhow::Result<()> {
+    e2e_core::enable_dpi_awareness();
+    let cli = Cli::parse();
+    if !(0.0..=1.0).contains(&cli.min_nonwhite_ratio) {
+        bail!(
+            "--min-nonwhite-ratio 必须在 0..=1 之间，收到 {}",
+            cli.min_nonwhite_ratio
+        );
+    }
+    if cli.capture_mode != "full" && cli.capture_mode != "client" {
+        bail!(
+            "--capture-mode 只支持 full 或 client，收到 {}",
+            cli.capture_mode
+        );
+    }
+
+    let deadline = Instant::now() + Duration::from_millis(cli.wait_ms);
+    let hwnd = loop {
+        match e2e_core::find_window(cli.title.as_deref(), cli.pid) {
+            Ok(hwnd) => break hwnd,
+            Err(_) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(err) => {
+                return Err(anyhow::anyhow!("{err}")).with_context(|| {
+                    format!(
+                        "{}ms 内找不到窗口: {}",
+                        cli.wait_ms,
+                        window_desc(cli.title.as_deref(), cli.pid)
+                    )
+                })
+            }
+        }
+    };
+    if let Some(spec) = &cli.window_rect {
+        let (x, y, width, height) = parse_rect(spec)?;
+        e2e_core::set_window_rect(hwnd, x, y, width, height)?;
+    }
+    e2e_core::focus_window(hwnd)?;
+    std::thread::sleep(Duration::from_millis(cli.settle_ms));
+    e2e_core::ensure_foreground(hwnd)
+        .context("目标窗口未处于前台，拒绝把按键/截图发到可能错误的窗口")?;
+
+    if let Some(keys) = &cli.keys {
+        e2e_core::send_key_sequence(hwnd, keys, cli.key_delay_ms)?;
+        std::thread::sleep(Duration::from_millis(cli.key_delay_ms));
+    }
+    if let Some(click) = &cli.click {
+        let (x, y) = e2e_core::parse_xy(click)?;
+        e2e_core::click_at(hwnd, x, y)?;
+    }
+    if let Some(out) = &cli.out {
+        let mut attempt = 0u32;
+        loop {
+            attempt += 1;
+            // 每次截图前都重新确认前台：截图是 BitBlt 屏幕，前台被抢走时
+            // 抓到的会是别的窗口（或露出桌面黑底），必须在抓之前校验/拉回。
+            e2e_core::ensure_foreground(hwnd)
+                .context("截图前目标窗口不在前台，已中止以免抓到别的窗口")?;
+            let img = e2e_core::capture_rgba(hwnd, &cli.capture_mode)?;
+            let ratio = e2e_core::center_non_white_ratio(&img, cli.white_threshold);
+            img.save(out)
+                .with_context(|| format!("保存截图失败: {}", out.display()))?;
+            eprintln!(
+                "capture attempt={attempt} {}x{} center_nonwhite={:.4} (min {:.4})",
+                img.width(),
+                img.height(),
+                ratio,
+                cli.min_nonwhite_ratio
+            );
+            if ratio >= cli.min_nonwhite_ratio {
+                break;
+            }
+            if attempt >= cli.max_attempts {
+                bail!(
+                    "连续 {attempt} 次截图为白帧（中心非白比例 {ratio:.4} < {:.4}）: {}",
+                    cli.min_nonwhite_ratio,
+                    out.display()
+                );
+            }
+            std::thread::sleep(Duration::from_millis(cli.settle_ms));
+        }
+    }
+    Ok(())
+}
