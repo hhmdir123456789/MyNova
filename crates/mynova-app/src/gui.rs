@@ -2215,7 +2215,8 @@ impl GuiApp {
         let origin = self
             .renderer
             .text_origin_x(self.visible_sidebar_width(), total);
-        let view_w = (self.renderer.size().width as f32 - origin - 12.0).max(40.0);
+        let panel_w = if self.right_panel_visible { RIGHT_PANEL_WIDTH } else { 0.0 };
+        let view_w = (self.renderer.size().width as f32 - origin - panel_w - 12.0).max(40.0);
         let content_w = self.max_line_width(total);
         if content_w <= view_w + 1.0 {
             return None;
@@ -2235,7 +2236,8 @@ impl GuiApp {
         let origin = self
             .renderer
             .text_origin_x(self.visible_sidebar_width(), total);
-        let view_w = (self.renderer.size().width as f32 - origin - 12.0).max(40.0);
+        let panel_w = if self.right_panel_visible { RIGHT_PANEL_WIDTH } else { 0.0 };
+        let view_w = (self.renderer.size().width as f32 - origin - panel_w - 12.0).max(40.0);
         let max_scroll = (self.max_line_width(total) - view_w).max(1.0);
         self.scroll_x = scroll_for_drag(track_x, track_w, thumb_w, grab, x, max_scroll);
         self.window.request_redraw();
@@ -6163,7 +6165,12 @@ impl GuiApp {
         let origin = self
             .renderer
             .text_origin_x(self.visible_sidebar_width(), total);
-        let area_w = (self.renderer.size().width as f32 - origin - 24.0).max(80.0);
+        let panel_w = if self.right_panel_visible {
+            RIGHT_PANEL_WIDTH
+        } else {
+            0.0
+        };
+        let area_w = (self.renderer.size().width as f32 - origin - panel_w - 24.0).max(80.0);
         if prefix_w - self.scroll_x > area_w {
             self.scroll_x = prefix_w - area_w;
         } else if prefix_w < self.scroll_x {
