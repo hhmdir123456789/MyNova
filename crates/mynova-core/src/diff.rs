@@ -131,3 +131,59 @@ mod tests {
         assert!(lines.iter().any(|line| line.text == "改过的行"));
     }
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DiffSegment {
+    Equal(String),
+    Hunk { old: Vec<String>, new: Vec<String> },
+}
+
+/// 把行级 diff 切成"未变行"与"变更块"（连续 Delete/Insert 归为一块）。
+pub fn diff_segments(old: &str, new: &str) -> Vec<DiffSegment> {
+    let mut out = Vec::new();
+    let mut old_lines: Vec<String> = Vec::new();
+    let mut new_lines: Vec<String> = Vec::new();
+    for line in diff_lines(old, new) {
+        match line.kind {
+            DiffKind::Equal => {
+                if !old_lines.is_empty() || !new_lines.is_empty() {
+                    out.push(DiffSegment::Hunk {
+                        old: std::mem::take(&mut old_lines),
+                        new: std::mem::take(&mut new_lines),
+                    });
+                }
+                out.push(DiffSegment::Equal(line.text));
+            }
+            DiffKind::Delete => old_lines.push(line.text),
+            DiffKind::Insert => new_lines.push(line.text),
+        }
+    }
+    if !old_lines.is_empty() || !new_lines.is_empty() {
+        out.push(DiffSegment::Hunk {
+            old: old_lines,
+            new: new_lines,
+        });
+    }
+    out
+}
+
+/// 按选择重建文本：`choices[i]=true` 用新侧（缓冲区），`false` 用旧侧（磁盘）。
+/// 缺少选择时默认保留新侧。
+pub fn apply_segments(segments: &[DiffSegment], choices: &[bool]) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut hunk_index = 0usize;
+    for segment in segments {
+        match segment {
+            DiffSegment::Equal(text) => out.push(text.clone()),
+            DiffSegment::Hunk { old, new } => {
+                let use_new = choices.get(hunk_index).copied().unwrap_or(true);
+                out.extend((if use_new { new } else { old }).iter().cloned());
+                hunk_index += 1;
+            }
+        }
+    }
+    let mut text = out.join("\n");
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    text
+}

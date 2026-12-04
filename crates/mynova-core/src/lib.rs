@@ -19,7 +19,7 @@ pub use rope::Rope;
 pub use rope::SearchResult;
 pub use cursor::Cursor;
 pub use conflict::{ConflictChoice, ConflictHunk, conflict_hunks, resolve_conflicts, resolve_conflicts_with};
-pub use diff::{DiffKind, DiffLine, diff_lines};
+pub use diff::{DiffKind, DiffLine, DiffSegment, apply_segments, diff_lines, diff_segments};
 pub use merge3::{MergeResult, merge3};
 pub use outline::{OutlineItem, OutlineKind, outline};
 pub use edit::{Edit, EditPart};

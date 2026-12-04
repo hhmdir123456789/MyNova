@@ -249,6 +249,10 @@ pub struct GuiApp {
     pub run_selected: usize,
     pub show_runs: bool,
     pub run_detail: bool,
+    pub hunk_segments: Option<Vec<mynova_core::DiffSegment>>,
+    pub hunk_choices: Vec<bool>,
+    pub hunk_index: usize,
+    pub hunk_disk: Option<String>,
     pub conflict_source: Option<String>,
     pub conflict_hunks: Vec<mynova_core::ConflictHunk>,
     pub conflict_index: usize,
@@ -340,6 +344,10 @@ impl GuiApp {
             run_selected: 0,
             show_runs: false,
             run_detail: false,
+            hunk_segments: None,
+            hunk_choices: Vec::new(),
+            hunk_index: 0,
+            hunk_disk: None,
             conflict_source: None,
             conflict_hunks: Vec::new(),
             conflict_index: 0,
@@ -667,6 +675,58 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn open_hunks(&mut self) {
+        let Some(path) = self.editor.file_path.clone() else {
+            self.show_status("当前文件还没有路径");
+            return;
+        };
+        let Ok(disk) = std::fs::read_to_string(&path) else {
+            self.show_status("读取磁盘失败");
+            return;
+        };
+        let segments = mynova_core::diff_segments(&disk, self.editor.rope.as_str());
+        let hunks = segments
+            .iter()
+            .filter(|segment| matches!(segment, mynova_core::DiffSegment::Hunk { .. }))
+            .count();
+        if hunks == 0 {
+            self.show_status("与磁盘没有差异");
+            return;
+        }
+        self.hunk_choices = vec![true; hunks];
+        self.hunk_index = 0;
+        self.hunk_segments = Some(segments);
+        self.hunk_disk = Some(disk);
+        self.panel.visible = true;
+        self.show_schemes = false;
+        self.show_runs = false;
+        self.show_conflicts = false;
+        self.show_outline = false;
+        self.diff_lines = None;
+        self.diff_disk = None;
+        self.lsp.show_diagnostics = false;
+        self.terminal.active = false;
+        self.show_status("逐块对比：a=磁盘 b=缓冲 Enter 应用");
+        self.window.request_redraw();
+    }
+
+    fn apply_hunks(&mut self) {
+        let Some(segments) = self.hunk_segments.take() else {
+            return;
+        };
+        let text = mynova_core::apply_segments(&segments, &self.hunk_choices);
+        self.editor.replace_all_undoable(&text);
+        self.is_modified = true;
+        self.hunk_disk = None;
+        self.panel.visible = false;
+        self.update_title();
+        self.show_status(&format!(
+            "已应用 {} 个变更块（未保存）",
+            self.hunk_choices.len()
+        ));
+        self.window.request_redraw();
+    }
+
     pub fn apply_session(&mut self, session: &crate::settings::Session) {
         if session.dark != self.is_dark() {
             self.toggle_theme();
@@ -716,6 +776,7 @@ impl GuiApp {
             }
             "格式化文档" => self.format_document(),
             "重命名符号" => self.rename_symbol_input = Some(String::new()),
+            "逐块对比" => self.open_hunks(),
             "保存并格式化" => self.save_and_format(),
             "切换保存时格式化" => {
                 self.format_on_save = !self.format_on_save;
@@ -2526,6 +2587,59 @@ impl GuiApp {
             }
         }
 
+        if self.panel.visible && self.hunk_segments.is_some() {
+            match &key_event.logical_key {
+                Key::Named(NamedKey::ArrowUp) => {
+                    self.hunk_index = self.hunk_index.saturating_sub(1);
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::ArrowDown) => {
+                    if self.hunk_index + 1 < self.hunk_choices.len() {
+                        self.hunk_index += 1;
+                    }
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Character(ch) if ch == "a" => {
+                    if self.hunk_index < self.hunk_choices.len() {
+                        self.hunk_choices[self.hunk_index] = false;
+                    }
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Character(ch) if ch == "b" => {
+                    if self.hunk_index < self.hunk_choices.len() {
+                        self.hunk_choices[self.hunk_index] = true;
+                    }
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    self.apply_hunks();
+                    return true;
+                }
+                Key::Named(NamedKey::ArrowLeft) => {
+                    self.hunk_choices.iter_mut().for_each(|choice| *choice = false);
+                    self.apply_hunks();
+                    return true;
+                }
+                Key::Named(NamedKey::ArrowRight) => {
+                    self.hunk_choices.iter_mut().for_each(|choice| *choice = true);
+                    self.apply_hunks();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.hunk_segments = None;
+                    self.hunk_disk = None;
+                    self.panel.visible = false;
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => {}
+            }
+        }
+
         if self.panel.visible && self.diff_lines.is_some() {
             match &key_event.logical_key {
                 Key::Named(NamedKey::ArrowLeft) => {
@@ -4175,6 +4289,48 @@ impl GuiApp {
                     bg: self.theme.gutter_bg,
                     title_fg: self.theme.status_fg,
                 })
+            } else if let Some(segments) = &self.hunk_segments {
+                let mut lines: Vec<PanelLine> = Vec::new();
+                let mut index = 0usize;
+                for segment in segments {
+                    if let mynova_core::DiffSegment::Hunk { old, new } = segment {
+                        let marker = if index == self.hunk_index { ">" } else { " " };
+                        let state = if self
+                            .hunk_choices
+                            .get(index)
+                            .copied()
+                            .unwrap_or(true)
+                        {
+                            "缓冲"
+                        } else {
+                            "磁盘"
+                        };
+                        lines.push(PanelLine {
+                            text: format!(
+                                "{marker} #{}  旧 {} 行 / 新 {} 行  当前:{}",
+                                index + 1,
+                                old.len(),
+                                new.len(),
+                                state
+                            ),
+                            color: if index == self.hunk_index {
+                                self.theme.selection
+                            } else {
+                                self.theme.fg
+                            },
+                        });
+                        index += 1;
+                    }
+                }
+                Some(PanelView {
+                    title: format!(
+                        "逐块对比 ({})  a=磁盘 b=缓冲  ↑↓  Enter 应用  ←/→ 全部  Esc 关闭",
+                        self.hunk_choices.len()
+                    ),
+                    lines,
+                    bg: self.theme.gutter_bg,
+                    title_fg: self.theme.status_fg,
+                })
             } else if let Some(diff) = &self.diff_lines {
                 Some(PanelView {
                     title: "与磁盘比较  ← 接受磁盘版本 / → 保留编辑器版本 / Esc 关闭".to_string(),
@@ -4952,6 +5108,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "清除多光标",
     "格式化文档",
     "重命名符号",
+    "逐块对比",
     "保存并格式化",
     "切换保存时格式化",
     "添加光标向下",
@@ -5043,6 +5200,7 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("clear cursors", "清除多光标"),
         ("format", "格式化文档"),
         ("rename symbol", "重命名符号"),
+        ("hunks", "逐块对比"),
         ("format and save", "保存并格式化"),
         ("format on save", "切换保存时格式化"),
         ("add cursor", "添加光标向下"),

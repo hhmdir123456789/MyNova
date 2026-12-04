@@ -656,3 +656,24 @@ fn replace_all_undoable_is_single_step() {
     assert!(editor.undo());
     assert_eq!(editor.rope.as_str(), "def  f( a,b ):\n    return a+b\n");
 }
+#[test]
+fn diff_segments_apply_per_hunk() {
+    use mynova_core::{apply_segments, diff_segments};
+    let old = "a\nb\nc\n";
+    let new = "a\nB\nc\nD\n";
+    let segments = diff_segments(old, new);
+    assert_eq!(apply_segments(&segments, &[false, false]), old);
+    assert_eq!(apply_segments(&segments, &[true, true]), new);
+    let mixed = apply_segments(&segments, &[true, false]);
+    assert_eq!(mixed, "a\nB\nc\n");
+}
+
+#[test]
+fn diff_segments_chinese() {
+    use mynova_core::{apply_segments, diff_segments};
+    let old = "第一行\n第二行\n";
+    let new = "第一行\n改过\n第二行\n";
+    let segments = diff_segments(old, new);
+    assert_eq!(apply_segments(&segments, &[true]), new);
+    assert_eq!(apply_segments(&segments, &[false]), old);
+}
