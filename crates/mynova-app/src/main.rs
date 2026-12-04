@@ -49,14 +49,20 @@ impl MyApp {
             )
             .with_min_inner_size(LogicalSize::new(640.0, 400.0));
 
+        let step = std::time::Instant::now();
         let window = Arc::new(
             event_loop
                 .create_window(attributes)
                 .context("创建窗口失败")?,
         );
         let renderer = pollster::block_on(Renderer::new(window.clone()))?;
-
+        if std::env::var_os("MYNOVA_DEBUG_START").is_some() {
+            eprintln!("BOOT renderer ready +{:?}", step.elapsed());
+        }
         let app = GuiApp::new(window, renderer);
+        if std::env::var_os("MYNOVA_DEBUG_START").is_some() {
+            eprintln!("BOOT gui app ready +{:?}", step.elapsed());
+        }
         app.update_title();
         Ok(app)
     }
