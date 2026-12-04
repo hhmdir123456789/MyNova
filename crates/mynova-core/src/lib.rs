@@ -378,6 +378,17 @@ impl Editor {
         }
     }
 
+    /// 在所有光标处插入 4 个空格（Tab），记为一步撤销。
+    pub fn indent_multi(&mut self) {
+        if self.extra_cursors.is_empty() || !self.selection.is_empty() {
+            self.indent();
+            return;
+        }
+        let mut ranges = vec![(self.cursor.pos, self.cursor.pos)];
+        ranges.extend(self.extra_cursors.iter().map(|cursor| (cursor.pos, cursor.pos)));
+        self.apply_multi_ranges(ranges, "    ");
+    }
+
     pub fn delete_backward(&mut self) {
         if !self.selection.is_empty() {
             self.delete_selection();
