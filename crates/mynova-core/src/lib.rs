@@ -9,6 +9,7 @@ mod conflict;
 mod diff;
 mod merge3;
 mod outline;
+pub mod folding;
 mod edit;
 mod selection;
 pub mod search;
@@ -22,6 +23,7 @@ pub use conflict::{ConflictChoice, ConflictHunk, conflict_hunks, resolve_conflic
 pub use diff::{DiffKind, DiffLine, DiffSegment, apply_segments, diff_lines, diff_segments};
 pub use merge3::{MergeResult, merge3};
 pub use outline::{OutlineItem, OutlineKind, outline};
+pub use folding::{FoldRange, python_fold_ranges};
 pub use edit::{Edit, EditPart};
 pub use selection::Selection;
 pub use search::Search;
