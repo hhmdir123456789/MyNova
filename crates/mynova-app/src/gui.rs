@@ -219,6 +219,7 @@ pub struct GuiApp {
     pub exit_requested: bool,
     pub preedit: String,
     pub goto_line: Option<String>,
+    pub rename_symbol_input: Option<String>,
     pub find_case_sensitive: bool,
     pub find_whole_word: bool,
     pub find_regex: bool,
@@ -307,6 +308,7 @@ impl GuiApp {
             exit_requested: false,
             preedit: String::new(),
             goto_line: None,
+            rename_symbol_input: None,
             find_case_sensitive: true,
             find_whole_word: false,
             find_regex: false,
@@ -606,6 +608,69 @@ impl GuiApp {
         self.show_status("未找到 black/ruff：python -m pip install black");
     }
 
+    fn apply_symbol_rename(&mut self) {
+        let Some(name) = self.rename_symbol_input.take() else {
+            return;
+        };
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            self.show_status("名字不能为空");
+            return;
+        }
+        let Some(path) = self.editor.file_path.clone() else {
+            self.show_status("当前文件还没有路径");
+            return;
+        };
+        let Some(client) = self.lsp.client.clone() else {
+            self.show_status("LSP 尚未就绪");
+            return;
+        };
+        let line = self.editor.cursor.line;
+        let col = self.editor.cursor.col;
+        let edits = client.rename(&path, line, col, &name);
+        if edits.is_empty() {
+            self.show_status("没有可重命名的符号");
+            return;
+        }
+        let mut by_path: std::collections::HashMap<PathBuf, Vec<crate::lsp::RenameEdit>> =
+            std::collections::HashMap::new();
+        for edit in edits {
+            by_path.entry(edit.path.clone()).or_default().push(edit);
+        }
+        let mut files = 0usize;
+        let mut total = 0usize;
+        for (target, group) in by_path {
+            let is_current = self.editor.file_path.as_deref() == Some(target.as_path());
+            if is_current {
+                let text = self.editor.rope.as_str().to_string();
+                let updated = apply_rename_edits(&text, &group);
+                self.editor.replace_all_undoable(&updated);
+                self.is_modified = true;
+            } else {
+                let Ok(loaded) = crate::fileio::read_file(&target) else {
+                    continue;
+                };
+                let updated = apply_rename_edits(&loaded.text, &group);
+                if crate::fileio::write_file(
+                    &target,
+                    &updated,
+                    loaded.encoding,
+                    loaded.line_ending,
+                    loaded.modified,
+                )
+                .is_err()
+                {
+                    continue;
+                }
+            }
+            files += 1;
+            total += group.len();
+        }
+        self.update_title();
+        self.show_status(&format!("已重命名 {total} 处（{files} 个文件）"));
+        self.window.request_redraw();
+    }
+
     pub fn apply_session(&mut self, session: &crate::settings::Session) {
         if session.dark != self.is_dark() {
             self.toggle_theme();
@@ -654,6 +719,7 @@ impl GuiApp {
                 }
             }
             "格式化文档" => self.format_document(),
+            "重命名符号" => self.rename_symbol_input = Some(String::new()),
             "清除多光标" => {
                 self.editor.clear_extra_cursors();
                 self.show_status("已清除多光标");
@@ -2581,6 +2647,33 @@ impl GuiApp {
             }
         }
 
+        if let Some(input) = self.rename_symbol_input.clone() {
+            match &key_event.logical_key {
+                Key::Character(ch) if !self.modifiers.control_key() && !ch.is_empty() => {
+                    self.rename_symbol_input = Some(format!("{input}{ch}"));
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Backspace) => {
+                    let mut next = input;
+                    next.pop();
+                    self.rename_symbol_input = Some(next);
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    self.apply_symbol_rename();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.rename_symbol_input = None;
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => return true,
+            }
+        }
+
         if let Some(input) = self.goto_line.clone() {
             match &key_event.logical_key {
                 Key::Character(ch) if ch.chars().all(|c| c.is_ascii_digit()) => {
@@ -3814,7 +3907,9 @@ impl GuiApp {
         }
 
         let language = if self.is_python() { "Python" } else { "Plain Text" };
-        let top_bar = if let Some((_, input)) = &self.rename_target {
+        let top_bar = if let Some(input) = &self.rename_symbol_input {
+            format!("重命名符号: {input}    Enter 确认 / Esc 取消")
+        } else if let Some((_, input)) = &self.rename_target {
             format!("重命名: {input}    Enter 确认 / Esc 取消")
         } else if let Some(input) = &self.goto_line {
             format!("跳转到行: {input}    Enter 确认 / Esc 取消")
@@ -4769,9 +4864,43 @@ const PALETTE_COMMANDS: &[&str] = &[
     "大纲",
     "清除多光标",
     "格式化文档",
+    "重命名符号",
     "添加光标向下",
     "添加光标向上",
 ];
+
+fn apply_rename_edits(text: &str, edits: &[crate::lsp::RenameEdit]) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.is_empty() {
+        return text.to_string();
+    }
+    let mut offsets = Vec::with_capacity(lines.len() + 1);
+    offsets.push(0usize);
+    for line in &lines {
+        let previous = *offsets.last().unwrap();
+        offsets.push(previous + line.chars().count() + 1);
+    }
+    let mut spans: Vec<(usize, usize, String)> = edits
+        .iter()
+        .map(|edit| {
+            let start_line = edit.start_line.min(lines.len() - 1);
+            let end_line = edit.end_line.min(lines.len() - 1);
+            let start = offsets[start_line]
+                + crate::lsp::utf16_to_chars(lines[start_line], edit.start_character);
+            let end = offsets[end_line]
+                + crate::lsp::utf16_to_chars(lines[end_line], edit.end_character);
+            (start, end, edit.new_text.clone())
+        })
+        .collect();
+    spans.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut chars: Vec<char> = text.chars().collect();
+    for (start, end, new_text) in spans {
+        if start <= end && end <= chars.len() {
+            chars.splice(start..end, new_text.chars());
+        }
+    }
+    chars.into_iter().collect()
+}
 
 fn formatter_candidates() -> Vec<(String, Vec<String>)> {
     vec![
@@ -4795,6 +4924,7 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("outline", "大纲"),
         ("clear cursors", "清除多光标"),
         ("format", "格式化文档"),
+        ("rename symbol", "重命名符号"),
         ("add cursor", "添加光标向下"),
     ];
     let query = query.to_lowercase();
@@ -4957,5 +5087,15 @@ mod tests {
         assert_eq!(column_at_x(&widths, 21.0), 2);
         assert_eq!(column_at_x(&widths, 31.0), 2);
         assert_eq!(column_at_x(&widths, 35.0), 3);
+    }
+    #[test]
+    fn applies_rename_edits_with_chinese() {
+        use crate::lsp::RenameEdit;
+        let text = "foo = 1\n中文 foo\n";
+        let edits = vec![
+            RenameEdit { path: std::path::PathBuf::from("a.py"), start_line: 0, start_character: 0, end_line: 0, end_character: 3, new_text: "bar".to_string() },
+            RenameEdit { path: std::path::PathBuf::from("a.py"), start_line: 1, start_character: 3, end_line: 1, end_character: 6, new_text: "bar".to_string() },
+        ];
+        assert_eq!(super::apply_rename_edits(text, &edits), "bar = 1\n中文 bar\n");
     }
 }

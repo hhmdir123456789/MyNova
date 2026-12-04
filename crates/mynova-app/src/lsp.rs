@@ -136,6 +136,30 @@ impl LspClient {
         );
     }
 
+    pub fn rename(&self, path: &Path, line: usize, col_chars: usize, new_name: &str) -> Vec<RenameEdit> {
+        let character = {
+            let docs = self.documents.lock().unwrap();
+            let text = docs
+                .get(path)
+                .and_then(|lines| lines.get(line))
+                .cloned()
+                .unwrap_or_default();
+            chars_to_utf16(&text, col_chars)
+        };
+        let params = json!({
+            "textDocument": { "uri": path_to_uri(path) },
+            "position": { "line": line, "character": character },
+            "newName": new_name,
+        });
+        let Some(response) = self.request("textDocument/rename", params, Duration::from_secs(5)) else {
+            return Vec::new();
+        };
+        let Some(result) = response.get("result") else {
+            return Vec::new();
+        };
+        parse_workspace_edit(result)
+    }
+
     pub fn definition(&self, path: &Path, line: usize, col_chars: usize) -> Vec<(PathBuf, usize, usize)> {
         let character = {
             let docs = self.documents.lock().unwrap();
@@ -647,4 +671,53 @@ mod tests {
             "\"two\" isn't ."
         );
     }
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenameEdit {
+    pub path: PathBuf,
+    pub start_line: usize,
+    pub start_character: usize,
+    pub end_line: usize,
+    pub end_character: usize,
+    pub new_text: String,
+}
+
+pub fn parse_workspace_edit(result: &Value) -> Vec<RenameEdit> {
+    let mut out = Vec::new();
+    let mut push_edits = |uri: &str, edits: &Value| {
+        let Some(path) = uri_to_path(uri) else { return };
+        let Some(array) = edits.as_array() else { return };
+        for edit in array {
+            let Some(range) = edit.get("range") else { continue };
+            let start_line = range["start"]["line"].as_u64().unwrap_or(0) as usize;
+            let start_character = range["start"]["character"].as_u64().unwrap_or(0) as usize;
+            let end_line = range["end"]["line"].as_u64().unwrap_or(0) as usize;
+            let end_character = range["end"]["character"].as_u64().unwrap_or(0) as usize;
+            let new_text = edit["newText"].as_str().unwrap_or("").to_string();
+            out.push(RenameEdit {
+                path: path.clone(),
+                start_line,
+                start_character,
+                end_line,
+                end_character,
+                new_text,
+            });
+        }
+    };
+    if let Some(changes) = result.get("changes").and_then(|value| value.as_object()) {
+        for (uri, edits) in changes {
+            push_edits(uri, edits);
+        }
+    }
+    if let Some(changes) = result.get("documentChanges").and_then(|value| value.as_array()) {
+        for change in changes {
+            if let (Some(uri), Some(edits)) = (
+                change["textDocument"]["uri"].as_str(),
+                change.get("edits"),
+            ) {
+                push_edits(uri, edits);
+            }
+        }
+    }
+    out
 }
