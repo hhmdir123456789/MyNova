@@ -1545,6 +1545,28 @@ impl GuiApp {
 
     /// 鼠标按下：侧栏、标签栏、编辑区。
     pub fn on_mouse_down(&mut self, x: f32, y: f32) -> bool {
+        if self.settings_modal {
+            let size = self.renderer.size();
+            let geo = modal_geometry(size.width as f32, size.height as f32);
+            for index in 0..3 {
+                let (bx, by, bw, bh) = geo.button_rect(index);
+                if x >= bx && x <= bx + bw && y >= by && y <= by + bh {
+                    self.settings_selected = index;
+                    match index {
+                        0 => self.toggle_theme(),
+                        1 => {
+                            self.format_on_save = !self.format_on_save;
+                            self.save_session();
+                        }
+                        _ => self.settings_modal = false,
+                    }
+                    self.window.request_redraw();
+                    return true;
+                }
+            }
+            return true;
+        }
+
         let menu_width = self.renderer.size().width as f32;
         let menu_labels: Vec<String> = MENUS.iter().map(|(name, _)| name.to_string()).collect();
         let menu_rects = menu_label_rects(&menu_labels, menu_width);
