@@ -265,6 +265,7 @@ pub struct GuiApp {
     pub settings_selected: usize,
     pub activity_active: usize,
     pub right_panel_visible: bool,
+    pub git_summary: Option<String>,
     pub show_schemes: bool,
     pub diff_lines: Option<Vec<PanelLine>>,
     pub diff_disk: Option<String>,
@@ -378,6 +379,7 @@ impl GuiApp {
             settings_selected: 0,
             activity_active: 0,
             right_panel_visible: true,
+            git_summary: None,
             show_schemes: false,
             diff_lines: None,
             diff_disk: None,
@@ -2591,7 +2593,18 @@ impl GuiApp {
 
     // ── 侧栏：文件树 / 项目搜索 ─────────────────────────────────
 
+    fn refresh_git_at(&mut self, root: &std::path::Path) {
+        self.git_summary = crate::git::status(root).ok().map(|s| {
+            if s.entries.is_empty() {
+                format!("⎇ {}", s.branch)
+            } else {
+                format!("⎇ {} ±{}", s.branch, s.entries.len())
+            }
+        });
+    }
+
     pub fn open_folder(&mut self, path: PathBuf) {
+        self.refresh_git_at(&path);
         self.sidebar.root = Some(path);
         self.sidebar.expanded.clear();
         self.sidebar.visible = true;
@@ -2714,6 +2727,9 @@ impl GuiApp {
 
     /// 打开指定路径（供命令行参数与文件对话框共用）。
     pub fn open_path(&mut self, path: std::path::PathBuf) -> Result<()> {
+        if let Some(parent) = path.parent() {
+            self.refresh_git_at(parent);
+        }
         if std::env::var_os("MYNOVA_DEBUG_KEYS").is_some() {
             eprintln!("OPEN {}", path.display());
         }
