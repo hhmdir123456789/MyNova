@@ -2,6 +2,9 @@ name: MyNova CI
 
 on: [push, pull_request]
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
   test:
     strategy:
@@ -19,5 +22,31 @@ jobs:
             libwayland-dev libgl1-mesa-dev
       - name: 构建全部 crate
         run: cargo build --workspace
-      - name: 运行测试（core 55 + editor 9 + app 65 + gpu 1 = 130）
+      - name: 运行测试
         run: cargo test --workspace
+
+  e2e-windows:
+    if: runner.os == 'Windows'
+    runs-on: windows-latest
+    # P0-01 阶段先观察：GUI runner 是否稳定，失败不阻断主 CI。
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: 构建应用
+        run: cargo build -p mynova-app
+      - name: 构建 E2E（独立 workspace）
+        working-directory: tools/e2e
+        run: cargo build
+      - name: 运行 E2E 冒烟
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File tools/e2e/cases.ps1
+      - name: 上传截图与日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-windows
+          path: |
+            docs/e2e/*.png
+            docs/e2e/*.log
+          if-no-files-found: ignore
