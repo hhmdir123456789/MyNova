@@ -5127,7 +5127,7 @@ impl GuiApp {
             String::new()
         };
         let status = format!(
-            "{}{}  ({language} · {} · {})    行 {}，列 {}    {} 字符{}{}{}    {}",
+            "{}{}  ({language} · {} · {})   |   行 {}，列 {}   |   {} 字符{}{}{}   |   {}",
             modified,
             self.editor.file_name,
             crate::fileio::encoding_label(self.editor.encoding),
