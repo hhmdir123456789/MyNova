@@ -5685,7 +5685,7 @@ impl GuiApp {
             Some(ModalView {
                 title: "设置".to_string(),
                 message: format!(
-                    "主题：{}\n保存时格式化：{}\n\n↑/↓ 选择   Enter 切换   Esc 关闭",
+                    "主题：{}     保存时格式化：{}     ↑/↓ 选择   Enter 切换   Esc 关闭",
                     if self.is_dark() { "深色" } else { "浅色" },
                     if self.format_on_save { "开" } else { "关" }
                 ),
