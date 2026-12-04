@@ -29,6 +29,8 @@ const SIDEBAR_W: f32 = 230.0;
 const ACTIVITY_W: f32 = 44.0;
 /// 右侧工具窗宽度。
 const RIGHT_W: f32 = 260.0;
+/// 最右侧图标栏宽度。
+const RAIL_W: f32 = 34.0;
 const SIDEBAR_TITLE_H: f32 = 30.0;
 const TREE_ROW_H: f32 = 22.0;
 const PANEL_H: f32 = 190.0;
@@ -48,6 +50,7 @@ pub const SIDEBAR_WIDTH: f32 = SIDEBAR_W;
 pub const ACTIVITY_BAR_WIDTH: f32 = ACTIVITY_W;
 /// 右侧工具窗宽度。
 pub const RIGHT_PANEL_WIDTH: f32 = RIGHT_W;
+pub const RIGHT_RAIL_WIDTH: f32 = RAIL_W;
 /// 侧栏第一行文件树条目的 y 坐标。
 pub const SIDEBAR_ROWS_TOP: f32 = TOP_H + SIDEBAR_TITLE_H;
 /// 文件树单行高度。
@@ -143,6 +146,11 @@ pub struct CompletionView {
 
 /// 右键上下文菜单。
 pub struct ActivityBarView {
+    pub items: Vec<String>,
+    pub active: Option<usize>,
+}
+
+pub struct RightRailView {
     pub items: Vec<String>,
     pub active: Option<usize>,
 }
@@ -315,6 +323,7 @@ pub struct Frame {
     pub menu_bar: Option<MenuBarView>,
     pub activity_bar: Option<ActivityBarView>,
     pub right_panel: Option<RightPanelView>,
+    pub right_rail: Option<RightRailView>,
 }
 
 pub struct Renderer {
@@ -1610,7 +1619,7 @@ impl Renderer {
         }
 
         if let Some(panel) = &frame.right_panel {
-            let x = width - RIGHT_W;
+            let x = width - RAIL_W - RIGHT_W;
             self.push_rect(
                 x,
                 TOP_H,
@@ -1642,6 +1651,39 @@ impl Renderer {
                     TOP_H + 52.0 + index as f32 * 22.0,
                     SMALL_PX,
                     self.color(dim(frame.fg), 1.0),
+                    &mut vertices,
+                );
+            }
+        }
+
+        if let Some(rail) = &frame.right_rail {
+            let x = width - RAIL_W;
+            self.push_rect(
+                x,
+                TOP_H,
+                RAIL_W,
+                content_bottom - TOP_H,
+                self.color(frame.top_bar_bg, 1.0),
+                &mut vertices,
+            );
+            for (index, item) in rail.items.iter().enumerate() {
+                let y = TOP_H + 14.0 + index as f32 * 36.0;
+                if rail.active == Some(index) {
+                    self.push_rect(
+                        x + 4.0,
+                        y - 8.0,
+                        RAIL_W - 8.0,
+                        28.0,
+                        self.color(frame.selection_bg, 0.5),
+                        &mut vertices,
+                    );
+                }
+                self.push_text(
+                    item,
+                    x + 11.0,
+                    y + self.ascent(SMALL_PX) / 2.0,
+                    SMALL_PX,
+                    self.color(frame.top_bar_fg, 1.0),
                     &mut vertices,
                 );
             }

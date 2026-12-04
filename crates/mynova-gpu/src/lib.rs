@@ -3,8 +3,8 @@
 mod renderer;
 
 pub use renderer::{
-    ActivityBarView, CompletionView, RightPanelView, ContextMenuView, Frame, MenuBarView, HScrollbar, LineItem, ModalGeometry, ModalView,
+    ActivityBarView, CompletionView, RightPanelView, RightRailView, ContextMenuView, Frame, MenuBarView, HScrollbar, LineItem, ModalGeometry, ModalView,
     PanelLine, PanelView, Renderer, SidebarRow, SidebarView, Span, TerminalView, menu_label_rects, menu_label_width, modal_geometry,
-    ACTIVITY_BAR_WIDTH, RIGHT_PANEL_WIDTH, PANEL_LINE_HEIGHT, PANEL_TITLE_HEIGHT, PANEL_HEIGHT, SIDEBAR_ROWS_TOP, SIDEBAR_WIDTH,
+    ACTIVITY_BAR_WIDTH, RIGHT_PANEL_WIDTH, RIGHT_RAIL_WIDTH, PANEL_LINE_HEIGHT, PANEL_TITLE_HEIGHT, PANEL_HEIGHT, SIDEBAR_ROWS_TOP, SIDEBAR_WIDTH,
     STATUS_BAR_HEIGHT, TAB_START_X, TAB_WIDTH, TOP_BAR_HEIGHT, TREE_ROW_HEIGHT,
 };

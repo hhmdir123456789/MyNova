@@ -10,7 +10,7 @@ use anyhow::Result;
 use mynova_core::{Editor, Theme};
 use mynova_gpu::{menu_label_rects,
     modal_geometry, CompletionView, ContextMenuView, Frame, HScrollbar, LineItem, ModalView,
-    ActivityBarView, RightPanelView, MenuBarView, RIGHT_PANEL_WIDTH, PanelLine, ACTIVITY_BAR_WIDTH, PanelView, Renderer, SidebarRow, SidebarView, Span, TerminalView, PANEL_HEIGHT, PANEL_LINE_HEIGHT,
+    ActivityBarView, RightPanelView, RightRailView, MenuBarView, RIGHT_PANEL_WIDTH, RIGHT_RAIL_WIDTH, PanelLine, ACTIVITY_BAR_WIDTH, PanelView, Renderer, SidebarRow, SidebarView, Span, TerminalView, PANEL_HEIGHT, PANEL_LINE_HEIGHT,
     PANEL_TITLE_HEIGHT, SIDEBAR_ROWS_TOP,
     STATUS_BAR_HEIGHT, TAB_START_X, TAB_WIDTH, TOP_BAR_HEIGHT, TREE_ROW_HEIGHT,
 };
@@ -1764,10 +1764,29 @@ impl GuiApp {
             }
         }
 
+        // 最右侧图标栏
+        {
+            let width = self.renderer.size().width as f32;
+            if x >= width - RIGHT_RAIL_WIDTH && y > TOP_BAR_HEIGHT {
+                let index = ((y - TOP_BAR_HEIGHT - 14.0) / 36.0).floor();
+                if index >= 0.0 && index < 4.0 {
+                    if index == 0.0 {
+                        self.right_panel_visible = !self.right_panel_visible;
+                    } else if index == 3.0 {
+                        self.settings_modal = true;
+                    } else {
+                        self.show_status("该工具窗尚未实现");
+                    }
+                }
+                self.window.request_redraw();
+                return true;
+            }
+        }
+
         // 右侧工具窗：标题栏 × 折叠；面板区域吞掉点击
         if self.right_panel_visible {
             let width = self.renderer.size().width as f32;
-            let panel_x = width - RIGHT_PANEL_WIDTH;
+            let panel_x = width - RIGHT_PANEL_WIDTH - RIGHT_RAIL_WIDTH;
             if x >= panel_x && y > TOP_BAR_HEIGHT {
                 if y <= TOP_BAR_HEIGHT + 34.0 && x >= width - 36.0 {
                     self.right_panel_visible = false;
@@ -2229,7 +2248,7 @@ impl GuiApp {
         let origin = self
             .renderer
             .text_origin_x(self.visible_sidebar_width(), total);
-        let panel_w = if self.right_panel_visible { RIGHT_PANEL_WIDTH } else { 0.0 };
+        let panel_w = if self.right_panel_visible { RIGHT_PANEL_WIDTH + RIGHT_RAIL_WIDTH } else { RIGHT_RAIL_WIDTH };
         let view_w = (self.renderer.size().width as f32 - origin - panel_w - 12.0).max(40.0);
         let content_w = self.max_line_width(total);
         if content_w <= view_w + 1.0 {
@@ -2250,7 +2269,7 @@ impl GuiApp {
         let origin = self
             .renderer
             .text_origin_x(self.visible_sidebar_width(), total);
-        let panel_w = if self.right_panel_visible { RIGHT_PANEL_WIDTH } else { 0.0 };
+        let panel_w = if self.right_panel_visible { RIGHT_PANEL_WIDTH + RIGHT_RAIL_WIDTH } else { RIGHT_RAIL_WIDTH };
         let view_w = (self.renderer.size().width as f32 - origin - panel_w - 12.0).max(40.0);
         let max_scroll = (self.max_line_width(total) - view_w).max(1.0);
         self.scroll_x = scroll_for_drag(track_x, track_w, thumb_w, grab, x, max_scroll);
@@ -6064,6 +6083,15 @@ impl GuiApp {
                     "⚙".to_string(),
                 ],
                 active: Some(self.activity_active),
+            }),
+            right_rail: Some(RightRailView {
+                items: vec![
+                    "◧".to_string(),
+                    "◎".to_string(),
+                    "✦".to_string(),
+                    "⚙".to_string(),
+                ],
+                active: Some(0),
             }),
             right_panel: if self.right_panel_visible {
                 Some(RightPanelView {
