@@ -272,7 +272,13 @@ fn check_wsl_top() -> (bool, String) {
 
 fn main() -> Result<()> {
     println!("🚀 MyNova 编辑器启动...");
-    let (wsl_ok, wsl_distro) = check_wsl_top();
+    let skip_selfcheck = std::env::var_os("MYNOVA_SKIP_SELFCHECK").is_some();
+    let (wsl_ok, wsl_distro) = if skip_selfcheck {
+        eprintln!("🧪 自检: 已跳过 (MYNOVA_SKIP_SELFCHECK)");
+        (false, std::env::var("MYNOVA_WSL_DISTRO").unwrap_or_else(|_| "Alpine".to_string()))
+    } else {
+        check_wsl_top()
+    };
     if wsl_ok {
         eprintln!("🧪 自检: WSL {wsl_distro} 可用（终端里可用 wsl -d {wsl_distro} -- top）");
     } else {
