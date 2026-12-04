@@ -245,6 +245,7 @@ pub struct GuiApp {
     pub restore_prompt: Option<Vec<crate::backup::BackupEntry>>,
     pub schemes: Vec<crate::scheme::Scheme>,
     pub scheme_selected: usize,
+    pub scheme_detail: bool,
     pub show_schemes: bool,
     pub diff_lines: Option<Vec<PanelLine>>,
     pub diff_disk: Option<String>,
@@ -343,6 +344,7 @@ impl GuiApp {
             restore_prompt: None,
             schemes: Vec::new(),
             scheme_selected: 0,
+            scheme_detail: false,
             show_schemes: false,
             diff_lines: None,
             diff_disk: None,
@@ -2799,7 +2801,19 @@ impl GuiApp {
                     self.window.request_redraw();
                     return true;
                 }
+                Key::Named(NamedKey::Enter) => {
+                    if self.schemes.get(self.scheme_selected).is_some() {
+                        self.scheme_detail = true;
+                        self.window.request_redraw();
+                    }
+                    return true;
+                }
                 Key::Named(NamedKey::Escape) => {
+                    if self.scheme_detail {
+                        self.scheme_detail = false;
+                        self.window.request_redraw();
+                        return true;
+                    }
                     self.show_schemes = false;
                     self.panel.visible = false;
                     self.window.request_redraw();
@@ -4588,38 +4602,105 @@ impl GuiApp {
                     title_fg: self.theme.status_fg,
                 })
             } else if self.show_schemes {
-                let mut lines: Vec<PanelLine> = self
-                    .schemes
-                    .iter()
-                    .enumerate()
-                    .map(|(index, scheme)| {
-                        let marker = if index == self.scheme_selected { ">" } else { " " };
-                        PanelLine {
-                            text: format!(
-                                "{marker} [{}] {}",
-                                scheme.status.as_str(),
-                                scheme.title
-                            ),
-                            color: if index == self.scheme_selected {
-                                self.theme.selection
+                let selected = self.schemes.get(self.scheme_selected);
+                if self.scheme_detail {
+                    let (title, lines) = match selected {
+                        Some(scheme) => {
+                            let acceptance = if scheme.acceptance.is_empty() {
+                                "（无）".to_string()
                             } else {
-                                self.theme.fg
-                            },
+                                scheme.acceptance.join("; ")
+                            };
+                            let files = if scheme.files.is_empty() {
+                                "（无）".to_string()
+                            } else {
+                                scheme.files.join("; ")
+                            };
+                            (
+                                format!("方案详情  {}  Esc 返回列表", scheme.id),
+                                vec![
+                                    PanelLine {
+                                        text: format!("id: {}", scheme.id),
+                                        color: self.theme.fg,
+                                    },
+                                    PanelLine {
+                                        text: format!("title: {}", scheme.title),
+                                        color: self.theme.fg,
+                                    },
+                                    PanelLine {
+                                        text: format!("status: {}", scheme.status.as_str()),
+                                        color: self.theme.fg,
+                                    },
+                                    PanelLine {
+                                        text: format!("goal: {}", scheme.goal),
+                                        color: [120, 200, 255],
+                                    },
+                                    PanelLine {
+                                        text: format!("acceptance: {acceptance}"),
+                                        color: self.theme.fg,
+                                    },
+                                    PanelLine {
+                                        text: format!("files: {files}"),
+                                        color: self.theme.fg,
+                                    },
+                                    PanelLine {
+                                        text: format!("updated: {}", scheme.updated_at),
+                                        color: self.theme.fg,
+                                    },
+                                ],
+                            )
                         }
+                        None => (
+                            "方案详情".to_string(),
+                            vec![PanelLine {
+                                text: "没有选中方案".to_string(),
+                                color: self.theme.fg,
+                            }],
+                        ),
+                    };
+                    Some(PanelView {
+                        title,
+                        lines,
+                        bg: self.theme.gutter_bg,
+                        title_fg: self.theme.status_fg,
                     })
-                    .collect();
-                if lines.is_empty() {
-                    lines.push(PanelLine {
-                        text: "还没有方案：命令面板 → 新建方案".to_string(),
-                        color: self.theme.fg,
-                    });
+                } else {
+                    let mut lines: Vec<PanelLine> = self
+                        .schemes
+                        .iter()
+                        .enumerate()
+                        .map(|(index, scheme)| {
+                            let marker = if index == self.scheme_selected { ">" } else { " " };
+                            PanelLine {
+                                text: format!(
+                                    "{marker} [{}] {}",
+                                    scheme.status.as_str(),
+                                    scheme.title
+                                ),
+                                color: if index == self.scheme_selected {
+                                    self.theme.selection
+                                } else {
+                                    self.theme.fg
+                                },
+                            }
+                        })
+                        .collect();
+                    if lines.is_empty() {
+                        lines.push(PanelLine {
+                            text: "还没有方案：命令面板 → 新建方案".to_string(),
+                            color: self.theme.fg,
+                        });
+                    }
+                    Some(PanelView {
+                        title: format!(
+                            "方案 ({})  ↑↓ 选择  Enter 详情  Esc 关闭",
+                            self.schemes.len()
+                        ),
+                        lines,
+                        bg: self.theme.gutter_bg,
+                        title_fg: self.theme.status_fg,
+                    })
                 }
-                Some(PanelView {
-                    title: format!("方案 ({})  ↑↓ 选择  Esc 关闭", self.schemes.len()),
-                    lines,
-                    bg: self.theme.gutter_bg,
-                    title_fg: self.theme.status_fg,
-                })
             } else if self.show_runs {
                 let (title, lines) = if self.run_detail {
                     match self.runs.get(self.run_selected) {
