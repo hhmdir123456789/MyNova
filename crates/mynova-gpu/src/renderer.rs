@@ -350,6 +350,8 @@ pub struct Renderer {
 
 impl Renderer {
     pub async fn new(window: Arc<Window>) -> Result<Self> {
+        let step = std::time::Instant::now();
+        let debug = std::env::var_os("MYNOVA_DEBUG_START").is_some();
         let size = window.inner_size();
         let width = size.width.max(1);
         let height = size.height.max(1);
@@ -386,9 +388,15 @@ impl Renderer {
             .ok_or_else(|| anyhow!("当前 GPU 不支持该窗口 surface"))?;
         config.present_mode = wgpu::PresentMode::Fifo;
         surface.configure(&device, &config);
+        if debug {
+            eprintln!("BOOT gpu ready +{:?}", step.elapsed());
+        }
 
         let font = load_font()?;
         let fallback = load_fallback_font();
+        if debug {
+            eprintln!("BOOT fonts loaded +{:?}", step.elapsed());
+        }
 
         let atlas = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Glyph Atlas"),
@@ -499,6 +507,9 @@ impl Renderer {
             }
         }
 
+        if debug {
+            eprintln!("BOOT pipeline ready +{:?}", step.elapsed());
+        }
         Ok(Self {
             surface,
             device,
