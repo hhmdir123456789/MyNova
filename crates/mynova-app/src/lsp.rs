@@ -416,7 +416,9 @@ pub fn start_default(root: PathBuf) -> Receiver<Result<Arc<LspClient>, String>> 
                 Err(err) => last_error = format!("{program}: {err}"),
             }
         }
-        let _ = sender.send(Err(last_error));
+        let _ = sender.send(Err(format!(
+            "{last_error}；可安装 pyright: npm install -g pyright，或用 MYNOVA_LSP 指定"
+        )));
     });
     receiver
 }
@@ -431,15 +433,21 @@ fn server_candidates() -> Vec<(String, Vec<String>)> {
             )];
         }
     }
-    vec![
-        ("pyright-langserver".to_string(), vec!["--stdio".to_string()]),
-        ("pylsp".to_string(), Vec::new()),
-        (
-            "python".to_string(),
-            vec!["-m".to_string(), "pylsp".to_string()],
-        ),
-        ("py".to_string(), vec!["-m".to_string(), "pylsp".to_string()]),
-    ]
+    let mut candidates = Vec::new();
+    if cfg!(windows) {
+        candidates.push((
+            "pyright-langserver.cmd".to_string(),
+            vec!["--stdio".to_string()],
+        ));
+    }
+    candidates.push(("pyright-langserver".to_string(), vec!["--stdio".to_string()]));
+    candidates.push(("pylsp".to_string(), Vec::new()));
+    candidates.push((
+        "python".to_string(),
+        vec!["-m".to_string(), "pylsp".to_string()],
+    ));
+    candidates.push(("py".to_string(), vec!["-m".to_string(), "pylsp".to_string()]));
+    candidates
 }
 
 pub fn path_to_uri(path: &Path) -> String {
