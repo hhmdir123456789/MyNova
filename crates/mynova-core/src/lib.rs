@@ -162,6 +162,20 @@ impl Editor {
             .collect()
     }
 
+    /// 拖拽列选择：额外光标移到各自行同一列，并按 anchor_col..target_col 设选区。
+    pub fn broadcast_column_selection(&mut self, anchor_col: usize, target_col: usize) {
+        for index in 0..self.extra_cursors.len() {
+            let line = self.extra_cursors[index].line;
+            let start = self.rope.line_start_of(line);
+            let len = self.rope.line_end_of(line) - start;
+            let a = start + anchor_col.min(len);
+            let t = start + target_col.min(len);
+            self.extra_cursors[index].pos = t;
+            self.extra_cursors[index].col = target_col.min(len);
+            self.extra_anchors[index] = if a != t { Some(a) } else { None };
+        }
+    }
+
     pub fn extend_extra_horizontal(&mut self, delta: isize) {
         for _ in 0..delta.unsigned_abs() {
             let rope = &self.rope;

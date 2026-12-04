@@ -762,3 +762,18 @@ fn alt_click_adds_extra_cursor_at_position() {
     editor.clear_extra_cursors();
     assert!(editor.extra_cursors().is_empty());
 }
+#[test]
+fn broadcast_column_selection_marks_each_extra_line() {
+    let mut editor = Editor::new();
+    editor.set_text("abc\nabcdef\nxy");
+    editor.move_cursor_to(1);
+    let line1 = editor.rope.line_start_of(1);
+    let line2 = editor.rope.line_start_of(2);
+    assert!(editor.add_extra_cursor_at(line1 + 1));
+    assert!(editor.add_extra_cursor_at(line2 + 1));
+    editor.broadcast_column_selection(1, 2);
+    let extras = editor.extra_cursors();
+    assert_eq!(extras.len(), 2);
+    assert_eq!(extras[0].pos, line1 + 2);
+    assert_eq!(extras[1].pos, line2 + 2);
+}
