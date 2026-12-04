@@ -261,95 +261,106 @@ impl Editor {
     }
 
     /// 在所有光标处插入同一段文本，记为**一步**撤销。
+    fn apply_multi_ranges(&mut self, mut ranges: Vec<(usize, usize)>, inserted_text: &str) {
+        if ranges.is_empty() {
+            return;
+        }
+        ranges.sort_unstable();
+        let mut merged: Vec<(usize, usize)> = Vec::new();
+        for (start, end) in ranges {
+            if let Some(last) = merged.last_mut() {
+                if start <= last.1 {
+                    last.1 = last.1.max(end);
+                    continue;
+                }
+            }
+            merged.push((start, end));
+        }
+        let cursor_before = self.cursor.pos;
+        let extra_before: Vec<usize> = self.extra_cursors.iter().map(|cursor| cursor.pos).collect();
+        let insert_len = inserted_text.chars().count();
+        let mut parts: Vec<EditPart> = Vec::new();
+        let mut mapped: Vec<(usize, usize, usize)> = Vec::new();
+        let mut shift: isize = 0;
+        for (start, end) in &merged {
+            let new_start = (*start as isize + shift).max(0) as usize;
+            let removed_len = end - start;
+            let removed = self.rope.slice(new_start, new_start + removed_len);
+            parts.push(EditPart {
+                start: *start,
+                removed,
+                inserted: inserted_text.to_string(),
+            });
+            self.rope.remove(new_start, removed_len);
+            self.rope.insert(new_start, inserted_text);
+            mapped.push((*start, *end, new_start));
+            shift += insert_len as isize - removed_len as isize;
+        }
+        let map_pos = |pos: usize| -> usize {
+            for (start, end, new_start) in &mapped {
+                if pos >= *start && pos <= *end {
+                    return new_start + insert_len;
+                }
+            }
+            (pos as isize + shift).max(0) as usize
+        };
+        self.cursor.pos = map_pos(cursor_before).min(self.rope.len());
+        for (cursor, original) in self.extra_cursors.iter_mut().zip(extra_before) {
+            cursor.pos = map_pos(original).min(self.rope.len());
+        }
+        self.selection.clear();
+        self.extra_anchors.clear();
+        self.refresh_all_cursors();
+        self.history
+            .push(Edit::compound(parts, cursor_before, self.cursor.pos));
+    }
+
     pub fn insert_text_multi(&mut self, text: &str) {
         if text.is_empty() {
             return;
         }
-        if self.extra_selections().is_empty() {
-            // 无额外选区，走原逻辑
+        if self.extra_cursors.is_empty() {
+            self.insert_text(text);
+            return;
+        }
+        let mut ranges = Vec::new();
+        if self.selection.is_empty() {
+            ranges.push((self.cursor.pos, self.cursor.pos));
         } else {
-            self.extra_cursors.clear();
-            self.extra_anchors.clear();
-            self.insert_text(text);
-            return;
+            ranges.push(self.selection.get_range());
         }
-        if self.extra_cursors.is_empty() || !self.selection.is_empty() {
-            self.insert_text(text);
-            return;
+        for (cursor, anchor) in self.extra_cursors.iter().zip(&self.extra_anchors) {
+            match anchor {
+                Some(anchor) => ranges.push(((*anchor).min(cursor.pos), (*anchor).max(cursor.pos))),
+                None => ranges.push((cursor.pos, cursor.pos)),
+            }
         }
-        let mut positions = vec![self.cursor.pos];
-        positions.extend(self.extra_cursors.iter().map(|cursor| cursor.pos));
-        positions.sort_unstable();
-        positions.dedup();
-        let len = text.chars().count();
-        let parts: Vec<EditPart> = positions
-            .iter()
-            .map(|pos| EditPart {
-                start: *pos,
-                removed: String::new(),
-                inserted: text.to_string(),
-            })
-            .collect();
-        let main_before = self.cursor.pos;
-        let mut shift: isize = 0;
-        for part in &parts {
-            let pos = (part.start as isize + shift) as usize;
-            self.rope.insert(pos, &part.inserted);
-            shift += len as isize;
-        }
-        let map = |pos: usize| pos + positions.iter().filter(|start| **start <= pos).count() * len;
-        self.cursor.pos = map(main_before);
-        for cursor in &mut self.extra_cursors {
-            cursor.pos = map(cursor.pos);
-        }
-        self.history.push(Edit::compound(parts, main_before, self.cursor.pos));
-        self.selection.clear();
-        self.refresh_all_cursors();
+        self.apply_multi_ranges(ranges, text);
     }
 
-    /// 在所有光标处退格，记为**一步**撤销。
+    /// 在所有光标处退格或删除选区，记为**一步**撤销。
     pub fn delete_backward_multi(&mut self) {
-        if !self.extra_selections().is_empty() {
-            self.extra_cursors.clear();
-            self.extra_anchors.clear();
+        if self.extra_cursors.is_empty() && self.selection.is_empty() {
             self.delete_backward();
             return;
         }
-        if self.extra_cursors.is_empty() || !self.selection.is_empty() {
-            self.delete_backward();
+        let mut ranges = Vec::new();
+        if !self.selection.is_empty() {
+            ranges.push(self.selection.get_range());
+        } else if self.cursor.pos > 0 {
+            ranges.push((self.cursor.pos - 1, self.cursor.pos));
+        }
+        for (cursor, anchor) in self.extra_cursors.iter().zip(&self.extra_anchors) {
+            match anchor {
+                Some(anchor) => ranges.push(((*anchor).min(cursor.pos), (*anchor).max(cursor.pos))),
+                None if cursor.pos > 0 => ranges.push((cursor.pos - 1, cursor.pos)),
+                None => {}
+            }
+        }
+        if ranges.is_empty() {
             return;
         }
-        let mut positions = vec![self.cursor.pos];
-        positions.extend(self.extra_cursors.iter().map(|cursor| cursor.pos));
-        positions.sort_unstable();
-        positions.dedup();
-        positions.retain(|pos| *pos > 0);
-        if positions.is_empty() {
-            return;
-        }
-        let parts: Vec<EditPart> = positions
-            .iter()
-            .map(|pos| EditPart {
-                start: pos - 1,
-                removed: self.rope.slice(pos - 1, *pos),
-                inserted: String::new(),
-            })
-            .collect();
-        let main_before = self.cursor.pos;
-        let mut shift: isize = 0;
-        for part in &parts {
-            let pos = (part.start as isize + shift) as usize;
-            self.rope.remove(pos, 1);
-            shift -= 1;
-        }
-        let map = |pos: usize| pos - positions.iter().filter(|start| **start <= pos).count();
-        self.cursor.pos = map(main_before).min(self.rope.len());
-        for cursor in &mut self.extra_cursors {
-            cursor.pos = map(cursor.pos).min(self.rope.len());
-        }
-        self.history.push(Edit::compound(parts, main_before, self.cursor.pos));
-        self.selection.clear();
-        self.refresh_all_cursors();
+        self.apply_multi_ranges(ranges, "");
     }
 
     /// 用新全文替换，并记为一步撤销（格式化等批量替换用）。

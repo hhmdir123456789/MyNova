@@ -699,5 +699,7 @@ fn multi_cursor_selection_cleared_on_edit() {
     editor.extend_extra_horizontal(2);
     editor.insert_text_multi("X");
     assert!(editor.extra_selections().is_empty());
-    assert_eq!(editor.rope.as_str(), "Xabc\ndef");
+    assert_eq!(editor.rope.as_str(), "Xabc\nXf");
+    assert!(editor.undo());
+    assert_eq!(editor.rope.as_str(), "abc\ndef");
 }
