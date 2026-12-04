@@ -3631,7 +3631,7 @@ impl GuiApp {
                     "v" => {
                         if !self.clipboard.is_empty() {
                             let text = self.clipboard.clone();
-                            self.editor.insert_text(&text);
+                            self.editor.insert_text_multi(&text);
                             self.is_modified = true;
                             self.update_title();
                             self.show_status(&format!("已粘贴 {} 个字符", text.chars().count()));
@@ -3844,8 +3844,7 @@ impl GuiApp {
                         .chars()
                         .take_while(|c| *c == ' ')
                         .collect::<String>();
-                    self.editor.insert_text("\n");
-                    self.editor.insert_text(&indent);
+                    self.editor.insert_text_multi(&format!("\n{indent}"));
                     self.is_modified = true;
                     self.update_title();
                     true

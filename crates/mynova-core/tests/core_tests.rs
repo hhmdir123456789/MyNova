@@ -703,3 +703,14 @@ fn multi_cursor_selection_cleared_on_edit() {
     assert!(editor.undo());
     assert_eq!(editor.rope.as_str(), "abc\ndef");
 }
+#[test]
+fn multi_cursor_newline_is_one_undo_step() {
+    let mut editor = Editor::new();
+    editor.set_text("ab\ncd");
+    editor.move_cursor_to(2);
+    assert!(editor.add_cursor_below());
+    editor.insert_text_multi("\n  ");
+    assert_eq!(editor.rope.as_str(), "ab\n  \ncd\n  ");
+    assert!(editor.undo());
+    assert_eq!(editor.rope.as_str(), "ab\ncd");
+}
