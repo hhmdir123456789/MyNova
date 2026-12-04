@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use mynova_core::{Editor, Theme};
-use mynova_gpu::{
+use mynova_gpu::{menu_label_rects,
     modal_geometry, CompletionView, ContextMenuView, Frame, HScrollbar, LineItem, ModalView,
-    PanelLine, PanelView, Renderer, SidebarRow, SidebarView, Span, TerminalView, PANEL_HEIGHT, PANEL_LINE_HEIGHT,
+    MenuBarView, PanelLine, PanelView, Renderer, SidebarRow, SidebarView, Span, TerminalView, PANEL_HEIGHT, PANEL_LINE_HEIGHT,
     PANEL_TITLE_HEIGHT, SIDEBAR_ROWS_TOP,
     STATUS_BAR_HEIGHT, TAB_START_X, TAB_WIDTH, TOP_BAR_HEIGHT, TREE_ROW_HEIGHT,
 };
@@ -255,6 +255,8 @@ pub struct GuiApp {
     pub acceptance_rx: Option<std::sync::mpsc::Receiver<AcceptanceEvent>>,
     pub acceptance_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub acceptance_running: bool,
+    pub menu_open: Option<usize>,
+    pub menu_item: usize,
     pub show_schemes: bool,
     pub diff_lines: Option<Vec<PanelLine>>,
     pub diff_disk: Option<String>,
@@ -358,6 +360,8 @@ impl GuiApp {
             acceptance_rx: None,
             acceptance_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             acceptance_running: false,
+            menu_open: None,
+            menu_item: 0,
             show_schemes: false,
             diff_lines: None,
             diff_disk: None,
@@ -1024,6 +1028,52 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn execute_menu_item(&mut self, name: &str) {
+        match name {
+            "撤销" => {
+                if self.editor.undo() {
+                    self.is_modified = true;
+                    self.update_title();
+                    self.report_cursor();
+                }
+            }
+            "重做" => {
+                if self.editor.redo() {
+                    self.is_modified = true;
+                    self.update_title();
+                    self.report_cursor();
+                }
+            }
+            "复制" => {
+                self.clipboard = self.editor.get_selected_text();
+                if !self.clipboard.is_empty() {
+                    self.show_status("已复制");
+                }
+            }
+            "剪切" => {
+                self.clipboard = self.editor.get_selected_text();
+                self.editor.delete_selection();
+                self.is_modified = true;
+                self.update_title();
+                self.show_status("已剪切");
+            }
+            "粘贴" => {
+                let text = self.clipboard.clone();
+                if !text.is_empty() {
+                    self.editor.insert_text_multi(&text);
+                    self.is_modified = true;
+                    self.update_title();
+                    self.show_status("已粘贴");
+                }
+            }
+            "全选" => {
+                self.editor.select_all();
+            }
+            _ => self.execute_command(name),
+        }
+        self.window.request_redraw();
+    }
+
     pub fn apply_session(&mut self, session: &crate::settings::Session) {
         if session.dark != self.is_dark() {
             self.toggle_theme();
@@ -1324,6 +1374,54 @@ impl GuiApp {
 
     /// 鼠标按下：侧栏、标签栏、编辑区。
     pub fn on_mouse_down(&mut self, x: f32, y: f32) -> bool {
+        let menu_width = self.renderer.size().width as f32;
+        let menu_labels: Vec<String> = MENUS.iter().map(|(name, _)| name.to_string()).collect();
+        let menu_rects = menu_label_rects(&menu_labels, menu_width);
+        if let Some(open) = self.menu_open {
+            if y <= TOP_BAR_HEIGHT {
+                for (index, (lx, lw)) in menu_rects.iter().enumerate() {
+                    if x >= *lx && x <= *lx + *lw {
+                        self.menu_open = if index == open { None } else { Some(index) };
+                        self.menu_item = 0;
+                        self.window.request_redraw();
+                        return true;
+                    }
+                }
+            }
+            let items = MENUS[open].1;
+            let menu_x = menu_rects
+                .get(open)
+                .map(|(x, _)| *x)
+                .unwrap_or(4.0)
+                .min((menu_width - 144.0).max(4.0));
+            let menu_y = TOP_BAR_HEIGHT + 2.0;
+            let menu_h = items.len() as f32 * 24.0 + 6.0;
+            if x >= menu_x && x <= menu_x + 140.0 && y >= menu_y && y <= menu_y + menu_h {
+                let index = ((y - menu_y - 3.0) / 24.0).floor() as usize;
+                if index < items.len() {
+                    self.menu_item = index;
+                    let name = items[index];
+                    self.execute_menu_item(name);
+                }
+                self.menu_open = None;
+                self.window.request_redraw();
+                return true;
+            }
+            self.menu_open = None;
+            self.window.request_redraw();
+            return true;
+        }
+        if y <= TOP_BAR_HEIGHT {
+            for (index, (lx, lw)) in menu_rects.iter().enumerate() {
+                if x >= *lx && x <= *lx + *lw {
+                    self.menu_open = Some(index);
+                    self.menu_item = 0;
+                    self.window.request_redraw();
+                    return true;
+                }
+            }
+        }
+
         if self.conflict_modal {
             let size = self.renderer.size();
             let geo = modal_geometry(size.width as f32, size.height as f32);
@@ -2776,6 +2874,36 @@ impl GuiApp {
         }
         if key_event.state != ElementState::Pressed {
             return false;
+        }
+
+        if let Some(open) = self.menu_open {
+            match &key_event.logical_key {
+                Key::Named(NamedKey::Escape) => {
+                    self.menu_open = None;
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::ArrowUp) => {
+                    self.menu_item = self.menu_item.saturating_sub(1);
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::ArrowDown) => {
+                    if self.menu_item + 1 < MENUS[open].1.len() {
+                        self.menu_item += 1;
+                    }
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    let index = self.menu_item.min(MENUS[open].1.len().saturating_sub(1));
+                    let name = MENUS[open].1[index];
+                    self.menu_open = None;
+                    self.execute_menu_item(name);
+                    return true;
+                }
+                _ => {}
+            }
         }
 
         if self.conflict_modal {
@@ -5369,15 +5497,39 @@ impl GuiApp {
             completion_view
         };
 
-        let context_view = self.context_menu.as_ref().map(|menu| ContextMenuView {
-            items: CONTEXT_ITEMS.iter().map(|item| item.to_string()).collect(),
-            selected: menu.selected,
-            x: menu.x,
-            y: menu.y,
-            bg: self.theme.gutter_bg,
-            fg: self.theme.fg,
-            selected_bg: self.theme.selection,
-        });
+        let context_view = if let Some(index) = self.menu_open {
+            let labels: Vec<String> = MENUS.iter().map(|(name, _)| name.to_string()).collect();
+            let width = self.renderer.size().width as f32;
+            let rects = menu_label_rects(&labels, width);
+            let x = rects
+                .get(index)
+                .map(|(x, _)| *x)
+                .unwrap_or(4.0)
+                .min((width - 144.0).max(4.0));
+            Some(ContextMenuView {
+                items: MENUS[index]
+                    .1
+                    .iter()
+                    .map(|item| item.to_string())
+                    .collect(),
+                selected: self.menu_item.min(MENUS[index].1.len().saturating_sub(1)),
+                x,
+                y: TOP_BAR_HEIGHT + 2.0,
+                bg: self.theme.gutter_bg,
+                fg: self.theme.fg,
+                selected_bg: self.theme.selection,
+            })
+        } else {
+            self.context_menu.as_ref().map(|menu| ContextMenuView {
+                items: CONTEXT_ITEMS.iter().map(|item| item.to_string()).collect(),
+                selected: menu.selected,
+                x: menu.x,
+                y: menu.y,
+                bg: self.theme.gutter_bg,
+                fg: self.theme.fg,
+                selected_bg: self.theme.selection,
+            })
+        };
 
         let frame = Frame {
             bg: self.theme.bg,
@@ -5430,6 +5582,10 @@ impl GuiApp {
             matches,
             cursor: Some(self.editor.cursor.pos),
             extra_selections: self.editor.extra_selections(),
+            menu_bar: Some(MenuBarView {
+                items: MENUS.iter().map(|(name, _)| name.to_string()).collect(),
+                active: self.menu_open,
+            }),
             extra_cursors: self
                 .editor
                 .extra_cursors()
@@ -5696,6 +5852,41 @@ fn parse_goto_line(input: &str, line_count: usize) -> Option<usize> {
     }
     Some((number - 1).min(line_count - 1))
 }
+
+const MENUS: &[(&str, &[&str])] = &[
+    ("文件", &["新建文件", "打开文件", "保存", "另存为", "关闭标签"]),
+    (
+        "编辑",
+        &[
+            "撤销",
+            "重做",
+            "复制",
+            "剪切",
+            "粘贴",
+            "全选",
+            "跳转到行",
+            "重命名符号",
+            "格式化文档",
+        ],
+    ),
+    ("查找", &["查找", "替换", "与磁盘比较", "逐块对比", "冲突块"]),
+    (
+        "视图",
+        &["切换主题", "终端", "诊断", "大纲", "清空崩溃备份"],
+    ),
+    (
+        "方案",
+        &[
+            "方案列表",
+            "新建方案",
+            "编辑方案目标",
+            "编辑验收命令",
+            "运行方案验收",
+            "取消方案验收",
+        ],
+    ),
+    ("帮助", &["关于 MyNova"]),
+];
 
 const PALETTE_COMMANDS: &[&str] = &[
     "新建文件",

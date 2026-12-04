@@ -132,6 +132,11 @@ pub struct CompletionView {
 }
 
 /// 右键上下文菜单。
+pub struct MenuBarView {
+    pub items: Vec<String>,
+    pub active: Option<usize>,
+}
+
 pub struct ContextMenuView {
     pub items: Vec<String>,
     pub selected: usize,
@@ -160,6 +165,26 @@ pub struct ModalGeometry {
     pub box_y: f32,
     pub box_w: f32,
     pub box_h: f32,
+}
+
+/// 菜单标签宽度（与点击命中共享同一公式）。
+pub fn menu_label_width(text: &str) -> f32 {
+    14.0 + text.chars().count() as f32 * 9.0
+}
+
+/// 右对齐的菜单标签矩形 (x, width)。
+pub fn menu_label_rects(items: &[String], width: f32) -> Vec<(f32, f32)> {
+    let total: f32 = items.iter().map(|item| menu_label_width(item)).sum();
+    let mut x = (width - total - 8.0).max(0.0);
+    items
+        .iter()
+        .map(|item| {
+            let w = menu_label_width(item);
+            let rect = (x, w);
+            x += w;
+            rect
+        })
+        .collect()
 }
 
 pub fn modal_geometry(width: f32, height: f32) -> ModalGeometry {
@@ -261,6 +286,8 @@ pub struct Frame {
     pub extra_cursors: Vec<usize>,
     /// 额外选区（文档字符范围）
     pub extra_selections: Vec<(usize, usize)>,
+    /// 顶部菜单栏（右侧对齐）
+    pub menu_bar: Option<MenuBarView>,
 }
 
 pub struct Renderer {
@@ -830,6 +857,30 @@ impl Renderer {
                     &mut vertices,
                 );
                 x += TAB_W;
+            }
+        }
+
+        if let Some(menu) = &frame.menu_bar {
+            let rects = menu_label_rects(&menu.items, width);
+            for (index, (x, w)) in rects.iter().enumerate() {
+                if menu.active == Some(index) {
+                    self.push_rect(
+                        *x,
+                        0.0,
+                        *w,
+                        TOP_H,
+                        self.color(frame.tab_active_bg, 1.0),
+                        &mut vertices,
+                    );
+                }
+                self.push_text(
+                    &menu.items[index],
+                    *x + 7.0,
+                    top_baseline,
+                    SMALL_PX,
+                    self.color(frame.top_bar_fg, 1.0),
+                    &mut vertices,
+                );
             }
         }
 
