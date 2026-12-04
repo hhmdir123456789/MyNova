@@ -126,9 +126,13 @@ pub fn list_meta() -> Vec<BackupEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn backup_write_and_list() {
+        let _guard = ENV_LOCK.lock().unwrap();
         let dir = std::env::temp_dir().join(format!("mynova-backup-{}", std::process::id()));
         std::env::set_var("MYNOVA_BACKUP_DIR", &dir);
         let path = write(Some(Path::new("C:/p/a.py")), "a.py", "int x = 1;\n").unwrap();
@@ -163,6 +167,7 @@ mod tests {
 
     #[test]
     fn clear_all_removes_backup_files() {
+        let _guard = ENV_LOCK.lock().unwrap();
         let dir = std::env::temp_dir().join(format!("mynova-backup-clear-{}", std::process::id()));
         std::env::set_var("MYNOVA_BACKUP_DIR", &dir);
         write(Some(Path::new("C:/p/a.py")), "a.py", "x").unwrap();
