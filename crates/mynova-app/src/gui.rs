@@ -1788,7 +1788,11 @@ impl GuiApp {
             let width = self.renderer.size().width as f32;
             let panel_x = width - RIGHT_PANEL_WIDTH - RIGHT_RAIL_WIDTH;
             if x >= panel_x && y > TOP_BAR_HEIGHT {
-                if y <= TOP_BAR_HEIGHT + 34.0 && x >= width - 36.0 {
+                let panel_right = width - RIGHT_RAIL_WIDTH;
+                if y <= TOP_BAR_HEIGHT + 34.0
+                    && x >= panel_right - 36.0
+                    && x < panel_right
+                {
                     self.right_panel_visible = false;
                     self.show_status("已隐藏右侧面板");
                 }
