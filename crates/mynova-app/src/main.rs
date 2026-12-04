@@ -41,7 +41,12 @@ impl MyApp {
         let attributes = Window::default_attributes()
             .with_title("MyNova 编辑器")
             .with_inner_size(size)
-            .with_position(LogicalPosition::new(60.0, 30.0))
+            .with_position(
+                session
+                    .window_position()
+                    .map(|(x, y)| LogicalPosition::new(x, y))
+                    .unwrap_or(LogicalPosition::new(60.0, 30.0)),
+            )
             .with_min_inner_size(LogicalSize::new(640.0, 400.0));
 
         let window = Arc::new(

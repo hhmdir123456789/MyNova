@@ -9,6 +9,8 @@ pub struct Session {
     pub dark: bool,
     pub tabs: Vec<PathBuf>,
     pub recent: Vec<PathBuf>,
+    pub x: f32,
+    pub y: f32,
     pub width: f32,
     pub height: f32,
     pub format_on_save: bool,
@@ -20,6 +22,8 @@ impl Default for Session {
             dark: true,
             tabs: Vec::new(),
             recent: Vec::new(),
+            x: -1.0,
+            y: -1.0,
             width: 0.0,
             height: 0.0,
             format_on_save: false,
@@ -28,6 +32,14 @@ impl Default for Session {
 }
 
 impl Session {
+    pub fn window_position(&self) -> Option<(f32, f32)> {
+        if self.x >= 0.0 && self.y >= 0.0 {
+            Some((self.x, self.y))
+        } else {
+            None
+        }
+    }
+
     pub fn window_size(&self) -> Option<(f32, f32)> {
         if self.width > 200.0 && self.height > 100.0 {
             Some((self.width, self.height))
@@ -79,6 +91,8 @@ pub fn load_from(path: &Path) -> Session {
         dark: value["dark"].as_bool().unwrap_or(true),
         tabs: strings("tabs"),
         recent: strings("recent"),
+        x: value["x"].as_f64().unwrap_or(-1.0) as f32,
+        y: value["y"].as_f64().unwrap_or(-1.0) as f32,
         width: value["width"].as_f64().unwrap_or(0.0) as f32,
         height: value["height"].as_f64().unwrap_or(0.0) as f32,
         format_on_save: value["format_on_save"].as_bool().unwrap_or(false),
@@ -103,6 +117,8 @@ pub fn save_to(path: &Path, session: &Session) -> std::io::Result<()> {
         "dark": session.dark,
         "tabs": tabs,
         "recent": recent,
+        "x": session.x,
+        "y": session.y,
         "width": session.width,
         "height": session.height,
         "format_on_save": session.format_on_save,
@@ -123,6 +139,8 @@ mod tests {
             dark: false,
             tabs: vec![PathBuf::from("C:/a.py")],
             recent: vec![PathBuf::from("C:/b.py"), PathBuf::from("C:/c.py")],
+            x: 80.0,
+            y: 40.0,
             width: 1200.0,
             height: 800.0,
             format_on_save: true,
