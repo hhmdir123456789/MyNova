@@ -25,6 +25,9 @@ const PAD_X: f32 = 6.0;
 const GUTTER_PAD: f32 = 10.0;
 /// 行号槽左侧给折叠标记（`+` / `-`）预留的宽度。
 const FOLD_MARK_W: f32 = 12.0;
+/// 正文文本在 `clip_right` 之外再多生成这么多像素的字形：
+/// 边界上的半个字形交给 scissor 裁，再往右才跳过（纯性能优化，不是裁剪依据）。
+const GLYPH_CLIP_SLACK: f32 = 32.0;
 const TAB_SPACES: f32 = 4.0;
 const SIDEBAR_W: f32 = 230.0;
 /// 左侧活动栏宽度（IntelliJ 风格）。
@@ -345,9 +348,9 @@ pub struct Renderer {
     atlas_pixels: Vec<u8>,
     next_x: u32,
     clip_right: f32,
-    /// 正文层矩形（选区/当前行/命中/光标）裁剪右边界；仅正文行循环期间生效，
-    /// 其余 UI（侧栏/顶栏/底面板/右侧面板/状态栏/菜单）不受影响。
-    rect_clip_x: f32,
+    /// `build_vertices` 里"正文层"占用的顶点区间（正文行循环之前/之后各记一次）。
+    /// 渲染时只对这一段设 scissor，其余 UI（侧栏/顶栏/面板/状态栏/菜单）不受影响。
+    body_range: (usize, usize),
     next_y: u32,
     row_height: u32,
     glyphs: HashMap<(char, u8), Glyph>,
@@ -535,7 +538,7 @@ impl Renderer {
             queue,
             config,
             clip_right: f32::MAX,
-            rect_clip_x: f32::MAX,
+            body_range: (0, 0),
             pipeline,
             bind_group,
             atlas,
@@ -597,6 +600,19 @@ impl Renderer {
             );
         }
         let vertices = self.build_vertices(frame);
+        let (body_start, body_end) = self.body_range;
+        let scissor = scissor_rect(self.clip_right, self.config.width, self.config.height);
+        if std::env::var_os("MYNOVA_DEBUG_RENDER").is_some() {
+            eprintln!(
+                "SCISSOR body={}..{} clip={:.0} width={} height={} applied={}",
+                body_start,
+                body_end,
+                self.clip_right,
+                self.config.width,
+                self.config.height,
+                scissor.is_some()
+            );
+        }
 
         let surface_texture = match self.surface.get_current_texture() {
             Ok(texture) => texture,
@@ -647,7 +663,27 @@ impl Renderer {
                 pass.set_pipeline(&self.pipeline);
                 pass.set_bind_group(0, &self.bind_group, &[]);
                 pass.set_vertex_buffer(0, buffer.slice(..));
-                pass.draw(0..vertices.len() as u32, 0..1);
+                let total = vertices.len() as u32;
+                let body_start = (body_start as u32).min(total);
+                let body_end = (body_end as u32).min(total);
+                // 1) 正文之前：顶栏/菜单/活动栏/侧栏/行号槽底色（不裁）
+                if body_start > 0 {
+                    pass.draw(0..body_start, 0..1);
+                }
+                // 2) 正文层：只在这一段设 scissor，右边界裁在右侧面板/图标栏之前
+                if body_end > body_start {
+                    if let Some((x, y, w, h)) = scissor {
+                        pass.set_scissor_rect(x, y, w, h);
+                        pass.draw(body_start..body_end, 0..1);
+                        pass.set_scissor_rect(0, 0, self.config.width, self.config.height);
+                    } else {
+                        pass.draw(body_start..body_end, 0..1);
+                    }
+                }
+                // 3) 正文之后：滚动条/底面板/终端/状态栏/模态/菜单/补全（不裁）
+                if total > body_end {
+                    pass.draw(body_end..total, 0..1);
+                }
             }
         }
 
@@ -1094,9 +1130,8 @@ impl Renderer {
 
         let gutter_fg = self.color(dim(frame.fg), 1.0);
 
-        // 正文层矩形裁剪：只在本循环（选区/当前行/命中/光标/额外光标）期间生效，
-        // 循环结束立刻恢复，侧栏/顶栏/面板/状态栏等 UI 不受影响。
-        self.rect_clip_x = frame.clip_right.unwrap_or(f32::MAX);
+        // 正文层从这里开始：渲染时只对这一区间设 scissor（真正的 GPU 裁剪）。
+        self.body_range.0 = vertices.len();
 
         for (row, line) in frame.lines.iter().enumerate() {
             let y_top = TOP_H + PAD_TOP + row as f32 * line_h;
@@ -1311,8 +1346,8 @@ impl Renderer {
             }
         }
 
-        // 正文层结束，恢复矩形裁剪（后续 UI 不能被裁）。
-        self.rect_clip_x = f32::MAX;
+        // 正文层结束：记录结束顶点，后续 UI（滚动条/面板/状态栏/菜单）不设 scissor。
+        self.body_range.1 = vertices.len();
 
         // 水平滚动条（画在正文区底部）
         if let Some(bar) = &frame.h_scrollbar {
@@ -1887,11 +1922,8 @@ impl Renderer {
         color: [f32; 4],
         out: &mut Vec<Vertex>,
     ) {
-        // 正文层裁剪：起点已越界直接丢弃，跨界则收窄到 `rect_clip_x`。
-        // `rect_clip_x` 默认为 f32::MAX，非正文层不受影响。
-        let Some(w) = clip_rect_width(x, w, self.rect_clip_x) else {
-            return;
-        };
+        // 正文层不再做顶点期裁剪：矩形照常生成，由 `render()` 里正文段的
+        // scissor 统一裁掉右边界（覆盖层不设 scissor）。
         let u = self.white_uv[0];
         let v = self.white_uv[1];
         self.push_quad(x, y, x + w, y + h, u, v, u, v, color, out);
@@ -1972,7 +2004,9 @@ impl Renderer {
             if ch == '\r' {
                 continue;
             }
-            if px == BODY_PX && x >= self.clip_right {
+            // 边界字形要生成出来交给 scissor 裁；只跳过明显在裁剪线右侧的字符
+            // （远右端的纯性能优化）。
+            if px == BODY_PX && x >= self.clip_right + GLYPH_CLIP_SLACK {
                 x += self.advance_of(ch, px);
                 continue;
             }
@@ -2038,15 +2072,15 @@ impl Renderer {
     }
 }
 
-/// 正文层顶点裁剪：把矩形右边界收窄到 `clip`，起点已在裁剪线右侧时返回 `None`。
+/// 正文层 scissor 矩形 `(x, y, width, height)`。
 ///
-/// P0-02 决策：保留顶点裁剪（不引入 GPU scissor），语义由本函数单测锁定；
-/// 理由与验收记录见 `docs/e2e/README.md`「P0-02 裁剪决策」。
-fn clip_rect_width(x: f32, w: f32, clip: f32) -> Option<f32> {
-    if x >= clip {
+/// P0-02：正文与覆盖层拆两次 draw call，只对正文段 `set_scissor_rect`。
+/// `clip` 无效（<=0）或已覆盖整宽时返回 `None`（整段照常画，不设 scissor）。
+fn scissor_rect(clip: f32, width: u32, height: u32) -> Option<(u32, u32, u32, u32)> {
+    if width == 0 || height == 0 || !clip.is_finite() || clip <= 0.0 || clip >= width as f32 {
         return None;
     }
-    Some(if x + w > clip { clip - x } else { w })
+    Some((0, 0, clip.floor().max(1.0) as u32, height))
 }
 
 /// 主光标在本行时的相对列号；不在本行返回 `None`。
@@ -2211,7 +2245,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{caret_col, clip_rect_width, fold_marker_bounds_at, modal_geometry};
+    use super::{caret_col, fold_marker_bounds_at, modal_geometry, scissor_rect};
 
     #[test]
     fn modal_geometry_centers_and_buttons_stay_inside() {
@@ -2228,14 +2262,16 @@ mod tests {
     }
 
     #[test]
-    fn clip_rect_width_drops_fully_hidden_and_clamps_crossing() {
-        // 无裁剪（f32::MAX）：宽度原样保留。
-        assert_eq!(clip_rect_width(10.0, 20.0, f32::MAX), Some(20.0));
-        // 跨界：收窄到裁剪线。
-        assert_eq!(clip_rect_width(10.0, 20.0, 25.0), Some(15.0));
-        // 起点正好在裁剪线上 / 已在右侧：整块丢弃。
-        assert_eq!(clip_rect_width(25.0, 20.0, 25.0), None);
-        assert_eq!(clip_rect_width(30.0, 20.0, 25.0), None);
+    fn scissor_rect_clamps_to_target_and_skips_full_width() {
+        // 正常裁剪：x/y 从 0 起，高度取满目标，宽度向下取整。
+        assert_eq!(scissor_rect(1602.7, 1900, 1000), Some((0, 0, 1602, 1000)));
+        // 覆盖整宽/无效值：不设 scissor（正文照常整段画）。
+        assert_eq!(scissor_rect(f32::MAX, 1900, 1000), None);
+        assert_eq!(scissor_rect(1900.0, 1900, 1000), None);
+        assert_eq!(scissor_rect(0.0, 1900, 1000), None);
+        assert_eq!(scissor_rect(-5.0, 1900, 1000), None);
+        assert_eq!(scissor_rect(100.0, 0, 1000), None);
+        assert_eq!(scissor_rect(100.0, 1900, 0), None);
     }
 
     #[test]

@@ -1,5 +1,6 @@
-﻿# MyNova 窗口 E2E 冒烟用例（12 类：startup / menu / settings / find / terminal / panel /
-# folding / git / multicursor / settingskeys / altclick / foldclick）。
+﻿# MyNova 窗口 E2E 冒烟用例（15 类：startup / menu / settings / find / terminal / panel /
+# folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
+# scissor）。
 #
 # 依赖（已构建好，脚本不会重新编译主应用）：
 #   target\debug\mynova-app.exe
@@ -476,6 +477,39 @@ function Assert-AltDragCase {
     return "Alt+拖拽 3 行矩形选区（STATE #$dragged），输入后 aZa/bZb/cZc（STATE #$typed）"
 }
 
+# scissor：正文与覆盖层拆 draw call，只有正文段设 scissor。
+# 证据 = MYNOVA_DEBUG_RENDER 的 SCISSOR 行 + 4 个像素区域断言（正文有字/面板空白/
+# 面板文字/状态栏文字都还在）。
+function Assert-ScissorCase {
+    param($Ctx)
+    $lines = @(Get-Content -LiteralPath $Ctx.AppLog -Encoding UTF8 -ErrorAction SilentlyContinue |
+        Where-Object { $_ -match '^SCISSOR ' })
+    if ($lines.Count -eq 0) { throw '没有 SCISSOR 调试行（MYNOVA_DEBUG_RENDER 没生效？）' }
+    $last = $lines[-1]
+    if ($last -notmatch 'body=(\d+)\.\.(\d+) clip=(-?\d+) width=(\d+) height=(\d+) applied=(\w+)') {
+        throw "SCISSOR 行格式不对：$last"
+    }
+    $bodyStart = [int]$matches[1]
+    $bodyEnd = [int]$matches[2]
+    $clip = [int]$matches[3]
+    $width = [int]$matches[4]
+    $applied = $matches[6]
+    if ($bodyEnd -le $bodyStart) { throw "正文顶点区间为空：$last" }
+    if ($applied -ne 'true') { throw "scissor 没有生效：$last" }
+    if ($clip -le 0 -or $clip -ge $width) { throw "clip 不合理：$last" }
+    $state = @($Ctx.States)[-1]
+    $client = @($state.view.client)
+    if ([int]$client[0] -ne $width) {
+        throw "STATE.view.client 宽度 $($client[0]) 与 SCISSOR 的 $width 不一致"
+    }
+    if ([int][double]$state.view.clip_right -ne $clip) {
+        throw "STATE.view.clip_right 与 SCISSOR 的 clip=$clip 不一致"
+    }
+    $inks = @($Ctx.E2eLines | Where-Object { $_ -match 'region ink=([0-9.]+)' } |
+        ForEach-Object { $matches[1] })
+    return "scissor 生效：clip=$clip/$width，body=$bodyStart..$bodyEnd；区域 ink=$($inks -join ' / ')"
+}
+
 # ── 单条用例执行 ───────────────────────────────────────────────
 
 function Invoke-MyNovaCaseOnce {
@@ -517,6 +551,7 @@ function Invoke-MyNovaCaseOnce {
 
     $proc = $null
     $e2eLines = @()
+    $envBackup = @{}
     try {
         # 用例文件在 try 里解析：Prepare 失败（例如 git 不可用）也要记成该用例
         # FAIL，而不是中断整个脚本。
@@ -525,6 +560,14 @@ function Invoke-MyNovaCaseOnce {
         if (-not (Test-Path -LiteralPath $openFile)) { throw "找不到用例文件: $openFile" }
         $openFile = (Resolve-Path -LiteralPath $openFile).Path
         $windowTitle = ([System.IO.Path]::GetFileName($openFile)) + ' - MyNova 编辑器'
+
+        # 用例级环境变量（如 MYNOVA_DEBUG_RENDER=1），跑完恢复。
+        if ($Case['Env']) {
+            foreach ($key in @($Case['Env'].Keys)) {
+                $envBackup[$key] = [Environment]::GetEnvironmentVariable($key)
+                [Environment]::SetEnvironmentVariable($key, [string]$Case['Env'][$key])
+            }
+        }
 
         Write-Host "== 用例 $name =="
         Write-Host "   文件: $openFile"
@@ -658,6 +701,7 @@ function Invoke-MyNovaCaseOnce {
             Pngs    = $pngs
             OutDir  = $OutDir
             AppLog  = $appLog
+            E2eLines = $e2eLines
             States  = $states
             OpenFile = $openFile
         }
@@ -682,6 +726,9 @@ function Invoke-MyNovaCaseOnce {
             Start-Sleep -Milliseconds 400
         }
         if ($Case['Cleanup']) { & $Case['Cleanup'] }
+        foreach ($key in @($envBackup.Keys)) {
+            [Environment]::SetEnvironmentVariable($key, $envBackup[$key])
+        }
     }
     return $result
 }
@@ -927,6 +974,61 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-AltDragCase $ctx }
         Expect = 'Alt+拖拽 3 行矩形选区（extra_selections=2），输入 Z 后 aZa/bZb/cZc'
+    },
+    @{
+        # P0-02：正文与覆盖层拆成两次 draw call，只对正文段 set_scissor_rect。
+        # 证据 = SCISSOR 调试行 + 4 个像素区域：正文有字、面板空白、面板文字在、状态栏在。
+        Name        = 'scissor'
+        Env         = @{ MYNOVA_DEBUG_RENDER = '1' }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC'; PostMs = 400; Png = 'scissor.png' },
+            @{
+                Region = {
+                    param($ctx)
+                    # 正文列（裁剪线左侧）必须有字；固定取 120..520，避开右侧空白。
+                    "120,290,400,40"
+                }
+                RegionMinInk = 0.02
+                PostMs = 300
+                Png = 'scissor-body.png'
+            },
+            @{
+                Region = {
+                    param($ctx)
+                    $v = @($ctx.States)[-1].view
+                    $clip = [int][double]$v.clip_right
+                    "$($clip + 20),290,180,40"
+                }
+                RegionMaxInk = 0.005
+                PostMs = 300
+                Png = 'scissor-panel-empty.png'
+            },
+            @{
+                Region = {
+                    param($ctx)
+                    $v = @($ctx.States)[-1].view
+                    $clip = [int][double]$v.clip_right
+                    "$($clip + 10),50,220,170"
+                }
+                RegionMinInk = 0.02
+                PostMs = 300
+                Png = 'scissor-panel-text.png'
+            },
+            @{
+                Region = {
+                    param($ctx)
+                    $v = @($ctx.States)[-1].view
+                    $h = [int][double](@($v.client)[1])
+                    "20,$($h - 33),800,25"
+                }
+                RegionMinInk = 0.05
+                PostMs = 300
+                Png = 'scissor-status.png'
+            }
+        )
+        Check  = { param($ctx) Assert-ScissorCase $ctx }
+        Expect = 'SCISSOR 行证明正文段设了 scissor；正文列有字、面板空白、面板/状态栏不被裁'
     }
 )
 

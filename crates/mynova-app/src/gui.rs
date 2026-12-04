@@ -6626,6 +6626,13 @@ impl GuiApp {
                     ) - self.scroll_x,
                     "char_w": self.renderer.char_advance('a'),
                 },
+                "view": {
+                    "client": [
+                        self.renderer.size().width,
+                        self.renderer.size().height,
+                    ],
+                    "clip_right": frame.clip_right.map(|value| value as f64),
+                },
                 "find": {
                     "total": self.editor.find_results.len(),
                     "current": self.editor.current_find_index,

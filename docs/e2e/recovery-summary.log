@@ -1,16 +1,16 @@
-﻿时间: 2026-12-05 03:40:40
+﻿时间: 2026-12-05 07:41:36
 仓库: C:\Users\86545\PycharmProjects\pythonProject3\venv\MyNova
-临时目录: C:\Users\86545\AppData\Local\Temp\mynova-recovery-0c052a（已删除）
-备份目录: C:\Users\86545\AppData\Local\Temp\mynova-recovery-0c052a\backup
+临时目录: C:\Users\86545\AppData\Local\Temp\mynova-recovery-f85336（已删除）
+备份目录: C:\Users\86545\AppData\Local\Temp\mynova-recovery-f85336\backup
 
-[PASS] 路径1 崩溃前自动备份: backup\5cf91bf008b0e4ec.bak 68 B，内容=x/X+原文（68 字符），meta=1；强杀 pid 模拟崩溃
-[PASS] 路径2 恢复最近备份: 标题 '* crash.py (恢复副本) - MyNova 编辑器'（含「恢复副本」）；recovery-restore.png=144319 B，recovery-copy.png=143164 B
+[PASS] 路径1 崩溃前自动备份: backup\600ce6684c42bbef.bak 68 B，内容=x/X+原文（68 字符），meta=1；强杀 pid 模拟崩溃
+[PASS] 路径2 恢复最近备份: 标题 '* crash.py (恢复副本) - MyNova 编辑器'（含「恢复副本」）；recovery-restore.png=141014 B，recovery-copy.png=139957 B
 [PASS] 路径3 清空备份: 清空前 4 个文件 → 清空后 0；recovery-cleared.png=126164 B
 
 截图:
-recovery-prompt.png = 141351 B
-recovery-restore.png = 144319 B
-recovery-copy.png = 143164 B
+recovery-prompt.png = 138484 B
+recovery-restore.png = 141014 B
+recovery-copy.png = 139957 B
 recovery-cleared.png = 126164 B
 
 结果: 3/3 条路径通过

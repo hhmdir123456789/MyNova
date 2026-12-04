@@ -40,30 +40,32 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   `foldclick` 用 ink=0.0000（折叠后空白）/ 0.0306（展开后有字）证明折叠的像素效果。
 - 修复：多光标时 `renderer.rs` 主光标准星 `cur - line.start_char` 下溢 panic；
   E2E 的 `click_at` 以前不移动鼠标（点不到目标），改为 `SetCursorPos` + 按下/抬起。
-- P0-02 决策：保留顶点裁剪（不引入 GPU scissor），语义由 `clip_rect_width()` 单测锁住，
-  理由见 `docs/e2e/README.md`「P0-02 裁剪决策」。
-- E2E：**14/14 PASS（退出码 0，一次通过，2026-12-05 03:41–03:44）**：
+- P0-02 **已改为真正 scissor**（2026-12-05 第二轮）：正文段顶点区间 `body_range`
+  + 3 次 draw call，只对正文段 `set_scissor_rect`；顶点期裁剪删除，边界字形由 GPU
+  裁半个；`scissor_rect()` 单测 + `SCISSOR` 调试行 + `--region` 四段像素断言。
+  旧"保留顶点裁剪"决策已被取代，理由见 `docs/e2e/README.md`「P0-02 已实现」。
+- E2E：**15/15 PASS（退出码 0，一次通过，2026-12-05 07:35–07:40）**：
   startup/menu/settings/find/terminal/panel + folding + git（模态分两步）+ multicursor
   + settingskeys + altclick + foldclick（含像素断言）+ gitdiff（git diff 面板）
-  + altdrag（3 行矩形选区 + 三行同改）；截图与 `*.app.log` 在 `docs/e2e/`。
+  + altdrag（3 行矩形选区 + 三行同改）+ scissor（正文段 scissor + 4 段区域 ink）；
+  截图与 `*.app.log` 在 `docs/e2e/`。
 - 崩溃恢复 E2E：`recovery.ps1` **3/3 PASS（2026-12-05 03:40，退出码 0）**——
   自动备份（`.bak` 68 B + meta 1 个）/ 恢复副本（标题带 `*`）/ 清空备份（4→0）。
 - 测试：**201 passed**（+2：列块选择正常/反向夹紧），22 套件，0 failed，0 warning；
-  `tools/e2e-core` 10、`tools/e2e` CLI 3。
+  `tools/e2e-core` 13、`tools/e2e` CLI 3。
 
 ## 下一步（按顺序，别扩展）
 
-1. **P0-02 真正 scissor**：现在有了 `--region-max-ink` 判据，可以做了——
-   在两个 draw call 之间切 `set_scissor_rect`，用 `region ink` 断言右侧面板/正文边界，
-   失败就回退到顶点裁剪。
-2. 调试器 / Notebook / WASM / SSH 仍是占位 crate（14/12/12/36 行）：挑一个做垂直切片
+1. 调试器 / Notebook / WASM / SSH 仍是占位 crate（14/12/12/36 行）：挑一个做垂直切片
    （建议 DAP：attach 一个 Python 进程 + 断点面板）。
-3. `mynova-lsp` / `mynova-terminal` 两个占位 crate 与 app 里的真实实现并存：
+2. `mynova-lsp` / `mynova-terminal` 两个占位 crate 与 app 里的真实实现并存：
    把 `app/src/lsp.rs`、`pty.rs`+`ansi.rs` 迁到 crate 层，保持测试全绿。
-4. 已知简化：12 IME 预编辑只显示在状态栏；23 不恢复窗口位置；19 搜索无索引
+3. 已知简化：12 IME 预编辑只显示在状态栏；23 不恢复窗口位置；19 搜索无索引
    （大文件全文扫描 + 防抖）。
-5. 侧栏/菜单还没 E2E 的画面：逐块对比、三路合并、方案面板；补截图用例即可。
-6. 改了备份/恢复后重跑 `recovery.ps1`；改了窗口/按键/鼠标路径重跑 `cases.ps1`（14 条）。
+4. 侧栏/菜单还没 E2E 的画面：逐块对比、三路合并、方案面板；补截图用例即可。
+5. 改了备份/恢复后重跑 `recovery.ps1`；改了窗口/按键/鼠标路径重跑 `cases.ps1`（15 条）。
+6. 性能：scissor 后顶点数不再被正文右裁剪截断，长行（>1 万字符）需要测一次
+   顶点缓冲上限；必要时恢复"超出可视区即跳过"的更早阈值。
 
 ## 已知坑
 
@@ -81,6 +83,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
 - 查找防抖不需要点正文：`about_to_wait` 的 `find_pending()` → `WaitUntil` 会自己唤醒。
 - 行号槽宽度只有 `Renderer::gutter_width()` 一个公式；改它要同步
   `text_origin_x`/`caret_point`/`build_vertices`（三处都调它，别再抄常数）。
+- 正文裁剪靠 `body_range` + `set_scissor_rect`：在 `build_vertices` 里移动正文行的
+  起止位置，必须同步更新 `body_range` 的两次赋值；覆盖层永远在 `body_end` 之后。
 - E2E 必须隔离 `MYNOVA_BACKUP_DIR`（`cases.ps1` 已指到 %TEMP%）：用户真实备份会弹
   「恢复最近备份」并吞掉按键，实测串到旧文件。
 - `cargo build --workspace` 会因 `mynova-mcp.exe` 被占用失败；用 `-p mynova-app`。

@@ -54,6 +54,7 @@
 | 长文件滚动 | ✅ | `docs/editor-long.png`（120 行文件滚到第 51–76 行） |
 | 中文 IME 上屏 | ✅ 基本 | 接 `Ime::Commit`；不画预编辑串 |
 | **代码折叠**（行号槽 `-`/`+` 标记、点击折叠，Python 缩进块；菜单/命令同款） | ✅ | `docs/e2e/folding.png`（行号 1→5）、`docs/e2e/foldclick.png` |
+| **正文 GPU scissor**（正文/覆盖层拆 3 次 draw call，只裁正文右边界） | ✅ | `docs/e2e/scissor.png`；`SCISSOR body=… clip=…` + 区域 ink 断言 |
 | **设置模态键盘**（↑↓/Tab 选择、Enter/Space 执行、Esc 关闭，模态期间按键不进正文） | ✅ | `docs/e2e/settingskeys-*.png` |
 | **Git 提交**（命令面板「Git 提交」→ 模态输入信息 → 状态栏 `⎇ 分支 ±N` 刷新） | ✅ | `docs/e2e/git.png`；E2E 在 `%TEMP%` 临时仓库里提交并断言 `git log` |
 | **多光标输入 / 一步撤销**（「添加光标向下」、**Alt+点击** 或 **Alt+拖拽列选**；所有光标同时插入，Ctrl+Z 一次还原） | ✅ | `docs/e2e/multicursor-typed.png`、`docs/e2e/altclick-typed.png`、`docs/e2e/altdrag-typed.png` |

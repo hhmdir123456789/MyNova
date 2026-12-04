@@ -511,3 +511,30 @@ M1–M4 的交付项均已实现并有构建/测试/截图或磁盘证据。后�
   "模态还没开就打字"会把字符打进正文（标题变 `*`，曾偶发一次）。
 - **test 计数**：`cargo test --workspace` **201 passed / 22 套件 / 0 warning**
   （+列块选择 2 条）；`tools/e2e-core` 13（+3：区域墨迹/越界/拖拽解析）、`tools/e2e` CLI 3。
+
+### 3.27 P0-02 真正 scissor：正文/覆盖层拆 draw call（2026-12-05）
+
+上一轮把 P0-02 记成"保留顶点裁剪"，前提是"没有像素判据、scissor 写错没人发现"。
+`--region` 落地后这个前提不成立了，本轮改成真正的 GPU 裁剪：
+
+- `build_vertices()` 在正文行循环前后记下顶点区间：`body_range.0 = len`、
+  `body_range.1 = len`（循环里 break 也不影响）。
+- `render()` 用同一个顶点缓冲做 **3 次 draw**：`0..body_start`（顶栏/侧栏/行号槽）、
+  `body_start..body_end`（正文，**只这一段** `set_scissor_rect(0,0,clip,height)`）、
+  `body_end..total`（面板/终端/状态栏/模态/菜单/补全）。画完正文立刻把 scissor
+  恢复成全幅，覆盖层不受影响。
+- 顶点期裁剪删除：`push_rect` 不再裁剪，`push_text` 只跳过 `clip + 32px`
+  （`GLYPH_CLIP_SLACK`）以外的字形——边界字形由 GPU 裁出"半个字"，这是与旧实现
+  唯一可见差异。`rect_clip_x` 字段、`clip_rect_width()` 及其单测随之删除。
+- 新增纯函数 `scissor_rect(clip, width, height)`：`clip<=0` / 非有限 / 覆盖整宽时
+  返回 `None`（不设 scissor），单测 `scissor_rect_clamps_to_target_and_skips_full_width`。
+- `MYNOVA_DEBUG_RENDER=1` 每帧打印
+  `SCISSOR body=a..b clip=C width=W height=H applied=true`；`STATE.view` 暴露
+  `client` 与 `clip_right`，E2E 交叉校验两者一致。
+- E2E `scissor`（15 条里的最后一条）：`--region` 四段像素断言——
+  正文列 ink 0.0693、裁剪线右侧面板空白处 **0.0000**、面板文字 0.1015、
+  状态栏 0.3636。覆盖层若被误裁，后两项会掉到 ~0。
+- 回归：`clip_right=None`（隐藏右侧面板）时 `scissor_rect` 返回 `None`，
+  正文整段照常画；`panel` 用例覆盖这条路径。全量 15/15 E2E、201 测试。
+- 注意：`Region` 坐标仍是**客户区**；`SCISSOR` 日志里的 `width/height` 也是客户区
+  尺寸（1900×1000 窗口下为 1882×953），不是截图尺寸。

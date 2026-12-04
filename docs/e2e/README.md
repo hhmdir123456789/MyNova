@@ -1,11 +1,11 @@
-# docs/e2e — 十四条窗口用例的截图证据
+# docs/e2e — 十五条窗口用例的截图证据
 
-由 `tools/e2e/cases.ps1` 生成（2026-12-05 03:41–03:44）。脚本只做 **tools/e2e*** 范围内的
+由 `tools/e2e/cases.ps1` 生成（2026-12-05 07:35–07:40）。脚本只做 **tools/e2e*** 范围内的
 自动化，不重新编译主应用，直接使用现有的 `target\debug\mynova-app.exe`。
 
-覆盖 14 类冒烟：`startup` / `menu` / `settings` / `find` / `terminal` / `panel` /
+覆盖 15 类冒烟：`startup` / `menu` / `settings` / `find` / `terminal` / `panel` /
 `folding` / `git` / `multicursor` / `settingskeys` / `altclick` / `foldclick` /
-`gitdiff` / `altdrag`。
+`gitdiff` / `altdrag` / `scissor`。
 
 ## 用例与期望
 
@@ -25,32 +25,34 @@
 | `foldclick` | 打开 `fixtures/fold.py` → 点第 6 行 `def second` 行号槽的 `-` → 再点同一位置 | `foldclick.png`（行号 1..6，`folded_starts=[6]`，像素区域 ink=0.0000）；`foldclick-open.png`（展开回 1..8，同一区域 ink=0.0306） |
 | `gitdiff` | `%TEMP%` 临时仓库（base 已提交 + 1 处未提交改动）→ `Ctrl+Shift+P` → `compare with disk` → `Enter` | 底部面板显示 `git diff` 的 patch（`diff --git` / `---` / `+++` / `@@` / `-print('base')` / `+print('changed')`），状态栏「git diff：+1 -1」 |
 | `altdrag` | 打开 `fixtures/multi.py` → `Alt`+拖拽：第 1 行第 1 列 → 第 3 行第 2 列 → 输入 `Z` | `STATE`：`cursors=[0,1,2]` + `extra_selections=2`；输入后 `aZa`/`bZb`/`cZc`（三行同改） |
+| `scissor` | 打开 README（右侧 Content 面板可见）；`MYNOVA_DEBUG_RENDER=1` | `SCISSOR body=186..8322 clip=1584/1882 applied=true`；区域 ink：正文 0.0693、面板空白 0.0000、面板文字 0.1015、状态栏 0.3636 |
 
 `panel` 的按键串在脚本里写成
 `ESC,CTRL+SHIFT+P,toggle,SPACE,r,i,g,h,t,SPACE,p,a,n,e,l,ENTER`，原因见下文
 「命令面板输入 toggle right panel 的两个坑」。
 
-## 本次运行结果（2026-12-05 03:41–03:44）
+## 本次运行结果（2026-12-05 07:35–07:40）
 
 `powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1` 退出码 **0**，
-**14/14 PASS，一次通过（无重试）**，单次运行约 3 分 30 秒：
+**15/15 PASS，一次通过（无重试）**，单次运行约 4 分钟：
 
 | 用例 | PNG | 大小 | 中心非白比例 | 画面 / 断言 |
 |---|---|---|---|---|
-| `startup` | `docs/e2e/startup.png` | 838,515 B | 1.0000 | README 正文 + 标签栏 + 菜单栏 + 右侧 Content 面板 |
-| `menu` | `docs/e2e/menu.png` | 865,003 B | 1.0000 | 右上角「编辑」下拉（撤销/重做/…/格式化文档），状态栏「已隐藏右侧面板」 |
-| `settings` | `docs/e2e/settings.png` | 790,796 B | 1.0000 | 居中「设置」模态：主题 深色、保存时格式化 关、三个按钮 |
-| `find` | `docs/e2e/find.png` | 849,230 B | 1.0000 | 查找栏「查找: MYNOVA  1/41」+ 正文黄色高亮；**全程无点击**，`STATE.find.total=41, pending=false` |
-| `terminal` | `docs/e2e/terminal.png` | 650,734 B | 1.0000 | 终端面板（PTY cmd.exe）+ `C:\...\MyNova>ECHO E2E` / `E2E` / 新提示符 |
-| `panel` | `docs/e2e/panel.png` | 849,333 B | 1.0000 | 右侧 Content 面板消失、只剩图标栏；状态栏「已隐藏右侧面板」 |
-| `folding` | `docs/e2e/folding.png` | 119,987 B | 1.0000 | 行号 `1,5,6,7,8`，`STATE.folded=1`，状态栏「已折叠」；行号槽显示 `-`/`+` |
-| `git` | `docs/e2e/git-modal.png` + `git.png` | 117,885 B | 1.0000 | 模态分两步打开/输入；`git log` 第 2 个提交 `e2e commit`、工作区干净、状态栏 `⎇ master` |
-| `multicursor` | `docs/e2e/multicursor-typed.png` + `multicursor.png` | 109,957 B | 1.0000 | `lines=Xaaa,Xbbb` + `cursors=2` → 一次 `Ctrl+Z` 回到 `aaa,bbb` 且 `modified=false` |
-| `settingskeys` | `docs/e2e/settingskeys-{open,swallow,format,closed}.png` | 840,993 B | 1.0000 | 模态期间 `modified=false`；`format_on_save` false→true；再 `↓+Enter` 关闭 |
-| `altclick` | `docs/e2e/altclick{,-before,-typed}.png` | 114,372 B | 1.0000 | `Alt`+点击 → `cursors=[0,2]`；输入 `Y` → 两行同改 |
-| `foldclick` | `docs/e2e/foldclick{,-before,-open}.png` | 125,153 B | 1.0000 | 点行号槽 `-` → 行号 1..6；再点 → 1..8；区域 ink 0.0000 / 0.0306 |
-| `gitdiff` | `docs/e2e/gitdiff.png` | 148,962 B | 1.0000 | 底部面板显示 `git diff` patch（`diff --git` / `+print('changed')`），状态栏「git diff：+1 -1」 |
-| `altdrag` | `docs/e2e/altdrag{,-before,-typed}.png` | 110,232 B | 1.0000 | 3 行矩形选区（`extra_selections=2`）；输入 `Z` → `aZa`/`bZb`/`cZc` |
+| `startup` | `docs/e2e/startup.png` | 843,685 B | 1.0000 | README 正文 + 标签栏 + 菜单栏 + 右侧 Content 面板 |
+| `menu` | `docs/e2e/menu.png` | 869,466 B | 1.0000 | 右上角「编辑」下拉（撤销/重做/…/格式化文档），状态栏「已隐藏右侧面板」 |
+| `settings` | `docs/e2e/settings.png` | 788,140 B | 1.0000 | 居中「设置」模态：主题 深色、保存时格式化 关、三个按钮 |
+| `find` | `docs/e2e/find.png` | 849,025 B | 1.0000 | 查找栏「查找: MYNOVA  1/41」+ 正文黄色高亮；**全程无点击**，`STATE.find.total=41, pending=false` |
+| `terminal` | `docs/e2e/terminal.png` | 650,601 B | 1.0000 | 终端面板（PTY cmd.exe）+ `C:\...\MyNova>ECHO E2E` / `E2E` / 新提示符 |
+| `panel` | `docs/e2e/panel.png` | 848,684 B | 1.0000 | 右侧 Content 面板消失、只剩图标栏；状态栏「已隐藏右侧面板」 |
+| `folding` | `docs/e2e/folding.png` | 119,442 B | 1.0000 | 行号 `1,5,6,7,8`，`STATE.folded=1`，状态栏「已折叠」；行号槽显示 `-`/`+` |
+| `git` | `docs/e2e/git-modal.png` + `git.png` | 115,187 B | 1.0000 | 模态分两步打开/输入；`git log` 第 2 个提交 `e2e commit`、工作区干净、状态栏 `⎇ master` |
+| `multicursor` | `docs/e2e/multicursor-typed.png` + `multicursor.png` | 110,488 B | 1.0000 | `lines=Xaaa,Xbbb` + `cursors=2` → 一次 `Ctrl+Z` 回到 `aaa,bbb` 且 `modified=false` |
+| `settingskeys` | `docs/e2e/settingskeys-{open,swallow,format,closed}.png` | 843,870 B | 1.0000 | 模态期间 `modified=false`；`format_on_save` false→true；再 `↓+Enter` 关闭 |
+| `altclick` | `docs/e2e/altclick{,-before,-typed}.png` | 114,467 B | 1.0000 | `Alt`+点击 → `cursors=[0,2]`；输入 `Y` → 两行同改 |
+| `foldclick` | `docs/e2e/foldclick{,-before,-open}.png` | 121,325 B | 1.0000 | 点行号槽 `-` → 行号 1..6；再点 → 1..8；区域 ink 0.0000 / 0.0306 |
+| `gitdiff` | `docs/e2e/gitdiff.png` | 151,625 B | 1.0000 | 底部面板显示 `git diff` patch（`diff --git` / `+print('changed')`），状态栏「git diff：+1 -1」 |
+| `altdrag` | `docs/e2e/altdrag{,-before,-typed}.png` | 110,025 B | 1.0000 | 3 行矩形选区（`extra_selections=2`）；输入 `Z` → `aZa`/`bZb`/`cZc` |
+| `scissor` | `docs/e2e/scissor{,-body,-panel-empty,-panel-text,-status}.png` | 861,929 B | 1.0000 | `SCISSOR body=186..8322 clip=1584/1882 applied=true`；ink：正文 0.0693、面板空白 0.0000、面板文字 0.1015、状态栏 0.3636 |
 
 截图均为 1900×1000（DPI 感知后的物理像素）。同目录 `.log` 是 e2e 的
 `center_nonwhite` / 退出码信息；`*.app.log` 是应用 stderr（含每帧 `STATE` JSON，
@@ -89,7 +91,7 @@ powershell -File tools\e2e\cases.ps1
 # 临时用某个文件跑全部用例（手工复现时用）
 powershell -File tools\e2e\cases.ps1 -File tools\e2e\fixtures\fold.py
 
-# 只跑某几条（调试时不必等 14 条跑完）
+# 只跑某几条（调试时不必等 15 条跑完）
 powershell -File tools\e2e\cases.ps1 -Only folding,git,multicursor,settingskeys,altclick,foldclick
 ```
 
@@ -106,6 +108,7 @@ powershell -File tools\e2e\cases.ps1 -Only folding,git,multicursor,settingskeys,
 | `Check` | 接收 `States`（STATE 对象数组）、`Pngs`、`AppLog` 的断言脚本块，失败即抛异常 |
 | `AllowModified` | 允许正文被改（跳过标题守卫） |
 | `MinNonWhite` | 该用例的白帧比例下限（新用例 0.2） |
+| `Env` | 该用例启动应用时的临时环境变量（如 `scissor` 用 `MYNOVA_DEBUG_RENDER=1`），跑完恢复 |
 
 `Click` / `Drag` / `Region` 都可以写成脚本块：`param($ctx)` 里拿 `$ctx.States`，用应用上报的
 `STATE.layout`（`top/pad_top/line_h/fold=[左,右]/text_left/char_w`）**现算**坐标，
@@ -163,30 +166,34 @@ core 的 `column_block_select(anchor_line, anchor_col, target_line, target_col)`
 `WM_MOUSEMOVE`、应用更新 `cursor_pos`），再发按下/抬起。`find`/`altclick`/`foldclick`
 都依赖这条路径；`Alt+点击` 的修饰键在点击前按下、点击后逆序松开。
 
-## P0-02 裁剪决策：保留顶点裁剪，不引入 GPU scissor（2026-12-05，已验收）
+## P0-02 已实现：正文段 GPU scissor（2026-12-05 第二轮，取代"顶点裁剪"决策）
 
-`Frame.clip_right`（右侧面板遮挡正文时设置）目前由**顶点生成期**裁剪实现：
+第一轮曾决定「保留顶点裁剪、不引入 scissor」，理由是当时没有像素判据兜底。
+本轮先做像素判据（`--region`），再把裁剪真正移到 GPU：
 
-- `push_text` 在 `px == BODY_PX && x >= clip_right` 时跳过后续字形；
-- `push_rect` 对正文层矩形做 `clip_rect_width()`：起点越界丢弃、跨界收窄；
-- 正文行循环结束后 `rect_clip_x` 复位为 `f32::MAX`，侧栏/面板/状态栏/菜单不受影响。
+- `build_vertices()` 记下正文行的顶点区间 `body_range = (body_start, body_end)`；
+- `render()` 把同一顶点缓冲拆成 **3 次 draw**：
+  1. `0..body_start`：顶栏/菜单/活动栏/侧栏/行号槽底色（全屏 scissor，不裁）；
+  2. `body_start..body_end`：正文层，先 `set_scissor_rect(0, 0, clip, height)`，
+     画完立刻恢复全屏 scissor；
+  3. `body_end..total`：滚动条/底面板/终端/状态栏/模态/菜单/补全（不裁）。
+- 顶点期不再裁剪：`push_rect` 直接生成矩形，`push_text` 只跳过 `clip + 32px`
+  以外的字形（纯性能优化；边界上的半个字形交给 scissor 裁，这是与旧实现的可视差异）。
+- `scissor_rect(clip, width, height)` 是纯函数，单测
+  `scissor_rect_clamps_to_target_and_skips_full_width` 锁住"整宽/无效值不设 scissor"。
 
-决策：**不**改成「正文层与覆盖层两次 draw call + `set_scissor_rect`」。理由与证据：
+自动证据（`scissor` 用例，`MYNOVA_DEBUG_RENDER=1`）：
 
-1. 语义等价：可见像素边界就是 `clip_right`，与右边界 scissor 结果一致；差别只在
-   跨边界字形是整字丢弃还是半个字形，属亚像素视觉差异。
-2. 没有自动判据兜底：深色主题下 `center_non_white_ratio` 恒为 1.0（背景本身不是白），
-   截图断言抓不住"scissor 坐标写错导致整屏被裁"的回归；改成 GPU scissor 等于引入
-   一个只能靠人眼验收的路径，违背「做法与结果一致」。
-3. 语义被单测锁住：`mynova-gpu/src/renderer.rs` 的
-   `clip_rect_width_drops_fully_hidden_and_clamps_crossing`（无裁剪/跨界收窄/
-   起点在裁剪线上/完全越界四种情况）。
-4. 实机证据：`menu.png`、`panel.png`、`multicursor*.png` 里正文在右侧面板/图标栏处
-   截断，面板不透明、不被正文覆盖。
+| 证据 | 值 | 说明 |
+|---|---|---|
+| `SCISSOR body=186..8322 clip=1584/1882 applied=true` | body 非空、clip 在范围内、scissor 已应用 | 做法 |
+| 正文列区域 ink | 0.0693 | 正文文字仍在画 |
+| 裁剪线右侧面板（空白处）ink | **0.0000** | 正文没有越界覆盖面板 |
+| 面板文字区域 ink | 0.1015 | 覆盖层没有被 scissor 误裁 |
+| 状态栏区域 ink | 0.3636 | 覆盖层没有被 scissor 误裁 |
 
-后续若要做真正的 scissor：像素级判据已经有了（`--region` + `--region-max/min-ink`，
-见上文），条件不再是阻塞项；下一步可以用 `region ink` 断言正文/面板边界后切
-`set_scissor_rect`，失败就退回顶点裁剪。
+回归保护：`menu`/`panel`/`settings` 等 15 条用例全部通过；`clip_right=None` 时
+`scissor_rect` 返回 `None`，正文整段照常画（`panel` 用例隐藏右侧面板即走这条路径）。
 
 ## 多光标渲染 panic：`cur - line.start_char` 下溢（2026-12-05 修复）
 
@@ -293,18 +300,18 @@ BitBlt 拿到的是 1536 宽的逻辑坐标，而窗口实际是 1920 宽物理�
 # 只构建 e2e 工具（独立 workspace，不会碰主应用的编译产物）
 cargo build --manifest-path tools\e2e\Cargo.toml
 
-# 跑十四条用例（默认会先拿桌面锁）
+# 跑十五条用例（默认会先拿桌面锁）
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1
 
 # 只跑某几条 / 临时换文件
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -Only gitdiff,altdrag,foldclick
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -Only gitdiff,altdrag,foldclick,scissor
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -File tools\e2e\fixtures\fold.py
 
 # 确认桌面空闲、不想等锁时：
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -NoLock
 ```
 
-脚本输出 `docs/e2e/{startup,menu,settings,find,terminal,panel,folding,git,gitdiff,settingskeys-*,altclick*,foldclick*,altdrag*}.png`
+脚本输出 `docs/e2e/{startup,menu,settings,find,terminal,panel,folding,git,gitdiff,settingskeys-*,altclick*,foldclick*,altdrag*,scissor*}.png`
 和 `multicursor-{typed,}.png`，以及同名 `.log`（e2e 的 `center_nonwhite` 与退出码）
 和 `<case>.app.log`（应用 stderr，含 `STATE` 行）。退出码：0 = 全部 PASS，
 1 = 有用例失败，2 = 没拿到桌面锁（未启动 GUI）。
@@ -318,7 +325,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -NoLock
 ## 工具单测
 
 `tools/e2e-core` 13 passed（含 3 条中心比例 + 3 条区域墨迹 + 拖拽解析断言）、`tools/e2e` 的 CLI 测试 3 passed
-（新增「坏修饰键在找窗口前就失败」）；`mynova-gpu` 4 passed（模态几何 + 顶点裁剪 + 光标列边界 + 折叠标记范围）；`mynova-core` 67 passed（含 2 条列块选择）；`cargo build` 0 warning。
+（新增「坏修饰键在找窗口前就失败」）；`mynova-gpu` 4 passed（模态几何 + scissor 矩形 + 光标列边界 + 折叠标记范围）；`mynova-core` 67 passed（含 2 条列块选择）；`cargo build` 0 warning。
 
 ## 崩溃恢复用例（`tools/e2e/recovery.ps1`）
 
@@ -360,12 +367,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1
 （e2e 的 `center_nonwhite`/退出码）、`recovery-app-N.{stdout,stderr}.log`
 （含「发现 N 个崩溃备份」）、`recovery-summary.log`。临时目录跑完即删。
 
-### recovery.ps1 本次运行结果（2026-12-05 03:40，退出码 0）
+### recovery.ps1 本次运行结果（2026-12-05 07:41，退出码 0）
 
 | 路径 | 结果 | 证据 |
 |---|---|---|
-| 1 自动备份 | PASS | `5cf91bf008b0e4ec.bak` 68 B，内容 = `x/X` + 原文，`.meta.json` 1 个；强杀 pid 模拟崩溃 |
-| 2 恢复最近 | PASS | 标题 `* crash.py (恢复副本) - MyNova 编辑器`；`recovery-prompt.png` 141,722 B（模态「发现 1 个未保存备份」）、`recovery-restore.png` 144,319 B、`recovery-copy.png` 143,164 B |
+| 1 自动备份 | PASS | `600ce6684c42bbef.bak` 68 B，内容 = `x/X` + 原文，`.meta.json` 1 个；强杀 pid 模拟崩溃 |
+| 2 恢复最近 | PASS | 标题 `* crash.py (恢复副本) - MyNova 编辑器`；`recovery-prompt.png` 138,484 B（模态「发现 1 个未保存备份」）、`recovery-restore.png` 141,014 B、`recovery-copy.png` 139,957 B |
 | 3 清空备份 | PASS | 清空前 4 个文件（路径 2 的恢复副本又自动写了 1 份）→ 0；状态栏「已删除 4 个备份文件」；`recovery-cleared.png` 126,164 B |
 
 截图均为 1900×1000。
