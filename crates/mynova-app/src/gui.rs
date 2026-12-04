@@ -10,7 +10,7 @@ use anyhow::Result;
 use mynova_core::{Editor, Theme};
 use mynova_gpu::{menu_label_rects,
     modal_geometry, CompletionView, ContextMenuView, Frame, HScrollbar, LineItem, ModalView,
-    ActivityBarView, RightPanelView, MenuBarView, PanelLine, ACTIVITY_BAR_WIDTH, PanelView, Renderer, SidebarRow, SidebarView, Span, TerminalView, PANEL_HEIGHT, PANEL_LINE_HEIGHT,
+    ActivityBarView, RightPanelView, MenuBarView, RIGHT_PANEL_WIDTH, PanelLine, ACTIVITY_BAR_WIDTH, PanelView, Renderer, SidebarRow, SidebarView, Span, TerminalView, PANEL_HEIGHT, PANEL_LINE_HEIGHT,
     PANEL_TITLE_HEIGHT, SIDEBAR_ROWS_TOP,
     STATUS_BAR_HEIGHT, TAB_START_X, TAB_WIDTH, TOP_BAR_HEIGHT, TREE_ROW_HEIGHT,
 };
@@ -1279,6 +1279,15 @@ impl GuiApp {
             "编辑验收命令" => self.scheme_acceptance_input = Some(String::new()),
             "运行方案验收" => self.run_scheme_acceptance(),
             "重新加载文件" => self.reload_from_disk(),
+            "切换右侧面板" => {
+                self.right_panel_visible = !self.right_panel_visible;
+                self.show_status(if self.right_panel_visible {
+                    "已显示右侧面板"
+                } else {
+                    "已隐藏右侧面板"
+                });
+                self.window.request_redraw();
+            }
             "设置" => {
                 self.settings_modal = true;
                 self.settings_selected = 0;
@@ -6340,7 +6349,7 @@ const MENUS: &[(&str, &[&str])] = &[
     ("查找", &["查找", "替换", "与磁盘比较", "逐块对比", "冲突块"]),
     (
         "视图",
-        &["切换主题", "终端", "诊断", "大纲", "清空崩溃备份", "设置"],
+        &["切换主题", "终端", "诊断", "大纲", "清空崩溃备份", "设置", "切换右侧面板"],
     ),
     (
         "方案",
@@ -6380,6 +6389,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "清空崩溃备份",
     "重新加载文件",
     "设置",
+    "切换右侧面板",
     "取消方案验收",
     "切换方案状态",
     "保存并格式化",
@@ -6518,6 +6528,7 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("clear backups", "清空崩溃备份"),
         ("reload file", "重新加载文件"),
         ("settings", "设置"),
+        ("toggle right panel", "切换右侧面板"),
         ("cancel acceptance", "取消方案验收"),
         ("cycle scheme", "切换方案状态"),
         ("format and save", "保存并格式化"),
