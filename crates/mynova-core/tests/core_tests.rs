@@ -725,3 +725,14 @@ fn multi_cursor_tab_indents_all_cursors() {
     assert!(editor.undo());
     assert_eq!(editor.rope.as_str(), "ab\ncd");
 }
+#[test]
+fn multi_cursor_shift_tab_unindents_all_cursors() {
+    let mut editor = Editor::new();
+    editor.set_text("    ab\n    cd");
+    editor.move_cursor_to(4);
+    assert!(editor.add_cursor_below());
+    editor.unindent_multi();
+    assert_eq!(editor.rope.as_str(), "ab\ncd");
+    assert!(editor.undo());
+    assert_eq!(editor.rope.as_str(), "    ab\n    cd");
+}

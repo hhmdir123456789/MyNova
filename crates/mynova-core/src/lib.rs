@@ -378,6 +378,27 @@ impl Editor {
         }
     }
 
+    /// 所有光标所在行去掉最多 4 个前导空格（Shift+Tab），一步撤销。
+    pub fn unindent_multi(&mut self) {
+        let mut lines = vec![self.cursor.line];
+        lines.extend(self.extra_cursors.iter().map(|cursor| cursor.line));
+        lines.sort_unstable();
+        lines.dedup();
+        let mut ranges = Vec::new();
+        for line in lines {
+            let start = self.rope.line_start_of(line);
+            let text = self.rope.get_line(line);
+            let spaces = text.chars().take(4).take_while(|ch| *ch == ' ').count();
+            if spaces > 0 {
+                ranges.push((start, start + spaces));
+            }
+        }
+        if ranges.is_empty() {
+            return;
+        }
+        self.apply_multi_ranges(ranges, "");
+    }
+
     /// 在所有光标处插入 4 个空格（Tab），记为一步撤销。
     pub fn indent_multi(&mut self) {
         if self.extra_cursors.is_empty() || !self.selection.is_empty() {
