@@ -23,6 +23,12 @@ struct Cli {
     #[arg(long, default_value_t = 300)]
     key_delay_ms: u64,
 
+    /// 全部按键/点击发完后、截图前的额外等待（毫秒）。
+    /// 用于异步副作用：例如终端里 `echo e2e` + Enter 后 shell 输出需要时间，
+    /// 按键之间固定的 key-delay 不能覆盖它。
+    #[arg(long, default_value_t = 0)]
+    post_keys_ms: u64,
+
     /// 相对客户区点击坐标，"x,y"
     #[arg(long)]
     click: Option<String>,
@@ -137,6 +143,9 @@ fn main() -> anyhow::Result<()> {
     if let Some(click) = &cli.click {
         let (x, y) = e2e_core::parse_xy(click)?;
         e2e_core::click_at(hwnd, x, y)?;
+    }
+    if cli.post_keys_ms > 0 {
+        std::thread::sleep(Duration::from_millis(cli.post_keys_ms));
     }
     if let Some(out) = &cli.out {
         let mut attempt = 0u32;
