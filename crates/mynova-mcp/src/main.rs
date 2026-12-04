@@ -85,6 +85,7 @@ fn tool_definitions() -> Value {
                 "properties": {
                     "root": { "type": "string" },
                     "command": { "type": "string" },
+                    "authorized": { "type": "boolean" },
                     "scheme_id": { "type": "string" },
                     "timeout_ms": { "type": "integer" }
                 },
@@ -107,7 +108,13 @@ fn call_tool(params: &Value) -> Value {
         "task_run" => {
             let command = args["command"].as_str().unwrap_or("");
             let scheme_id = args["scheme_id"].as_str().unwrap_or("");
-            task_run(Path::new(root), command, scheme_id, args["timeout_ms"].as_u64())
+            task_run(
+                Path::new(root),
+                command,
+                scheme_id,
+                args["timeout_ms"].as_u64(),
+                args["authorized"].as_bool().unwrap_or(false),
+            )
         }
         other => Err(anyhow::anyhow!("unknown tool: {other}")),
     };
@@ -159,7 +166,11 @@ fn task_run(
     command: &str,
     scheme_id: &str,
     timeout_ms: Option<u64>,
+    authorized: bool,
 ) -> anyhow::Result<String> {
+    if !authorized {
+        anyhow::bail!("task_run requires authorized=true (explicit per-call authorization)");
+    }
     use std::io::Read;
     use std::process::Stdio;
     if command.trim().is_empty() {
@@ -292,7 +303,8 @@ mod tests {
         let request = json!({
             "jsonrpc":"2.0","id":4,"method":"tools/call",
             "params": {"name":"task_run","arguments":{
-                "root": root.to_string_lossy(), "command": command, "scheme_id": "s1"
+                "root": root.to_string_lossy(), "command": command,
+                "authorized": true, "scheme_id": "s1"
             }}
         });
         let response = handle(&request).unwrap();
@@ -316,6 +328,7 @@ mod tests {
             "params": {"name":"task_run","arguments":{
                 "root": root.to_string_lossy(),
                 "command": command,
+                "authorized": true,
                 "timeout_ms": 80
             }}
         });
@@ -334,3 +347,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+    #[test]
+    fn task_run_requires_authorization() {
+        assert!(task_run(Path::new("."), "echo hi", "", None, false).is_err());
+    }
