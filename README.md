@@ -333,3 +333,11 @@ target\debug\mynova-mcp.exe
 - 已注册配置型 bundle @local/mynova-mcp（link 到本仓库 integrations/dsh-mynova-mcp）。
 - DSH 中出现工具：mcp__mynova__scheme_list、scheme_get、	ask_run。
 - 实测：scheme_list 返回 s1；	ask_run 执行 echo mcp-ok 返回 exit_code=0，并写入 .mynova/runs/run-*.json。
+## 菜单与多光标更新（2026-12-04）
+
+- 顶部菜单：文件/编辑/查找/视图/方案/帮助；F10 或 Alt+F/E/R/V/P/H 打开。
+- 子菜单：方案 → 编辑方案 / 验收；右侧空间不足时向左弹出。
+- 菜单项右侧显示快捷键；禁用项灰显，点击/悬停显示原因。
+- 多光标：状态栏显示 N 光标；Esc 清除额外光标；Tab/Shift+Tab、Enter、粘贴均支持全部光标（一步撤销）。
+- 新增 重新加载文件（别名 eload file）：按磁盘重读，保留编码/换行，可撤销。
+- 测试基线：177 passed，0 warnings。

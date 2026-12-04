@@ -393,3 +393,10 @@ M1–M4 的交付项均已实现并有构建/测试/截图或磁盘证据。后�
   混合链、选区替换、全文替换单步）。
 - 基准（2026-12-04）：插入 1 字符 / 200 行 119.6 → 18.9 µs；undo 入栈 / 500 行
   339.4 → 28.5 µs；undo+redo / 500 行 63.4 µs。命令见 README 性能基线。
+### 3.23 菜单与多光标（2026-12-04）
+
+- MenuBarView + menu_label_rects（右对齐、命中共享公式）；ContextMenuView 扩展 shortcuts/disabled。
+- 菜单状态：menu_open/menu_item/menu_sub/menu_sub_item/menu_hover；键盘 F10/Alt+字母，子菜单 →/←。
+- 禁用规则集中在 menu_item_disabled，原因在 menu_disabled_reason。
+- 多光标：extra_anchors + pply_multi_ranges（合并重叠、一步撤销）；Esc 清空；状态栏计数。
+- 重新加载：eload_from_disk 走 ileio::read_file + eplace_all_undoable。
