@@ -27,6 +27,8 @@ const TAB_SPACES: f32 = 4.0;
 const SIDEBAR_W: f32 = 230.0;
 /// 左侧活动栏宽度（IntelliJ 风格）。
 const ACTIVITY_W: f32 = 44.0;
+/// 右侧工具窗宽度。
+const RIGHT_W: f32 = 260.0;
 const SIDEBAR_TITLE_H: f32 = 30.0;
 const TREE_ROW_H: f32 = 22.0;
 const PANEL_H: f32 = 190.0;
@@ -44,6 +46,8 @@ pub const TAB_START_X: f32 = TAB_X;
 pub const SIDEBAR_WIDTH: f32 = SIDEBAR_W;
 /// 活动栏宽度。
 pub const ACTIVITY_BAR_WIDTH: f32 = ACTIVITY_W;
+/// 右侧工具窗宽度。
+pub const RIGHT_PANEL_WIDTH: f32 = RIGHT_W;
 /// 侧栏第一行文件树条目的 y 坐标。
 pub const SIDEBAR_ROWS_TOP: f32 = TOP_H + SIDEBAR_TITLE_H;
 /// 文件树单行高度。
@@ -139,6 +143,11 @@ pub struct CompletionView {
 pub struct ActivityBarView {
     pub items: Vec<String>,
     pub active: Option<usize>,
+}
+
+pub struct RightPanelView {
+    pub title: String,
+    pub lines: Vec<String>,
 }
 
 pub struct MenuBarView {
@@ -303,6 +312,7 @@ pub struct Frame {
     /// 顶部菜单栏（右侧对齐）
     pub menu_bar: Option<MenuBarView>,
     pub activity_bar: Option<ActivityBarView>,
+    pub right_panel: Option<RightPanelView>,
 }
 
 pub struct Renderer {
@@ -1592,6 +1602,36 @@ impl Renderer {
                     row_y + row_h / 2.0 + self.ascent(SMALL_PX) / 2.0,
                     SMALL_PX,
                     self.color(if disabled { dim(dim(menu.fg)) } else { menu.fg }, 1.0),
+                    &mut vertices,
+                );
+            }
+        }
+
+        if let Some(panel) = &frame.right_panel {
+            let x = width - RIGHT_W;
+            self.push_rect(
+                x,
+                TOP_H,
+                RIGHT_W,
+                content_bottom - TOP_H,
+                self.color(frame.gutter_bg, 1.0),
+                &mut vertices,
+            );
+            self.push_text(
+                &panel.title,
+                x + 12.0,
+                TOP_H + 22.0,
+                SMALL_PX,
+                self.color(frame.top_bar_fg, 1.0),
+                &mut vertices,
+            );
+            for (index, line) in panel.lines.iter().enumerate() {
+                self.push_text(
+                    line,
+                    x + 12.0,
+                    TOP_H + 52.0 + index as f32 * 22.0,
+                    SMALL_PX,
+                    self.color(dim(frame.fg), 1.0),
                     &mut vertices,
                 );
             }

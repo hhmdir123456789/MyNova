@@ -10,7 +10,7 @@ use anyhow::Result;
 use mynova_core::{Editor, Theme};
 use mynova_gpu::{menu_label_rects,
     modal_geometry, CompletionView, ContextMenuView, Frame, HScrollbar, LineItem, ModalView,
-    ActivityBarView, MenuBarView, PanelLine, ACTIVITY_BAR_WIDTH, PanelView, Renderer, SidebarRow, SidebarView, Span, TerminalView, PANEL_HEIGHT, PANEL_LINE_HEIGHT,
+    ActivityBarView, RightPanelView, MenuBarView, PanelLine, ACTIVITY_BAR_WIDTH, PanelView, Renderer, SidebarRow, SidebarView, Span, TerminalView, PANEL_HEIGHT, PANEL_LINE_HEIGHT,
     PANEL_TITLE_HEIGHT, SIDEBAR_ROWS_TOP,
     STATUS_BAR_HEIGHT, TAB_START_X, TAB_WIDTH, TOP_BAR_HEIGHT, TREE_ROW_HEIGHT,
 };
@@ -263,6 +263,7 @@ pub struct GuiApp {
     pub settings_modal: bool,
     pub settings_selected: usize,
     pub activity_active: usize,
+    pub right_panel_visible: bool,
     pub show_schemes: bool,
     pub diff_lines: Option<Vec<PanelLine>>,
     pub diff_disk: Option<String>,
@@ -374,6 +375,7 @@ impl GuiApp {
             settings_modal: false,
             settings_selected: 0,
             activity_active: 0,
+            right_panel_visible: true,
             show_schemes: false,
             diff_lines: None,
             diff_disk: None,
@@ -6031,6 +6033,23 @@ impl GuiApp {
                 ],
                 active: Some(self.activity_active),
             }),
+            right_panel: if self.right_panel_visible {
+                Some(RightPanelView {
+                    title: "Content".to_string(),
+                    lines: vec![
+                        format!("文件：{}", self.editor.file_name),
+                        format!("行数：{}", self.editor.rope.line_count()),
+                        format!(
+                            "编码：{}",
+                            crate::fileio::encoding_label(self.editor.encoding)
+                        ),
+                        self.lsp_short_status(),
+                        "（工具窗占位）".to_string(),
+                    ],
+                })
+            } else {
+                None
+            },
             menu_bar: Some(MenuBarView {
                 items: MENUS.iter().map(|(name, _)| name.to_string()).collect(),
                 active: self.menu_open,
