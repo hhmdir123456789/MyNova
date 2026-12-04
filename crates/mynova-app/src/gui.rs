@@ -2056,6 +2056,9 @@ impl GuiApp {
             return;
         };
         self.editor.move_cursor_to(pos);
+        let target_col = self.editor.cursor.col;
+        self.editor
+            .broadcast_column_selection(self.drag_anchor_col, target_col);
         if pos != anchor {
             self.editor.selection.start = anchor;
             self.editor.selection.end = pos;
