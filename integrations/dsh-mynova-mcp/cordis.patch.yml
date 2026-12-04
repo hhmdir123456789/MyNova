@@ -1,0 +1,9 @@
+- insert:
+    - id: mynova-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: mynova
+        transport: stdio
+        command: 'C:\Users\86545\PycharmProjects\pythonProject3\venv\MyNova\target\debug\mynova-mcp.exe'
+        args: []
+        failOnStartupError: true

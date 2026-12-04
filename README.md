@@ -328,3 +328,8 @@ target\debug\mynova-mcp.exe
 注意：	ask_run 权限等价本机 shell，只应注册到本地 DSH；不要暴露到不可信网络。
 
 在 DSH 中注册为 **stdio MCP server**（command 指向上面的 exe，无 arguments）。
+## MCP 实测（2026-12-04）
+
+- 已注册配置型 bundle @local/mynova-mcp（link 到本仓库 integrations/dsh-mynova-mcp）。
+- DSH 中出现工具：mcp__mynova__scheme_list、scheme_get、	ask_run。
+- 实测：scheme_list 返回 s1；	ask_run 执行 echo mcp-ok 返回 exit_code=0，并写入 .mynova/runs/run-*.json。
