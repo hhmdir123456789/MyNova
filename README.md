@@ -62,7 +62,7 @@
 cargo build --release --bin mynova-app
 cargo run --release --bin mynova-app -- README.md
 cargo run --release --bin mynova-app -- path/to/project   # 打开文件夹
-cargo test --workspace        # 130 passed：core 55 + editor 9 + app 65 + gpu 1
+cargo test --workspace        # 185 passed（2026-12-05）
 ```
 
 字体：优先用系统 `simhei.ttf` / `msyh.ttc` / `consola.ttf`；都不存在时启动会报错退出。
@@ -118,7 +118,7 @@ powershell -ExecutionPolicy Bypass -File scripts\import-wsl-alpine.ps1
 
 ## 端到端验证记录（2026-12-04）
 
-- `cargo test --workspace` → **130 passed, 0 failed**（core 55 + editor 9 + app 65 + gpu 1，其余 crate 0），0 warning
+- `cargo test --workspace` → **185 passed, 0 failed**（2026-12-05），0 warning
 - 启动窗口后键入 `abc`，Ctrl+S → 磁盘文件出现 `abc`
 - 键入 `abc`，Ctrl+Z，Ctrl+S → 磁盘文件回到原文，没有 `abc`
 - 打开 120 行文件，连按 3 次 PageDown → 窗口显示 `LINE 051`–`LINE 076`
@@ -258,7 +258,7 @@ crates/
   原子保存/外部修改拒绝/二进制检测/undo 内存上限均有单测
 - 跨回看选中：`absolute_text((0,0),(1,5))` 取到 `line-0\nline-1`（历史+当前屏）；
   鼠标上报：1000/1002/1003/1006 解析与 X10/SGR 编码有单测
-- 没有自动保存 / 崩溃恢复；没有多窗口
+- 没有多窗口；自动备份/崩溃恢复已实现（`backup.rs` + 启动恢复模态/恢复副本）
 - 从未做过性能测量：旧文案里的"10 万行 120 FPS / 45 MB 空载"不可引用
 
 ## 关于旧 README（请知悉）
@@ -340,4 +340,4 @@ target\debug\mynova-mcp.exe
 - 菜单项右侧显示快捷键；禁用项灰显，点击/悬停显示原因。
 - 多光标：状态栏显示 N 光标；Esc 清除额外光标；Tab/Shift+Tab、Enter、粘贴均支持全部光标（一步撤销）。
 - 新增 重新加载文件（别名 eload file）：按磁盘重读，保留编码/换行，可撤销。
-- 测试基线：177 passed，0 warnings。
+- 测试基线：185 passed，0 warnings（2026-12-05）。
