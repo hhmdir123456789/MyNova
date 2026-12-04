@@ -260,6 +260,8 @@ pub struct GuiApp {
     pub menu_sub: bool,
     pub menu_sub_item: usize,
     pub menu_hover: Option<(usize, usize, bool)>,
+    pub settings_modal: bool,
+    pub settings_selected: usize,
     pub show_schemes: bool,
     pub diff_lines: Option<Vec<PanelLine>>,
     pub diff_disk: Option<String>,
@@ -368,6 +370,8 @@ impl GuiApp {
             menu_sub: false,
             menu_sub_item: 0,
             menu_hover: None,
+            settings_modal: false,
+            settings_selected: 0,
             show_schemes: false,
             diff_lines: None,
             diff_disk: None,
@@ -1271,6 +1275,11 @@ impl GuiApp {
             "编辑验收命令" => self.scheme_acceptance_input = Some(String::new()),
             "运行方案验收" => self.run_scheme_acceptance(),
             "重新加载文件" => self.reload_from_disk(),
+            "设置" => {
+                self.settings_modal = true;
+                self.settings_selected = 0;
+                self.window.request_redraw();
+            }
             "清空崩溃备份" => {
                 self.clear_backup_confirm = true;
                 self.window.request_redraw();
@@ -5672,7 +5681,25 @@ impl GuiApp {
             None
         };
 
-        let modal_view = if self.clear_backup_confirm {
+        let modal_view = if self.settings_modal {
+            Some(ModalView {
+                title: "设置".to_string(),
+                message: format!(
+                    "主题：{}\n保存时格式化：{}\n\n↑/↓ 选择   Enter 切换   Esc 关闭",
+                    if self.is_dark() { "深色" } else { "浅色" },
+                    if self.format_on_save { "开" } else { "关" }
+                ),
+                buttons: vec![
+                    "切换主题".to_string(),
+                    "格式化保存".to_string(),
+                    "关闭".to_string(),
+                ],
+                selected: self.settings_selected.min(2),
+                bg: self.theme.gutter_bg,
+                fg: self.theme.fg,
+                selected_bg: self.theme.selection,
+            })
+        } else if self.clear_backup_confirm {
             Some(ModalView {
                 title: "清空崩溃备份".to_string(),
                 message: "删除所有自动备份文件？此操作不可撤销。".to_string(),
@@ -6230,7 +6257,7 @@ const MENUS: &[(&str, &[&str])] = &[
     ("查找", &["查找", "替换", "与磁盘比较", "逐块对比", "冲突块"]),
     (
         "视图",
-        &["切换主题", "终端", "诊断", "大纲", "清空崩溃备份"],
+        &["切换主题", "终端", "诊断", "大纲", "清空崩溃备份", "设置"],
     ),
     (
         "方案",
@@ -6269,6 +6296,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "运行方案验收",
     "清空崩溃备份",
     "重新加载文件",
+    "设置",
     "取消方案验收",
     "切换方案状态",
     "保存并格式化",
@@ -6406,6 +6434,7 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("run acceptance", "运行方案验收"),
         ("clear backups", "清空崩溃备份"),
         ("reload file", "重新加载文件"),
+        ("settings", "设置"),
         ("cancel acceptance", "取消方案验收"),
         ("cycle scheme", "切换方案状态"),
         ("format and save", "保存并格式化"),
