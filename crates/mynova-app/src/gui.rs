@@ -4319,6 +4319,28 @@ impl GuiApp {
                                 self.theme.fg
                             },
                         });
+                        if index == self.hunk_index {
+                            let preview = |items: &[String]| {
+                                let joined = items.join(" ⏎ ");
+                                if joined.chars().count() > 64 {
+                                    format!("{}…", joined.chars().take(64).collect::<String>())
+                                } else {
+                                    joined
+                                }
+                            };
+                            if !old.is_empty() {
+                                lines.push(PanelLine {
+                                    text: format!("      - {}", preview(old)),
+                                    color: [220, 100, 100],
+                                });
+                            }
+                            if !new.is_empty() {
+                                lines.push(PanelLine {
+                                    text: format!("      + {}", preview(new)),
+                                    color: [90, 200, 120],
+                                });
+                            }
+                        }
                         index += 1;
                     }
                 }
