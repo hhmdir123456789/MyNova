@@ -5539,6 +5539,11 @@ impl GuiApp {
                     .iter()
                     .map(|item| item.to_string())
                     .collect(),
+                shortcuts: MENUS[index]
+                    .1
+                    .iter()
+                    .map(|item| shortcut_hint(item).to_string())
+                    .collect(),
                 selected: self.menu_item.min(MENUS[index].1.len().saturating_sub(1)),
                 x,
                 y: TOP_BAR_HEIGHT + 2.0,
@@ -5549,6 +5554,7 @@ impl GuiApp {
         } else {
             self.context_menu.as_ref().map(|menu| ContextMenuView {
                 items: CONTEXT_ITEMS.iter().map(|item| item.to_string()).collect(),
+                shortcuts: Vec::new(),
                 selected: menu.selected,
                 x: menu.x,
                 y: menu.y,
@@ -6012,6 +6018,31 @@ fn format_text(text: &str) -> Option<(String, String)> {
         }
     }
     None
+}
+
+fn shortcut_hint(item: &str) -> &'static str {
+    match item {
+        "新建文件" => "Ctrl+N",
+        "打开文件" => "Ctrl+O",
+        "保存" => "Ctrl+S",
+        "另存为" => "Ctrl+Shift+S",
+        "关闭标签" => "Ctrl+W",
+        "撤销" => "Ctrl+Z",
+        "重做" => "Ctrl+Shift+Z",
+        "复制" => "Ctrl+C",
+        "剪切" => "Ctrl+X",
+        "粘贴" => "Ctrl+V",
+        "全选" => "Ctrl+A",
+        "跳转到行" => "Ctrl+G",
+        "重命名符号" => "F2",
+        "格式化文档" => "Ctrl+Shift+F",
+        "查找" => "Ctrl+F",
+        "替换" => "Ctrl+H",
+        "切换主题" => "Ctrl+T",
+        "终端" => "F6",
+        "诊断" => "F8",
+        _ => "",
+    }
 }
 
 fn formatter_candidates() -> Vec<(String, Vec<String>)> {

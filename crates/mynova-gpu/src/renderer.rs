@@ -139,6 +139,8 @@ pub struct MenuBarView {
 
 pub struct ContextMenuView {
     pub items: Vec<String>,
+    /// 与 items 对应，可为空；非空时在每行右侧画快捷键提示。
+    pub shortcuts: Vec<String>,
     pub selected: usize,
     pub x: f32,
     pub y: f32,
@@ -1438,7 +1440,7 @@ impl Renderer {
 
         // 右键菜单（画在补全之上）
         if let Some(menu) = &frame.context_menu {
-            let menu_w = 140.0;
+            let menu_w = if menu.shortcuts.is_empty() { 140.0 } else { 210.0 };
             let row_h = 24.0;
             let pad = 3.0;
             let menu_h = menu.items.len() as f32 * row_h + pad * 2.0;
@@ -1483,6 +1485,19 @@ impl Renderer {
                     self.color(menu.fg, 1.0),
                     &mut vertices,
                 );
+                if let Some(shortcut) = menu.shortcuts.get(index) {
+                    if !shortcut.is_empty() {
+                        let approx = shortcut.chars().count() as f32 * 8.0;
+                        self.push_text(
+                            shortcut,
+                            x + menu_w - 10.0 - approx,
+                            row_y + row_h / 2.0 + self.ascent(SMALL_PX) / 2.0,
+                            SMALL_PX,
+                            self.color(dim(menu.fg), 1.0),
+                            &mut vertices,
+                        );
+                    }
+                }
             }
         }
 
