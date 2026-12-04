@@ -350,6 +350,9 @@ pub struct Renderer {
     fallback: Option<Font>,
     /// 是否尝试过懒加载 fallback（只试一次）。
     fallback_loaded: bool,
+    /// 后台加载完成后热替换的中文字体（首帧先用 ASCII 字体）。
+    cjk_font: Option<Font>,
+    cjk_rx: Option<std::sync::mpsc::Receiver<Option<Font>>>,
     size: PhysicalSize<u32>,
 }
 
@@ -357,8 +360,12 @@ impl Renderer {
     pub async fn new(window: Arc<Window>) -> Result<Self> {
         let step = std::time::Instant::now();
         let debug = std::env::var_os("MYNOVA_DEBUG_START").is_some();
-        // 字体解析是纯 CPU 工作，与 wgpu 初始化并行，掩盖约 1 秒启动延迟。
-        let fonts = std::thread::spawn(load_font);
+        // 先用小字体出首帧；CJK 字体在后台解析，完成后热替换。
+        let ascii_font = load_ascii_font()?;
+        let (cjk_tx, cjk_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = cjk_tx.send(load_cjk_font());
+        });
         let size = window.inner_size();
         let width = size.width.max(1);
         let height = size.height.max(1);
@@ -399,9 +406,7 @@ impl Renderer {
             eprintln!("BOOT gpu ready +{:?}", step.elapsed());
         }
 
-        let font = fonts
-            .join()
-            .map_err(|_| anyhow!("字体线程崩溃"))??;
+        let font = ascii_font;
         if debug {
             eprintln!("BOOT fonts loaded +{:?}", step.elapsed());
         }
@@ -537,6 +542,8 @@ impl Renderer {
             font,
             fallback: None,
             fallback_loaded: false,
+            cjk_font: None,
+            cjk_rx: Some(cjk_rx),
             size: PhysicalSize::new(width, height),
         })
     }
@@ -573,6 +580,7 @@ impl Renderer {
 
     pub fn render(&mut self, frame: &Frame) -> Result<()> {
         self.clip_right = frame.clip_right.unwrap_or(f32::MAX);
+        self.poll_cjk_font();
         if std::env::var_os("MYNOVA_DEBUG_RENDER").is_some() {
             eprintln!(
                 "RENDER {}x{} lines={} status_y={:.0}",
@@ -658,7 +666,24 @@ impl Renderer {
             .unwrap_or(px as f32 * 0.8)
     }
 
+    fn poll_cjk_font(&mut self) {
+        let Some(rx) = &self.cjk_rx else { return };
+        match rx.try_recv() {
+            Ok(Some(font)) => {
+                self.cjk_font = Some(font);
+                self.cjk_rx = None;
+                self.glyphs.clear();
+                if std::env::var_os("MYNOVA_DEBUG_START").is_some() {
+                    eprintln!("BOOT cjk font ready");
+                }
+            }
+            Ok(None) => self.cjk_rx = None,
+            Err(_) => {}
+        }
+    }
+
     fn glyph(&mut self, ch: char, px: u32) -> Option<Glyph> {
+        self.poll_cjk_font();
         let key = (ch, px as u8);
         if let Some(glyph) = self.glyphs.get(&key) {
             return Some(*glyph);
@@ -668,7 +693,15 @@ impl Renderer {
             self.fallback_loaded = true;
             self.fallback = load_fallback_font();
         }
-        let (metrics, bitmap) = if self.font.lookup_glyph_index(ch) == 0 {
+        let use_cjk = !ch.is_ascii()
+            && self
+                .cjk_font
+                .as_ref()
+                .map(|f| f.lookup_glyph_index(ch) != 0)
+                .unwrap_or(false);
+        let (metrics, bitmap) = if use_cjk {
+            self.cjk_font.as_ref().unwrap().rasterize(ch, px as f32)
+        } else if self.font.lookup_glyph_index(ch) == 0 {
             match &self.fallback {
                 Some(fallback) => fallback.rasterize(ch, px as f32),
                 None => self.font.rasterize(ch, px as f32),
@@ -1988,6 +2021,42 @@ fn srgb_to_linear(value: u8) -> f32 {
     }
 }
 
+fn load_ascii_font() -> Result<Font> {
+    let candidates = [
+        "C:\\Windows\\Fonts\\consola.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "fonts/NotoSansSC-Regular.ttf",
+    ];
+    for path in candidates {
+        if let Ok(data) = std::fs::read(path) {
+            if let Ok(font) = Font::from_bytes(data, FontSettings::default()) {
+                return Ok(font);
+            }
+        }
+    }
+    load_font()
+}
+
+fn load_cjk_font() -> Option<Font> {
+    let candidates = [
+        "C:\\Windows\\Fonts\\simhei.ttf",
+        "C:\\Windows\\Fonts\\msyh.ttc",
+        "C:\\Windows\\Fonts\\msyhbd.ttc",
+        "C:\\Windows\\Fonts\\simsun.ttc",
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "fonts/NotoSansSC-Regular.ttf",
+        "fonts/SourceHanSansSC-Regular.otf",
+    ];
+    for path in candidates {
+        if let Ok(data) = std::fs::read(path) {
+            if let Ok(font) = Font::from_bytes(data, FontSettings::default()) {
+                return Some(font);
+            }
+        }
+    }
+    None
+}
+
 fn load_font() -> Result<Font> {    let candidates = [
         "C:\\Windows\\Fonts\\simhei.ttf",
         "C:\\Windows\\Fonts\\msyh.ttc",
@@ -1999,11 +2068,27 @@ fn load_font() -> Result<Font> {    let candidates = [
         "fonts/NotoSansSC-Regular.ttf",
         "fonts/SourceHanSansSC-Regular.otf",
     ];
+    let override_font = std::env::var("MYNOVA_FONT").ok();
+    let candidates: Vec<&str> = override_font
+        .iter()
+        .map(|s| s.as_str())
+        .chain(candidates.iter().copied())
+        .collect();
     for path in candidates {
-        if let Ok(data) = std::fs::read(path) {
-            if let Ok(font) = Font::from_bytes(data, FontSettings::default()) {
-                return Ok(font);
+        let read_start = std::time::Instant::now();
+        let Ok(data) = std::fs::read(path) else { continue };
+        let read_time = read_start.elapsed();
+        let parse_start = std::time::Instant::now();
+        if let Ok(font) = Font::from_bytes(data, FontSettings::default()) {
+            if std::env::var_os("MYNOVA_DEBUG_START").is_some() {
+                eprintln!(
+                    "BOOT font {} read={:?} parse={:?}",
+                    path,
+                    read_time,
+                    parse_start.elapsed()
+                );
             }
+            return Ok(font);
         }
     }
     Err(anyhow!(
@@ -2017,6 +2102,12 @@ fn load_fallback_font() -> Option<Font> {
         "C:\\Windows\\Fonts\\seguiemj.ttf",
         "C:\\Windows\\Fonts\\segoeui.ttf",
     ];
+    let override_font = std::env::var("MYNOVA_FONT").ok();
+    let candidates: Vec<&str> = override_font
+        .iter()
+        .map(|s| s.as_str())
+        .chain(candidates.iter().copied())
+        .collect();
     for path in candidates {
         if let Ok(data) = std::fs::read(path) {
             if let Ok(font) = Font::from_bytes(data, FontSettings::default()) {
