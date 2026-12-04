@@ -1235,12 +1235,28 @@ impl GuiApp {
         };
         let mut editor = Editor::new();
         editor.set_text(&text);
-        editor.file_name = entry.name.clone();
-        editor.file_path = entry.original.clone();
+        let original = entry.original.clone();
+        let already_open = original.as_ref().is_some_and(|path| {
+            self.editor.file_path.as_deref() == Some(path.as_path())
+                || self.tabs.iter().enumerate().any(|(index, tab)| {
+                    index != self.active && tab.path.as_deref() == Some(path.as_path())
+                })
+        });
+        if already_open {
+            editor.file_name = format!("{} (恢复副本)", entry.name);
+            editor.file_path = None;
+        } else {
+            editor.file_name = entry.name.clone();
+            editor.file_path = original;
+        }
         self.add_tab(editor, true);
         self.is_modified = true;
         self.update_title();
-        self.show_status("已恢复最近备份（未写盘，Ctrl+S 才会保存）");
+        self.show_status(if already_open {
+            "已作为恢复副本打开（原文件已打开；Ctrl+S 另存为）"
+        } else {
+            "已恢复最近备份（未写盘，Ctrl+S 才会保存）"
+        });
         self.window.request_redraw();
     }
 
