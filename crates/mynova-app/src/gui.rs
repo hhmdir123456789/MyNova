@@ -10,7 +10,7 @@ use anyhow::Result;
 use mynova_core::{Editor, Theme};
 use mynova_gpu::{menu_label_rects,
     modal_geometry, CompletionView, ContextMenuView, Frame, HScrollbar, LineItem, ModalView,
-    ActivityBarView, MenuBarView, PanelLine, PanelView, Renderer, SidebarRow, SidebarView, Span, TerminalView, PANEL_HEIGHT, PANEL_LINE_HEIGHT,
+    ActivityBarView, MenuBarView, PanelLine, ACTIVITY_BAR_WIDTH, PanelView, Renderer, SidebarRow, SidebarView, Span, TerminalView, PANEL_HEIGHT, PANEL_LINE_HEIGHT,
     PANEL_TITLE_HEIGHT, SIDEBAR_ROWS_TOP,
     STATUS_BAR_HEIGHT, TAB_START_X, TAB_WIDTH, TOP_BAR_HEIGHT, TREE_ROW_HEIGHT,
 };
@@ -262,6 +262,7 @@ pub struct GuiApp {
     pub menu_hover: Option<(usize, usize, bool)>,
     pub settings_modal: bool,
     pub settings_selected: usize,
+    pub activity_active: usize,
     pub show_schemes: bool,
     pub diff_lines: Option<Vec<PanelLine>>,
     pub diff_disk: Option<String>,
@@ -372,6 +373,7 @@ impl GuiApp {
             menu_hover: None,
             settings_modal: false,
             settings_selected: 0,
+            activity_active: 0,
             show_schemes: false,
             diff_lines: None,
             diff_disk: None,
@@ -1751,6 +1753,15 @@ impl GuiApp {
             }
         }
 
+        // 左侧活动栏（项目/查找/运行/方案/设置）
+        if x < ACTIVITY_BAR_WIDTH && y > TOP_BAR_HEIGHT {
+            let index = ((y - TOP_BAR_HEIGHT - 14.0) / 40.0).floor();
+            if index >= 0.0 && index < 5.0 {
+                self.activate_activity(index as usize);
+            }
+            return true;
+        }
+
         // 侧栏分隔线拖宽
         if self.sidebar.visible
             && y > TOP_BAR_HEIGHT
@@ -1761,7 +1772,7 @@ impl GuiApp {
         }
 
         // 侧栏优先：文件树/搜索结果行
-        if self.sidebar.visible && x < self.sidebar_width {
+        if self.sidebar.visible && x >= ACTIVITY_BAR_WIDTH && x < ACTIVITY_BAR_WIDTH + self.sidebar_width {
             if y >= SIDEBAR_ROWS_TOP {
                 let row = ((y - SIDEBAR_ROWS_TOP) / TREE_ROW_HEIGHT).floor();
                 let max_rows = ((self.renderer.size().height as f32
@@ -2602,6 +2613,19 @@ impl GuiApp {
         self.editor.move_cursor_to(pos);
         self.ensure_cursor_visible();
         self.show_status("跳到命中行");
+        self.window.request_redraw();
+    }
+
+    fn activate_activity(&mut self, index: usize) {
+        self.activity_active = index;
+        match index {
+            0 => self.sidebar.visible = !self.sidebar.visible,
+            1 => self.execute_command("查找"),
+            2 => self.run_current_file(),
+            3 => self.execute_command("方案列表"),
+            4 => self.settings_modal = true,
+            _ => {}
+        }
         self.window.request_redraw();
     }
 
@@ -6005,7 +6029,7 @@ impl GuiApp {
                     "◇".to_string(),
                     "⚙".to_string(),
                 ],
-                active: Some(0),
+                active: Some(self.activity_active),
             }),
             menu_bar: Some(MenuBarView {
                 items: MENUS.iter().map(|(name, _)| name.to_string()).collect(),
