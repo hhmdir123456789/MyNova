@@ -352,6 +352,8 @@ impl Renderer {
     pub async fn new(window: Arc<Window>) -> Result<Self> {
         let step = std::time::Instant::now();
         let debug = std::env::var_os("MYNOVA_DEBUG_START").is_some();
+        // 字体解析是纯 CPU 工作，与 wgpu 初始化并行，掩盖约 1 秒启动延迟。
+        let fonts = std::thread::spawn(|| (load_font(), load_fallback_font()));
         let size = window.inner_size();
         let width = size.width.max(1);
         let height = size.height.max(1);
@@ -392,8 +394,8 @@ impl Renderer {
             eprintln!("BOOT gpu ready +{:?}", step.elapsed());
         }
 
-        let font = load_font()?;
-        let fallback = load_fallback_font();
+        let (font, fallback) = fonts.join().map_err(|_| anyhow!("字体线程崩溃"))?;
+        let font = font?;
         if debug {
             eprintln!("BOOT fonts loaded +{:?}", step.elapsed());
         }
