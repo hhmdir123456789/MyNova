@@ -228,6 +228,11 @@ impl Editor {
         true
     }
 
+    /// 在任意文档位置添加额外光标（Alt+点击）。
+    pub fn add_extra_cursor_at(&mut self, pos: usize) -> bool {
+        self.push_extra_cursor(pos)
+    }
+
     pub fn add_cursor_below(&mut self) -> bool {
         let line = self.cursor.line + 1;
         if line >= self.rope.line_count() {

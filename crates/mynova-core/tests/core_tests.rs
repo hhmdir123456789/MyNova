@@ -750,3 +750,15 @@ fn history_reports_undo_redo_availability() {
     assert!(editor.history.can_undo());
     assert!(!editor.history.can_redo());
 }
+#[test]
+fn alt_click_adds_extra_cursor_at_position() {
+    let mut editor = Editor::new();
+    editor.set_text("abcdef");
+    assert!(editor.add_extra_cursor_at(4));
+    assert_eq!(editor.extra_cursors().len(), 1);
+    assert_eq!(editor.extra_cursors()[0].pos, 4);
+    assert!(!editor.add_extra_cursor_at(4));
+    assert!(!editor.add_extra_cursor_at(editor.cursor.pos));
+    editor.clear_extra_cursors();
+    assert!(editor.extra_cursors().is_empty());
+}
