@@ -259,6 +259,7 @@ pub struct GuiApp {
     pub menu_item: usize,
     pub menu_sub: bool,
     pub menu_sub_item: usize,
+    pub menu_hover: Option<(usize, usize, bool)>,
     pub show_schemes: bool,
     pub diff_lines: Option<Vec<PanelLine>>,
     pub diff_disk: Option<String>,
@@ -366,6 +367,7 @@ impl GuiApp {
             menu_item: 0,
             menu_sub: false,
             menu_sub_item: 0,
+            menu_hover: None,
             show_schemes: false,
             diff_lines: None,
             diff_disk: None,
@@ -1074,6 +1076,65 @@ impl GuiApp {
             "取消方案验收" => "当前没有运行中的验收",
             _ => "当前不可用",
         }
+    }
+
+    fn update_menu_hover(&mut self, x: f32, y: f32) {
+        let Some(open) = self.menu_open else {
+            self.menu_hover = None;
+            return;
+        };
+        let width = self.renderer.size().width as f32;
+        let labels: Vec<String> = MENUS.iter().map(|(name, _)| name.to_string()).collect();
+        let rects = menu_label_rects(&labels, width);
+        let menu_x = rects
+            .get(open)
+            .map(|(x, _)| *x)
+            .unwrap_or(4.0)
+            .min((width - 214.0).max(4.0));
+        let menu_y = TOP_BAR_HEIGHT + 2.0;
+        let items = MENUS[open].1;
+        let menu_h = items.len() as f32 * 24.0 + 6.0;
+        if self.menu_sub {
+            if let Some(children) = submenu_for(open, self.menu_item) {
+                let right_x = menu_x + 210.0;
+                let child_x = if right_x + 214.0 <= width {
+                    right_x
+                } else {
+                    (menu_x - 210.0).max(4.0)
+                };
+                let child_y = menu_y + 3.0 + self.menu_item as f32 * 24.0;
+                let child_h = children.len() as f32 * 24.0 + 6.0;
+                if x >= child_x
+                    && x <= child_x + 210.0
+                    && y >= child_y
+                    && y <= child_y + child_h
+                {
+                    let index = ((y - child_y - 3.0) / 24.0).floor() as usize;
+                    if index < children.len() && self.menu_item_disabled(children[index]) {
+                        if self.menu_hover != Some((open, index, true)) {
+                            self.menu_hover = Some((open, index, true));
+                            let reason = self.menu_disabled_reason(children[index]);
+                            self.show_status(&format!("不可用：{reason}"));
+                        }
+                        return;
+                    }
+                }
+            }
+            self.menu_hover = None;
+            return;
+        }
+        if x >= menu_x && x <= menu_x + 210.0 && y >= menu_y && y <= menu_y + menu_h {
+            let index = ((y - menu_y - 3.0) / 24.0).floor() as usize;
+            if index < items.len() && self.menu_item_disabled(items[index]) {
+                if self.menu_hover != Some((open, index, false)) {
+                    self.menu_hover = Some((open, index, false));
+                    let reason = self.menu_disabled_reason(items[index]);
+                    self.show_status(&format!("不可用：{reason}"));
+                }
+                return;
+            }
+        }
+        self.menu_hover = None;
     }
 
     fn execute_menu_item(&mut self, name: &str) {
@@ -1820,6 +1881,10 @@ impl GuiApp {
     }
 
     pub fn on_mouse_move(&mut self, x: f32, y: f32) {
+        if self.menu_open.is_some() {
+            self.update_menu_hover(x, y);
+            return;
+        }
         if let Some((view_row, col)) = self.terminal_view_cell(x, y) {
             let mode = self
                 .terminal
