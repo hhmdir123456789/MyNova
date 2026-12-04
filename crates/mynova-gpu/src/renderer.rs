@@ -272,6 +272,7 @@ pub struct Frame {
     /// 横向滚动的像素偏移（0 = 行首）
     pub scroll_x: f32,
     pub context_menu: Option<ContextMenuView>,
+    pub submenu: Option<ContextMenuView>,
     pub h_scrollbar: Option<HScrollbar>,
     pub terminal: Option<TerminalView>,
     pub modal: Option<ModalView>,
@@ -1498,6 +1499,55 @@ impl Renderer {
                         );
                     }
                 }
+            }
+        }
+
+        if let Some(menu) = &frame.submenu {
+            let menu_w = if menu.shortcuts.is_empty() { 140.0 } else { 210.0 };
+            let row_h = 24.0;
+            let pad = 3.0;
+            let menu_h = menu.items.len() as f32 * row_h + pad * 2.0;
+            let x = menu.x.min(width - menu_w - 4.0).max(4.0);
+            let y = menu
+                .y
+                .min((content_bottom - menu_h).max(TOP_H + 2.0))
+                .max(TOP_H + 2.0);
+            self.push_rect(
+                x,
+                y,
+                menu_w,
+                menu_h,
+                self.color(menu.bg, 0.99),
+                &mut vertices,
+            );
+            self.push_rect(
+                x,
+                y,
+                menu_w,
+                1.0,
+                self.color(dim(menu.fg), 1.0),
+                &mut vertices,
+            );
+            for (index, item) in menu.items.iter().enumerate() {
+                let row_y = y + pad + index as f32 * row_h;
+                if menu.selected == index {
+                    self.push_rect(
+                        x + 1.0,
+                        row_y,
+                        menu_w - 2.0,
+                        row_h,
+                        self.color(menu.selected_bg, 0.75),
+                        &mut vertices,
+                    );
+                }
+                self.push_text(
+                    item,
+                    x + 10.0,
+                    row_y + row_h / 2.0 + self.ascent(SMALL_PX) / 2.0,
+                    SMALL_PX,
+                    self.color(menu.fg, 1.0),
+                    &mut vertices,
+                );
             }
         }
 

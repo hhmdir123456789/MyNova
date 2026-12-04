@@ -257,6 +257,8 @@ pub struct GuiApp {
     pub acceptance_running: bool,
     pub menu_open: Option<usize>,
     pub menu_item: usize,
+    pub menu_sub: bool,
+    pub menu_sub_item: usize,
     pub show_schemes: bool,
     pub diff_lines: Option<Vec<PanelLine>>,
     pub diff_disk: Option<String>,
@@ -362,6 +364,8 @@ impl GuiApp {
             acceptance_running: false,
             menu_open: None,
             menu_item: 0,
+            menu_sub: false,
+            menu_sub_item: 0,
             show_schemes: false,
             diff_lines: None,
             diff_disk: None,
@@ -1399,6 +1403,7 @@ impl GuiApp {
                     if x >= *lx && x <= *lx + *lw {
                         self.menu_open = if index == open { None } else { Some(index) };
                         self.menu_item = 0;
+                        self.menu_sub = false;
                         self.window.request_redraw();
                         return true;
                     }
@@ -1409,21 +1414,55 @@ impl GuiApp {
                 .get(open)
                 .map(|(x, _)| *x)
                 .unwrap_or(4.0)
-                .min((menu_width - 144.0).max(4.0));
+                .min((menu_width - 214.0).max(4.0));
             let menu_y = TOP_BAR_HEIGHT + 2.0;
             let menu_h = items.len() as f32 * 24.0 + 6.0;
-            if x >= menu_x && x <= menu_x + 140.0 && y >= menu_y && y <= menu_y + menu_h {
+            if self.menu_sub {
+                if let Some(children) = submenu_for(open, self.menu_item) {
+                    let right_x = menu_x + 210.0;
+                    let child_x = if right_x + 214.0 <= menu_width {
+                        right_x
+                    } else {
+                        (menu_x - 210.0).max(4.0)
+                    };
+                    let child_y = menu_y + 3.0 + self.menu_item as f32 * 24.0;
+                    let child_h = children.len() as f32 * 24.0 + 6.0;
+                    if x >= child_x
+                        && x <= child_x + 210.0
+                        && y >= child_y
+                        && y <= child_y + child_h
+                    {
+                        let index = ((y - child_y - 3.0) / 24.0).floor() as usize;
+                        if index < children.len() {
+                            self.menu_sub_item = index;
+                            let name = children[index];
+                            self.menu_sub = false;
+                            self.menu_open = None;
+                            self.execute_menu_item(name);
+                            return true;
+                        }
+                    }
+                    self.menu_sub = false;
+                }
+            }
+            if x >= menu_x && x <= menu_x + 210.0 && y >= menu_y && y <= menu_y + menu_h {
                 let index = ((y - menu_y - 3.0) / 24.0).floor() as usize;
                 if index < items.len() {
                     self.menu_item = index;
-                    let name = items[index];
-                    self.execute_menu_item(name);
+                    if submenu_for(open, index).is_some() {
+                        self.menu_sub = true;
+                        self.menu_sub_item = 0;
+                    } else {
+                        let name = items[index];
+                        self.menu_open = None;
+                        self.execute_menu_item(name);
+                    }
                 }
-                self.menu_open = None;
                 self.window.request_redraw();
                 return true;
             }
             self.menu_open = None;
+            self.menu_sub = false;
             self.window.request_redraw();
             return true;
         }
@@ -1432,6 +1471,7 @@ impl GuiApp {
                 if x >= *lx && x <= *lx + *lw {
                     self.menu_open = Some(index);
                     self.menu_item = 0;
+                    self.menu_sub = false;
                     self.window.request_redraw();
                     return true;
                 }
@@ -2927,32 +2967,81 @@ impl GuiApp {
         }
 
         if let Some(open) = self.menu_open {
-            match &key_event.logical_key {
-                Key::Named(NamedKey::Escape) => {
-                    self.menu_open = None;
-                    self.window.request_redraw();
-                    return true;
-                }
-                Key::Named(NamedKey::ArrowUp) => {
-                    self.menu_item = self.menu_item.saturating_sub(1);
-                    self.window.request_redraw();
-                    return true;
-                }
-                Key::Named(NamedKey::ArrowDown) => {
-                    if self.menu_item + 1 < MENUS[open].1.len() {
-                        self.menu_item += 1;
+            if self.menu_sub {
+                let children = submenu_for(open, self.menu_item).unwrap_or(&[]);
+                match &key_event.logical_key {
+                    Key::Named(NamedKey::Escape) | Key::Named(NamedKey::ArrowLeft) => {
+                        self.menu_sub = false;
+                        self.window.request_redraw();
+                        return true;
                     }
-                    self.window.request_redraw();
-                    return true;
+                    Key::Named(NamedKey::ArrowUp) => {
+                        self.menu_sub_item = self.menu_sub_item.saturating_sub(1);
+                        self.window.request_redraw();
+                        return true;
+                    }
+                    Key::Named(NamedKey::ArrowDown) => {
+                        if self.menu_sub_item + 1 < children.len() {
+                            self.menu_sub_item += 1;
+                        }
+                        self.window.request_redraw();
+                        return true;
+                    }
+                    Key::Named(NamedKey::Enter) => {
+                        if let Some(name) = children.get(self.menu_sub_item).copied() {
+                            self.menu_sub = false;
+                            self.menu_open = None;
+                            self.execute_menu_item(name);
+                        }
+                        return true;
+                    }
+                    _ => {}
                 }
-                Key::Named(NamedKey::Enter) => {
-                    let index = self.menu_item.min(MENUS[open].1.len().saturating_sub(1));
-                    let name = MENUS[open].1[index];
-                    self.menu_open = None;
-                    self.execute_menu_item(name);
-                    return true;
+            } else {
+                match &key_event.logical_key {
+                    Key::Named(NamedKey::Escape) => {
+                        self.menu_open = None;
+                        self.menu_sub = false;
+                        self.window.request_redraw();
+                        return true;
+                    }
+                    Key::Named(NamedKey::ArrowUp) => {
+                        self.menu_item = self.menu_item.saturating_sub(1);
+                        self.menu_sub = false;
+                        self.window.request_redraw();
+                        return true;
+                    }
+                    Key::Named(NamedKey::ArrowDown) => {
+                        if self.menu_item + 1 < MENUS[open].1.len() {
+                            self.menu_item += 1;
+                        }
+                        self.menu_sub = false;
+                        self.window.request_redraw();
+                        return true;
+                    }
+                    Key::Named(NamedKey::ArrowRight) => {
+                        if submenu_for(open, self.menu_item).is_some() {
+                            self.menu_sub = true;
+                            self.menu_sub_item = 0;
+                            self.window.request_redraw();
+                            return true;
+                        }
+                    }
+                    Key::Named(NamedKey::Enter) => {
+                        if submenu_for(open, self.menu_item).is_some() {
+                            self.menu_sub = true;
+                            self.menu_sub_item = 0;
+                            self.window.request_redraw();
+                            return true;
+                        }
+                        let index = self.menu_item.min(MENUS[open].1.len().saturating_sub(1));
+                        let name = MENUS[open].1[index];
+                        self.menu_open = None;
+                        self.execute_menu_item(name);
+                        return true;
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
         }
 
@@ -5547,6 +5636,46 @@ impl GuiApp {
             completion_view
         };
 
+        let submenu_view = if let Some(open) = self.menu_open {
+            if self.menu_sub {
+                submenu_for(open, self.menu_item).map(|children| {
+                    let labels: Vec<String> =
+                        MENUS.iter().map(|(name, _)| name.to_string()).collect();
+                    let width = self.renderer.size().width as f32;
+                    let rects = menu_label_rects(&labels, width);
+                    let parent_x = rects
+                        .get(open)
+                        .map(|(x, _)| *x)
+                        .unwrap_or(4.0)
+                        .min((width - 214.0).max(4.0));
+                    let right_x = parent_x + 210.0;
+                    let x = if right_x + 214.0 <= width {
+                        right_x
+                    } else {
+                        (parent_x - 210.0).max(4.0)
+                    };
+                    let y = TOP_BAR_HEIGHT + 2.0 + 3.0 + self.menu_item as f32 * 24.0;
+                    ContextMenuView {
+                        items: children.iter().map(|item| item.to_string()).collect(),
+                        shortcuts: children
+                            .iter()
+                            .map(|item| shortcut_hint(item).to_string())
+                            .collect(),
+                        selected: self.menu_sub_item.min(children.len().saturating_sub(1)),
+                        x,
+                        y,
+                        bg: self.theme.gutter_bg,
+                        fg: self.theme.fg,
+                        selected_bg: self.theme.selection,
+                    }
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
         let context_view = if let Some(index) = self.menu_open {
             let labels: Vec<String> = MENUS.iter().map(|(name, _)| name.to_string()).collect();
             let width = self.renderer.size().width as f32;
@@ -5621,6 +5750,7 @@ impl GuiApp {
             completion: completion_view,
             scroll_x: self.scroll_x,
             context_menu: context_view,
+            submenu: submenu_view,
             h_scrollbar: self.h_scrollbar_geometry().map(
                 |(track_x, track_w, thumb_x, thumb_w)| HScrollbar {
                     track_x,
@@ -5932,14 +6062,7 @@ const MENUS: &[(&str, &[&str])] = &[
     ),
     (
         "方案",
-        &[
-            "方案列表",
-            "新建方案",
-            "编辑方案目标",
-            "编辑验收命令",
-            "运行方案验收",
-            "取消方案验收",
-        ],
+        &["方案列表", "新建方案", "编辑方案 ▸", "验收 ▸"],
     ),
     ("帮助", &["关于 MyNova"]),
 ];
@@ -6041,6 +6164,18 @@ fn format_text(text: &str) -> Option<(String, String)> {
         }
     }
     None
+}
+
+fn submenu_for(menu: usize, item: usize) -> Option<&'static [&'static str]> {
+    if menu == 4 {
+        match item {
+            2 => Some(&["编辑方案目标", "编辑验收命令"]),
+            3 => Some(&["运行方案验收", "取消方案验收"]),
+            _ => None,
+        }
+    } else {
+        None
+    }
 }
 
 fn shortcut_hint(item: &str) -> &'static str {
