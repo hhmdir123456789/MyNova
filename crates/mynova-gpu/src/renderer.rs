@@ -111,6 +111,8 @@ impl LineItem {
 pub struct SidebarRow {
     pub label: String,
     pub depth: usize,
+    /// 行首色块（按文件类型）。
+    pub color: [u8; 3],
 }
 
 /// 底部面板的一行输出。

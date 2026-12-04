@@ -5164,6 +5164,7 @@ impl GuiApp {
                             hit.text
                         ),
                         depth: 0,
+                        color: file_type_color(&hit.path),
                     })
                     .collect();
                 (title, rows, Some(self.sidebar.search_selected))
@@ -5179,6 +5180,7 @@ impl GuiApp {
                     .map(|entry| SidebarRow {
                         label: entry.label(),
                         depth: entry.depth,
+                        color: file_type_color(&entry.path),
                     })
                     .collect();
                 (title, rows, self.sidebar.selected)
@@ -6580,6 +6582,24 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
 }
 
 /// 侧栏拖宽范围。
+fn file_type_color(path: &std::path::Path) -> [u8; 3] {
+    match path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "py" => [92, 160, 233],
+        "rs" => [222, 130, 80],
+        "md" => [160, 120, 220],
+        "json" | "toml" | "yml" | "yaml" => [200, 180, 90],
+        "html" | "htm" => [230, 110, 100],
+        "js" | "ts" => [220, 200, 80],
+        _ => [130, 130, 130],
+    }
+}
+
 fn clamp_sidebar_width(x: f32) -> f32 {
     x.clamp(170.0, 420.0)
 }
