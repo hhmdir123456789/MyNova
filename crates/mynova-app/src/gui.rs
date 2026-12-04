@@ -2078,6 +2078,11 @@ impl GuiApp {
         if y < TOP_BAR_HEIGHT || y >= content_bottom {
             return None;
         }
+        if self.right_panel_visible
+            && x >= self.renderer.size().width as f32 - RIGHT_PANEL_WIDTH
+        {
+            return None;
+        }
         let total = self.editor.rope.line_count();
         let row = ((y - TOP_BAR_HEIGHT) / self.renderer.body_line_height()).floor() as usize;
         let line_index = self.editor.scroll_offset + row;
