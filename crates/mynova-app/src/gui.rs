@@ -175,6 +175,18 @@ pub struct TermCache {
     bg: [u8; 3],
 }
 
+pub struct AcceptanceOutcome {
+    pub command: String,
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+pub struct AcceptanceResult {
+    pub scheme_id: String,
+    pub outcomes: Vec<AcceptanceOutcome>,
+}
+
 pub struct PaletteState {
     pub query: String,
     pub selected: usize,
@@ -246,6 +258,7 @@ pub struct GuiApp {
     pub schemes: Vec<crate::scheme::Scheme>,
     pub scheme_selected: usize,
     pub scheme_detail: bool,
+    pub acceptance_rx: Option<std::sync::mpsc::Receiver<AcceptanceResult>>,
     pub show_schemes: bool,
     pub diff_lines: Option<Vec<PanelLine>>,
     pub diff_disk: Option<String>,
@@ -345,6 +358,7 @@ impl GuiApp {
             schemes: Vec::new(),
             scheme_selected: 0,
             scheme_detail: false,
+            acceptance_rx: None,
             show_schemes: false,
             diff_lines: None,
             diff_disk: None,
@@ -683,6 +697,133 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn run_scheme_acceptance(&mut self) {
+        let Some(root) = self.sidebar.root.clone() else {
+            self.show_status("先打开一个文件夹");
+            return;
+        };
+        let Some(scheme) = self.schemes.get(self.scheme_selected) else {
+            self.show_status("没有选中方案");
+            return;
+        };
+        if scheme.acceptance.is_empty() {
+            self.show_status("该方案没有验收命令");
+            return;
+        }
+        let scheme_id = scheme.id.clone();
+        let commands = scheme.acceptance.clone();
+        self.panel.title = "方案验收（运行中）".to_string();
+        self.panel.visible = true;
+        self.panel.running = true;
+        self.panel.done.store(false, std::sync::atomic::Ordering::SeqCst);
+        self.lsp.show_diagnostics = false;
+        self.terminal.active = false;
+        if let Ok(mut output) = self.panel.output.lock() {
+            output.clear();
+            for command in &commands {
+                output.push(OutputLine {
+                    kind: LineKind::Info,
+                    text: format!("$ {command}"),
+                });
+            }
+        }
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut outcomes = Vec::new();
+            for command in commands {
+                let mut process = if cfg!(windows) {
+                    let mut process = std::process::Command::new("cmd");
+                    process.args(["/C", &command]);
+                    process
+                } else {
+                    let mut process = std::process::Command::new("sh");
+                    process.args(["-c", &command]);
+                    process
+                };
+                let outcome = match process.current_dir(&root).output() {
+                    Ok(output) => AcceptanceOutcome {
+                        command,
+                        exit_code: output.status.code().unwrap_or(-1),
+                        stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+                        stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+                    },
+                    Err(err) => AcceptanceOutcome {
+                        command,
+                        exit_code: -1,
+                        stdout: String::new(),
+                        stderr: err.to_string(),
+                    },
+                };
+                outcomes.push(outcome);
+            }
+            let _ = sender.send(AcceptanceResult { scheme_id, outcomes });
+        });
+        self.acceptance_rx = Some(receiver);
+        self.show_status("方案验收运行中…");
+        self.window.request_redraw();
+    }
+
+    fn finish_acceptance(&mut self, result: AcceptanceResult) {
+        let mut failed = 0usize;
+        if let Ok(mut output) = self.panel.output.lock() {
+            for outcome in &result.outcomes {
+                if outcome.exit_code != 0 {
+                    failed += 1;
+                }
+                for line in outcome.stdout.lines() {
+                    output.push(OutputLine {
+                        kind: LineKind::Stdout,
+                        text: line.to_string(),
+                    });
+                }
+                for line in outcome.stderr.lines() {
+                    output.push(OutputLine {
+                        kind: LineKind::Stderr,
+                        text: line.to_string(),
+                    });
+                }
+                output.push(OutputLine {
+                    kind: if outcome.exit_code == 0 {
+                        LineKind::Stdout
+                    } else {
+                        LineKind::Error
+                    },
+                    text: format!("exit={}  {}", outcome.exit_code, outcome.command),
+                });
+            }
+        }
+        if let Some(root) = self.sidebar.root.clone() {
+            for outcome in &result.outcomes {
+                let mut record = crate::run::RunRecord::new(
+                    format!("run-{}", crate::scheme::unix_now()),
+                    result.scheme_id.clone(),
+                );
+                record.status = if outcome.exit_code == 0 {
+                    "passed".to_string()
+                } else {
+                    "failed".to_string()
+                };
+                record.output = format!("exit={} {}", outcome.exit_code, outcome.command);
+                let _ = crate::run::save(&root, &record);
+            }
+        }
+        self.panel.running = false;
+        self.panel
+            .done
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.panel.title = if failed == 0 {
+            format!("方案验收（{} 条通过）", result.outcomes.len())
+        } else {
+            format!(
+                "方案验收（{}/{} 失败）",
+                failed,
+                result.outcomes.len()
+            )
+        };
+        self.show_status(&self.panel.title.clone());
+        self.window.request_redraw();
+    }
+
     fn apply_scheme_acceptance(&mut self) {
         let Some(text) = self.scheme_acceptance_input.take() else {
             return;
@@ -922,6 +1063,7 @@ impl GuiApp {
             "重命名方案" => self.scheme_title_input = Some(String::new()),
             "编辑方案目标" => self.scheme_goal_input = Some(String::new()),
             "编辑验收命令" => self.scheme_acceptance_input = Some(String::new()),
+            "运行方案验收" => self.run_scheme_acceptance(),
             "切换方案状态" => self.cycle_scheme_status(),
             "保存并格式化" => self.save_and_format(),
             "切换保存时格式化" => {
@@ -3986,6 +4128,14 @@ impl GuiApp {
     fn poll_lsp(&mut self) {
         self.poll_find();
         self.poll_backup();
+        if let Some(received) = self
+            .acceptance_rx
+            .as_ref()
+            .and_then(|receiver| receiver.try_recv().ok())
+        {
+            self.acceptance_rx = None;
+            self.finish_acceptance(received);
+        }
         self.poll_external_changes();
         if let Some(client) = self.lsp.client.clone() {
             if !client.is_alive() {
@@ -5500,6 +5650,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "重命名方案",
     "编辑方案目标",
     "编辑验收命令",
+    "运行方案验收",
     "切换方案状态",
     "保存并格式化",
     "切换保存时格式化",
@@ -5596,6 +5747,7 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("rename scheme", "重命名方案"),
         ("edit scheme goal", "编辑方案目标"),
         ("edit scheme acceptance", "编辑验收命令"),
+        ("run acceptance", "运行方案验收"),
         ("cycle scheme", "切换方案状态"),
         ("format and save", "保存并格式化"),
         ("format on save", "切换保存时格式化"),
