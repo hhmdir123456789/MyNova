@@ -271,6 +271,11 @@ fn check_wsl_top() -> (bool, String) {
 }
 
 fn main() -> Result<()> {
+    let boot = std::time::Instant::now();
+    let debug_start = std::env::var_os("MYNOVA_DEBUG_START").is_some();
+    if debug_start {
+        eprintln!("BOOT main start");
+    }
     println!("🚀 MyNova 编辑器启动...");
     let skip_selfcheck = std::env::var_os("MYNOVA_SKIP_SELFCHECK").is_some();
     let (wsl_ok, wsl_distro) = if skip_selfcheck {
@@ -293,7 +298,18 @@ fn main() -> Result<()> {
     println!("  Ctrl+F 查找  Ctrl+G 下一个  Ctrl+D 删除行  Ctrl+T 主题");
     println!("  Ctrl+H 查找替换（Tab 切字段，Ctrl+Enter 确认全部）");
 
+    if debug_start {
+        eprintln!("BOOT selfcheck done +{:?}", boot.elapsed());
+    }
     let event_loop = EventLoop::new().context("创建事件循环失败")?;
+    if debug_start {
+        eprintln!("BOOT event_loop created +{:?}", boot.elapsed());
+        let epoch = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        std::env::set_var("MYNOVA_BOOT_MS", epoch.to_string());
+    }
     event_loop.set_control_flow(ControlFlow::Wait);
 
     let mut app = MyApp {

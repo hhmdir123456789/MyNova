@@ -6145,6 +6145,21 @@ impl GuiApp {
                 self.renderer.size()
             );
         }
+        if std::env::var_os("MYNOVA_DEBUG_START").is_some() {
+            static FIRST: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            if !FIRST.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                if let Ok(boot) = std::env::var("MYNOVA_BOOT_MS") {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis())
+                        .unwrap_or(0);
+                    if let Ok(start) = boot.parse::<u128>() {
+                        eprintln!("BOOT first render +{}ms", now.saturating_sub(start));
+                    }
+                }
+            }
+        }
         self.renderer.render(&frame)
     }
 
