@@ -4970,8 +4970,13 @@ impl GuiApp {
         } else {
             format!("    {}", self.status_message)
         };
+        let cursors = if self.editor.extra_cursors().is_empty() {
+            String::new()
+        } else {
+            format!("    {} 光标", self.editor.extra_cursors().len() + 1)
+        };
         let status = format!(
-            "{}{}  ({language} · {} · {})    行 {}，列 {}    {} 字符{}    {}",
+            "{}{}  ({language} · {} · {})    行 {}，列 {}    {} 字符{}{}    {}",
             modified,
             self.editor.file_name,
             crate::fileio::encoding_label(self.editor.encoding),
@@ -4980,6 +4985,7 @@ impl GuiApp {
             self.editor.cursor.col + 1,
             self.editor.rope.len(),
             hint,
+            cursors,
             self.lsp_short_status()
         );
 
