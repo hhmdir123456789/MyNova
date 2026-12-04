@@ -55,6 +55,12 @@ pub fn conflict_hunks(text: &str) -> Vec<ConflictHunk> {
 
 /// 按顺序解决冲突；缺失的选择保留原冲突标记。
 pub fn resolve_conflicts(text: &str, choices: &[ConflictChoice]) -> String {
+    let optional: Vec<Option<ConflictChoice>> = choices.iter().map(|choice| Some(*choice)).collect();
+    resolve_conflicts_with(text, &optional)
+}
+
+/// 支持“只解决其中几个”：`None` 保留该冲突的原标记。
+pub fn resolve_conflicts_with(text: &str, choices: &[Option<ConflictChoice>]) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let mut out: Vec<String> = Vec::new();
     let mut index = 0usize;
@@ -79,7 +85,7 @@ pub fn resolve_conflicts(text: &str, choices: &[ConflictChoice]) -> String {
             index += 1;
         }
         let end = index;
-        match choices.get(conflict_index) {
+        match choices.get(conflict_index).copied().flatten() {
             Some(ConflictChoice::Ours) => out.extend(ours),
             Some(ConflictChoice::Theirs) => out.extend(theirs),
             Some(ConflictChoice::Both) => {
@@ -157,4 +163,16 @@ mod tests {
         let text = resolve_conflicts(merged, &[ConflictChoice::Theirs, ConflictChoice::Ours]);
         assert_eq!(text, "B\nmid\nC\n");
     }
-}
+
+#[test]
+fn partial_choices_keep_unresolved_marker() {
+    let merged = "a\n<<<<<<< ours\nX\n=======\nY\n>>>>>>> theirs\nmid\n<<<<<<< ours\nP\n=======\nQ\n>>>>>>> theirs\n";
+    let text = resolve_conflicts_with(
+        merged,
+        &[Some(ConflictChoice::Ours), None],
+    );
+    assert!(text.contains("X"));
+    assert!(text.contains("mid"));
+    assert_eq!(text.matches("<<<<<<< ours").count(), 1);
+    assert!(text.contains("P") && text.contains("Q"));
+}}

@@ -246,6 +246,11 @@ pub struct GuiApp {
     pub runs: Vec<crate::run::RunRecord>,
     pub run_selected: usize,
     pub show_runs: bool,
+    pub conflict_source: Option<String>,
+    pub conflict_hunks: Vec<mynova_core::ConflictHunk>,
+    pub conflict_index: usize,
+    pub conflict_choices: Vec<Option<mynova_core::ConflictChoice>>,
+    pub show_conflicts: bool,
 }
 
 impl GuiApp {
@@ -326,6 +331,11 @@ impl GuiApp {
             runs: Vec::new(),
             run_selected: 0,
             show_runs: false,
+            conflict_source: None,
+            conflict_hunks: Vec::new(),
+            conflict_index: 0,
+            conflict_choices: Vec::new(),
+            show_conflicts: false,
         }
     }
 
@@ -396,6 +406,61 @@ impl GuiApp {
         self.panel.visible = false;
         self.update_title();
         self.show_status("已接受磁盘版本（未写盘）");
+        self.window.request_redraw();
+    }
+
+    fn open_conflicts(&mut self) {
+        let text = self.editor.rope.as_str().to_string();
+        let hunks = mynova_core::conflict_hunks(&text);
+        if hunks.is_empty() {
+            self.show_status("当前缓冲区没有冲突标记");
+            return;
+        }
+        let count = hunks.len();
+        self.conflict_source = Some(text);
+        self.conflict_hunks = hunks;
+        self.conflict_choices = vec![None; count];
+        self.conflict_index = 0;
+        self.show_conflicts = true;
+        self.panel.visible = true;
+        self.show_schemes = false;
+        self.show_runs = false;
+        self.diff_lines = None;
+        self.diff_disk = None;
+        self.lsp.show_diagnostics = false;
+        self.terminal.active = false;
+        self.show_status(&format!("发现 {count} 个冲突：o=ours t=theirs b=both"));
+        self.window.request_redraw();
+    }
+
+    fn choose_conflict(&mut self, choice: mynova_core::ConflictChoice) {
+        let Some(source) = self.conflict_source.clone() else {
+            return;
+        };
+        if self.conflict_index >= self.conflict_choices.len() {
+            return;
+        }
+        self.conflict_choices[self.conflict_index] = Some(choice);
+        let text = mynova_core::resolve_conflicts_with(&source, &self.conflict_choices);
+        self.editor.set_text(&text);
+        self.is_modified = true;
+        let remaining = self
+            .conflict_choices
+            .iter()
+            .filter(|choice| choice.is_none())
+            .count();
+        if let Some(next) = self
+            .conflict_choices
+            .iter()
+            .position(|choice| choice.is_none())
+        {
+            self.conflict_index = next;
+            self.show_status(&format!("剩余 {remaining} 个冲突"));
+        } else {
+            self.show_conflicts = false;
+            self.panel.visible = false;
+            self.show_status("所有冲突已解决（未保存）");
+        }
         self.window.request_redraw();
     }
 
@@ -488,6 +553,7 @@ impl GuiApp {
             "新建方案" => self.create_scheme(),
             "运行记录" => self.toggle_runs(),
             "三路合并" => self.three_way_merge(),
+            "冲突块" => self.open_conflicts(),
             "关于 MyNova" => self.show_status("MyNova 0.6.0 · Rust 单文件编辑器原型"),
             "与磁盘比较" => {
                 if let Some(path) = self.editor.file_path.clone() {
@@ -2140,6 +2206,42 @@ impl GuiApp {
             }
         }
 
+        if self.panel.visible && self.show_conflicts {
+            match &key_event.logical_key {
+                Key::Character(ch) if !self.modifiers.control_key() => {
+                    let choice = match ch.to_lowercase().as_str() {
+                        "o" => Some(mynova_core::ConflictChoice::Ours),
+                        "t" => Some(mynova_core::ConflictChoice::Theirs),
+                        "b" => Some(mynova_core::ConflictChoice::Both),
+                        _ => None,
+                    };
+                    if let Some(choice) = choice {
+                        self.choose_conflict(choice);
+                    }
+                    return true;
+                }
+                Key::Named(NamedKey::ArrowUp) => {
+                    self.conflict_index = self.conflict_index.saturating_sub(1);
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::ArrowDown) => {
+                    if self.conflict_index + 1 < self.conflict_hunks.len() {
+                        self.conflict_index += 1;
+                    }
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.show_conflicts = false;
+                    self.panel.visible = false;
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => {}
+            }
+        }
+
         if self.panel.visible && self.show_runs {
             match &key_event.logical_key {
                 Key::Named(NamedKey::ArrowUp) => {
@@ -3680,7 +3782,59 @@ impl GuiApp {
             }
         }
         let panel_view = if self.panel.visible {
-            if let Some(diff) = &self.diff_lines {
+            if self.show_conflicts {
+                let mut lines: Vec<PanelLine> = self
+                    .conflict_hunks
+                    .iter()
+                    .enumerate()
+                    .map(|(index, hunk)| {
+                        let selected = index == self.conflict_index;
+                        let state = match self.conflict_choices.get(index).copied().flatten() {
+                            Some(mynova_core::ConflictChoice::Ours) => "ours",
+                            Some(mynova_core::ConflictChoice::Theirs) => "theirs",
+                            Some(mynova_core::ConflictChoice::Both) => "both",
+                            None => "待解决",
+                        };
+                        let trunc = |text: String| {
+                            if text.chars().count() > 36 {
+                                format!("{}…", text.chars().take(36).collect::<String>())
+                            } else {
+                                text
+                            }
+                        };
+                        PanelLine {
+                            text: format!(
+                                "{} #{} [{}] ours: {} | theirs: {}",
+                                if selected { ">" } else { " " },
+                                index + 1,
+                                state,
+                                trunc(hunk.ours.join(" / ")),
+                                trunc(hunk.theirs.join(" / "))
+                            ),
+                            color: if selected {
+                                self.theme.selection
+                            } else {
+                                self.theme.fg
+                            },
+                        }
+                    })
+                    .collect();
+                if lines.is_empty() {
+                    lines.push(PanelLine {
+                        text: "没有冲突".to_string(),
+                        color: self.theme.fg,
+                    });
+                }
+                Some(PanelView {
+                    title: format!(
+                        "冲突块 ({})  o=ours t=theirs b=both  ↑↓ 切换  Esc 关闭",
+                        self.conflict_hunks.len()
+                    ),
+                    lines,
+                    bg: self.theme.gutter_bg,
+                    title_fg: self.theme.status_fg,
+                })
+            } else if let Some(diff) = &self.diff_lines {
                 Some(PanelView {
                     title: "与磁盘比较  ← 接受磁盘版本 / → 保留编辑器版本 / Esc 关闭".to_string(),
                     lines: diff.clone(),
@@ -4391,6 +4545,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "新建方案",
     "运行记录",
     "三路合并",
+    "冲突块",
 ];
 
 fn palette_commands(query: &str) -> Vec<&'static str> {
@@ -4400,6 +4555,7 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("new scheme", "新建方案"),
         ("runs", "运行记录"),
         ("merge", "三路合并"),
+        ("conflicts", "冲突块"),
     ];
     let query = query.to_lowercase();
     let mut names: Vec<&'static str> = PALETTE_COMMANDS
