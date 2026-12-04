@@ -71,6 +71,29 @@ pub fn list() -> Vec<PathBuf> {
     files.into_iter().map(|(_, path)| path).collect()
 }
 
+/// 删除所有备份文件（.bak/.meta.json/.tmp），返回删除数量。
+pub fn clear_all() -> usize {
+    let Ok(read_dir) = std::fs::read_dir(dir()) else {
+        return 0;
+    };
+    let mut removed = 0usize;
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        let is_backup = path
+            .extension()
+            .map(|ext| ext == "bak" || ext == "tmp")
+            .unwrap_or(false)
+            || path
+                .file_name()
+                .map(|name| name.to_string_lossy().ends_with(".meta.json"))
+                .unwrap_or(false);
+        if is_backup && std::fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// 备份条目：.bak 与 .meta.json 配对后的信息。
 #[derive(Clone, Debug)]
 pub struct BackupEntry {
@@ -134,6 +157,17 @@ mod tests {
         assert_eq!(entries[0].name, "a.py");
         assert!(entries[0].original.is_some());
         assert!(entries[0].saved_at > 0);
+        std::env::remove_var("MYNOVA_BACKUP_DIR");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clear_all_removes_backup_files() {
+        let dir = std::env::temp_dir().join(format!("mynova-backup-clear-{}", std::process::id()));
+        std::env::set_var("MYNOVA_BACKUP_DIR", &dir);
+        write(Some(Path::new("C:/p/a.py")), "a.py", "x").unwrap();
+        assert!(clear_all() >= 2);
+        assert!(list().is_empty());
         std::env::remove_var("MYNOVA_BACKUP_DIR");
         let _ = std::fs::remove_dir_all(&dir);
     }

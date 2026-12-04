@@ -244,6 +244,7 @@ pub struct GuiApp {
     pub format_on_save: bool,
     pub palette: Option<PaletteState>,
     pub about_modal: bool,
+    pub clear_backup_confirm: bool,
     pub last_backup: std::time::Instant,
     pub bracket_cache: Option<(usize, usize, Option<(usize, usize)>)>,
     pub term_cache: Option<TermCache>,
@@ -346,6 +347,7 @@ impl GuiApp {
             format_on_save: false,
             palette: None,
             about_modal: false,
+            clear_backup_confirm: false,
             last_backup: std::time::Instant::now(),
             bracket_cache: None,
             term_cache: None,
@@ -1076,6 +1078,10 @@ impl GuiApp {
             "编辑方案目标" => self.scheme_goal_input = Some(String::new()),
             "编辑验收命令" => self.scheme_acceptance_input = Some(String::new()),
             "运行方案验收" => self.run_scheme_acceptance(),
+            "清空崩溃备份" => {
+                self.clear_backup_confirm = true;
+                self.window.request_redraw();
+            }
             "取消方案验收" => {
                 if self.acceptance_running {
                     self.acceptance_cancel.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -3020,6 +3026,25 @@ impl GuiApp {
                 }
                 Key::Named(NamedKey::Escape) => {
                     self.restore_prompt = None;
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => return true,
+            }
+        }
+
+        if self.clear_backup_confirm {
+            match &key_event.logical_key {
+                Key::Named(NamedKey::Enter) => {
+                    let removed = crate::backup::clear_all();
+                    self.clear_backup_confirm = false;
+                    self.restore_prompt = None;
+                    self.show_status(&format!("已删除 {removed} 个备份文件"));
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.clear_backup_confirm = false;
                     self.window.request_redraw();
                     return true;
                 }
@@ -5224,7 +5249,17 @@ impl GuiApp {
             None
         };
 
-        let modal_view = if let Some(entries) = &self.restore_prompt {
+        let modal_view = if self.clear_backup_confirm {
+            Some(ModalView {
+                title: "清空崩溃备份".to_string(),
+                message: "删除所有自动备份文件？此操作不可撤销。".to_string(),
+                buttons: vec!["清空".to_string(), "取消".to_string()],
+                selected: 0,
+                bg: self.theme.gutter_bg,
+                fg: self.theme.fg,
+                selected_bg: self.theme.selection,
+            })
+        } else if let Some(entries) = &self.restore_prompt {
             Some(ModalView {
                 title: format!("发现 {} 个未保存备份", entries.len()),
                 message: format!(
@@ -5690,6 +5725,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "编辑方案目标",
     "编辑验收命令",
     "运行方案验收",
+    "清空崩溃备份",
     "取消方案验收",
     "切换方案状态",
     "保存并格式化",
@@ -5788,6 +5824,7 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("edit scheme goal", "编辑方案目标"),
         ("edit scheme acceptance", "编辑验收命令"),
         ("run acceptance", "运行方案验收"),
+        ("clear backups", "清空崩溃备份"),
         ("cancel acceptance", "取消方案验收"),
         ("cycle scheme", "切换方案状态"),
         ("format and save", "保存并格式化"),
