@@ -141,6 +141,8 @@ pub struct ContextMenuView {
     pub items: Vec<String>,
     /// 与 items 对应，可为空；非空时在每行右侧画快捷键提示。
     pub shortcuts: Vec<String>,
+    /// 与 items 对应；true 表示禁用（灰显）。
+    pub disabled: Vec<bool>,
     pub selected: usize,
     pub x: f32,
     pub y: f32,
@@ -1468,7 +1470,8 @@ impl Renderer {
             );
             for (index, item) in menu.items.iter().enumerate() {
                 let row_y = y + pad + index as f32 * row_h;
-                if menu.selected == index {
+                let disabled = menu.disabled.get(index).copied().unwrap_or(false);
+                if menu.selected == index && !disabled {
                     self.push_rect(
                         x + 1.0,
                         row_y,
@@ -1483,7 +1486,7 @@ impl Renderer {
                     x + 10.0,
                     row_y + row_h / 2.0 + self.ascent(SMALL_PX) / 2.0,
                     SMALL_PX,
-                    self.color(menu.fg, 1.0),
+                    self.color(if disabled { dim(dim(menu.fg)) } else { menu.fg }, 1.0),
                     &mut vertices,
                 );
                 if let Some(shortcut) = menu.shortcuts.get(index) {
@@ -1530,7 +1533,8 @@ impl Renderer {
             );
             for (index, item) in menu.items.iter().enumerate() {
                 let row_y = y + pad + index as f32 * row_h;
-                if menu.selected == index {
+                let disabled = menu.disabled.get(index).copied().unwrap_or(false);
+                if menu.selected == index && !disabled {
                     self.push_rect(
                         x + 1.0,
                         row_y,
@@ -1545,7 +1549,7 @@ impl Renderer {
                     x + 10.0,
                     row_y + row_h / 2.0 + self.ascent(SMALL_PX) / 2.0,
                     SMALL_PX,
-                    self.color(menu.fg, 1.0),
+                    self.color(if disabled { dim(dim(menu.fg)) } else { menu.fg }, 1.0),
                     &mut vertices,
                 );
             }

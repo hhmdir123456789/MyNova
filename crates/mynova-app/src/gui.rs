@@ -1032,7 +1032,40 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn menu_item_disabled(&self, item: &str) -> bool {
+        match item {
+            "复制" | "剪切" => self.editor.get_selected_text().is_empty(),
+            "粘贴" => self.clipboard.is_empty(),
+            "与磁盘比较" | "逐块对比" | "重命名符号" => self.editor.file_path.is_none(),
+            "方案列表" | "新建方案" => self.sidebar.root.is_none(),
+            "编辑方案目标" | "编辑验收命令" | "运行方案验收" => {
+                self.schemes.get(self.scheme_selected).is_none()
+            }
+            "取消方案验收" => !self.acceptance_running,
+            _ => false,
+        }
+    }
+
+    fn menu_advance(&self, current: usize, delta: isize, items: &[&'static str]) -> usize {
+        let len = items.len();
+        if len == 0 {
+            return 0;
+        }
+        let mut index = current;
+        for _ in 0..len {
+            index = ((index as isize + delta).rem_euclid(len as isize)) as usize;
+            if !self.menu_item_disabled(items[index]) {
+                return index;
+            }
+        }
+        current
+    }
+
     fn execute_menu_item(&mut self, name: &str) {
+        if self.menu_item_disabled(name) {
+            self.show_status("该命令当前不可用");
+            return;
+        }
         match name {
             "撤销" => {
                 if self.editor.undo() {
@@ -2976,14 +3009,14 @@ impl GuiApp {
                         return true;
                     }
                     Key::Named(NamedKey::ArrowUp) => {
-                        self.menu_sub_item = self.menu_sub_item.saturating_sub(1);
+                        self.menu_sub_item =
+                            self.menu_advance(self.menu_sub_item, -1, children);
                         self.window.request_redraw();
                         return true;
                     }
                     Key::Named(NamedKey::ArrowDown) => {
-                        if self.menu_sub_item + 1 < children.len() {
-                            self.menu_sub_item += 1;
-                        }
+                        self.menu_sub_item =
+                            self.menu_advance(self.menu_sub_item, 1, children);
                         self.window.request_redraw();
                         return true;
                     }
@@ -3006,15 +3039,13 @@ impl GuiApp {
                         return true;
                     }
                     Key::Named(NamedKey::ArrowUp) => {
-                        self.menu_item = self.menu_item.saturating_sub(1);
+                        self.menu_item = self.menu_advance(self.menu_item, -1, MENUS[open].1);
                         self.menu_sub = false;
                         self.window.request_redraw();
                         return true;
                     }
                     Key::Named(NamedKey::ArrowDown) => {
-                        if self.menu_item + 1 < MENUS[open].1.len() {
-                            self.menu_item += 1;
-                        }
+                        self.menu_item = self.menu_advance(self.menu_item, 1, MENUS[open].1);
                         self.menu_sub = false;
                         self.window.request_redraw();
                         return true;
@@ -5661,6 +5692,10 @@ impl GuiApp {
                             .iter()
                             .map(|item| shortcut_hint(item).to_string())
                             .collect(),
+                        disabled: children
+                            .iter()
+                            .map(|item| self.menu_item_disabled(item))
+                            .collect(),
                         selected: self.menu_sub_item.min(children.len().saturating_sub(1)),
                         x,
                         y,
@@ -5696,6 +5731,11 @@ impl GuiApp {
                     .iter()
                     .map(|item| shortcut_hint(item).to_string())
                     .collect(),
+                disabled: MENUS[index]
+                    .1
+                    .iter()
+                    .map(|item| self.menu_item_disabled(item))
+                    .collect(),
                 selected: self.menu_item.min(MENUS[index].1.len().saturating_sub(1)),
                 x,
                 y: TOP_BAR_HEIGHT + 2.0,
@@ -5707,6 +5747,7 @@ impl GuiApp {
             self.context_menu.as_ref().map(|menu| ContextMenuView {
                 items: CONTEXT_ITEMS.iter().map(|item| item.to_string()).collect(),
                 shortcuts: Vec::new(),
+                disabled: Vec::new(),
                 selected: menu.selected,
                 x: menu.x,
                 y: menu.y,
