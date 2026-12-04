@@ -339,12 +339,17 @@ pub struct Renderer {
     atlas_pixels: Vec<u8>,
     next_x: u32,
     text_clip_x: f32,
+    /// 正文层矩形（选区/当前行/命中/光标）裁剪右边界；仅正文行循环期间生效，
+    /// 其余 UI（侧栏/顶栏/底面板/右侧面板/状态栏/菜单）不受影响。
+    rect_clip_x: f32,
     next_y: u32,
     row_height: u32,
     glyphs: HashMap<(char, u8), Glyph>,
     white_uv: [f32; 2],
     font: Font,
     fallback: Option<Font>,
+    /// 是否尝试过懒加载 fallback（只试一次）。
+    fallback_loaded: bool,
     size: PhysicalSize<u32>,
 }
 
@@ -353,7 +358,7 @@ impl Renderer {
         let step = std::time::Instant::now();
         let debug = std::env::var_os("MYNOVA_DEBUG_START").is_some();
         // 字体解析是纯 CPU 工作，与 wgpu 初始化并行，掩盖约 1 秒启动延迟。
-        let fonts = std::thread::spawn(|| (load_font(), load_fallback_font()));
+        let fonts = std::thread::spawn(load_font);
         let size = window.inner_size();
         let width = size.width.max(1);
         let height = size.height.max(1);
@@ -394,8 +399,9 @@ impl Renderer {
             eprintln!("BOOT gpu ready +{:?}", step.elapsed());
         }
 
-        let (font, fallback) = fonts.join().map_err(|_| anyhow!("字体线程崩溃"))?;
-        let font = font?;
+        let font = fonts
+            .join()
+            .map_err(|_| anyhow!("字体线程崩溃"))??;
         if debug {
             eprintln!("BOOT fonts loaded +{:?}", step.elapsed());
         }
@@ -518,6 +524,7 @@ impl Renderer {
             queue,
             config,
             text_clip_x: f32::MAX,
+            rect_clip_x: f32::MAX,
             pipeline,
             bind_group,
             atlas,
@@ -528,7 +535,8 @@ impl Renderer {
             glyphs: HashMap::new(),
             white_uv: [1.0 / ATLAS_SIZE as f32, 1.0 / ATLAS_SIZE as f32],
             font,
-            fallback,
+            fallback: None,
+            fallback_loaded: false,
             size: PhysicalSize::new(width, height),
         })
     }
@@ -656,6 +664,10 @@ impl Renderer {
             return Some(*glyph);
         }
 
+        if self.fallback.is_none() && !self.fallback_loaded {
+            self.fallback_loaded = true;
+            self.fallback = load_fallback_font();
+        }
         let (metrics, bitmap) = if self.font.lookup_glyph_index(ch) == 0 {
             match &self.fallback {
                 Some(fallback) => fallback.rasterize(ch, px as f32),
@@ -1042,6 +1054,10 @@ impl Renderer {
 
         let gutter_fg = self.color(dim(frame.fg), 1.0);
 
+        // 正文层矩形裁剪：只在本循环（选区/当前行/命中/光标/额外光标）期间生效，
+        // 循环结束立刻恢复，侧栏/顶栏/面板/状态栏等 UI 不受影响。
+        self.rect_clip_x = frame.text_clip_x.unwrap_or(f32::MAX);
+
         for (row, line) in frame.lines.iter().enumerate() {
             let y_top = TOP_H + PAD_TOP + row as f32 * line_h;
             if y_top + line_h > content_bottom + 1.0 {
@@ -1229,6 +1245,9 @@ impl Renderer {
                 }
             }
         }
+
+        // 正文层结束，恢复矩形裁剪（后续 UI 不能被裁）。
+        self.rect_clip_x = f32::MAX;
 
         // 水平滚动条（画在正文区底部）
         if let Some(bar) = &frame.h_scrollbar {
@@ -1803,6 +1822,13 @@ impl Renderer {
         color: [f32; 4],
         out: &mut Vec<Vertex>,
     ) {
+        // 正文层裁剪：起点已越界直接丢弃，跨界则收窄到 `rect_clip_x`。
+        // `rect_clip_x` 默认为 f32::MAX，非正文层不受影响。
+        let clip = self.rect_clip_x;
+        if x >= clip {
+            return;
+        }
+        let w = if x + w > clip { clip - x } else { w };
         let u = self.white_uv[0];
         let v = self.white_uv[1];
         self.push_quad(x, y, x + w, y + h, u, v, u, v, color, out);
