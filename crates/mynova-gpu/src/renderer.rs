@@ -325,7 +325,7 @@ pub struct Frame {
     pub right_panel: Option<RightPanelView>,
     pub right_rail: Option<RightRailView>,
     /// 正文文本裁剪右边界（None=不裁）。
-    pub text_clip_x: Option<f32>,
+    pub clip_right: Option<f32>,
 }
 
 pub struct Renderer {
@@ -338,7 +338,7 @@ pub struct Renderer {
     atlas: wgpu::Texture,
     atlas_pixels: Vec<u8>,
     next_x: u32,
-    text_clip_x: f32,
+    clip_right: f32,
     /// 正文层矩形（选区/当前行/命中/光标）裁剪右边界；仅正文行循环期间生效，
     /// 其余 UI（侧栏/顶栏/底面板/右侧面板/状态栏/菜单）不受影响。
     rect_clip_x: f32,
@@ -523,7 +523,7 @@ impl Renderer {
             device,
             queue,
             config,
-            text_clip_x: f32::MAX,
+            clip_right: f32::MAX,
             rect_clip_x: f32::MAX,
             pipeline,
             bind_group,
@@ -572,7 +572,7 @@ impl Renderer {
     }
 
     pub fn render(&mut self, frame: &Frame) -> Result<()> {
-        self.text_clip_x = frame.text_clip_x.unwrap_or(f32::MAX);
+        self.clip_right = frame.clip_right.unwrap_or(f32::MAX);
         if std::env::var_os("MYNOVA_DEBUG_RENDER").is_some() {
             eprintln!(
                 "RENDER {}x{} lines={} status_y={:.0}",
@@ -1056,7 +1056,7 @@ impl Renderer {
 
         // 正文层矩形裁剪：只在本循环（选区/当前行/命中/光标/额外光标）期间生效，
         // 循环结束立刻恢复，侧栏/顶栏/面板/状态栏等 UI 不受影响。
-        self.rect_clip_x = frame.text_clip_x.unwrap_or(f32::MAX);
+        self.rect_clip_x = frame.clip_right.unwrap_or(f32::MAX);
 
         for (row, line) in frame.lines.iter().enumerate() {
             let y_top = TOP_H + PAD_TOP + row as f32 * line_h;
@@ -1909,7 +1909,7 @@ impl Renderer {
             if ch == '\r' {
                 continue;
             }
-            if px == BODY_PX && x >= self.text_clip_x {
+            if px == BODY_PX && x >= self.clip_right {
                 x += self.advance_of(ch, px);
                 continue;
             }
