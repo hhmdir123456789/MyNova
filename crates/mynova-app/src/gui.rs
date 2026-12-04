@@ -1765,7 +1765,7 @@ impl GuiApp {
         // 侧栏分隔线拖宽
         if self.sidebar.visible
             && y > TOP_BAR_HEIGHT
-            && sidebar_divider_hit(x, self.sidebar_width)
+            && sidebar_divider_hit(x - ACTIVITY_BAR_WIDTH, self.sidebar_width)
         {
             self.sidebar_drag = true;
             return true;
@@ -1988,7 +1988,7 @@ impl GuiApp {
             return;
         }
         if self.sidebar_drag {
-            self.sidebar_width = clamp_sidebar_width(x);
+            self.sidebar_width = clamp_sidebar_width(x - ACTIVITY_BAR_WIDTH);
             self.window.request_redraw();
             return;
         }
