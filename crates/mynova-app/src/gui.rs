@@ -2876,6 +2876,17 @@ impl GuiApp {
             return false;
         }
 
+        if matches!(key_event.logical_key, Key::Named(NamedKey::F10)) {
+            self.menu_open = if self.menu_open.is_some() {
+                None
+            } else {
+                Some(0)
+            };
+            self.menu_item = 0;
+            self.window.request_redraw();
+            return true;
+        }
+
         if let Some(open) = self.menu_open {
             match &key_event.logical_key {
                 Key::Named(NamedKey::Escape) => {
