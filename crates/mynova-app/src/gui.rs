@@ -566,6 +566,46 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn format_document(&mut self) {
+        let text = self.editor.rope.as_str().to_string();
+        for (program, args) in formatter_candidates() {
+            let mut command = std::process::Command::new(&program);
+            command
+                .args(&args)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped());
+            let Ok(mut child) = command.spawn() else {
+                continue;
+            };
+            if let Some(mut stdin) = child.stdin.take() {
+                use std::io::Write;
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            let Ok(output) = child.wait_with_output() else {
+                continue;
+            };
+            if !output.status.success() {
+                continue;
+            }
+            let formatted = String::from_utf8_lossy(&output.stdout).to_string();
+            if formatted.trim().is_empty() {
+                continue;
+            }
+            if formatted != text {
+                self.editor.replace_all_undoable(&formatted);
+                self.is_modified = true;
+                self.update_title();
+                self.show_status(&format!("已用 {program} 格式化（未保存，可 Ctrl+Z）"));
+            } else {
+                self.show_status("格式化没有变化");
+            }
+            self.window.request_redraw();
+            return;
+        }
+        self.show_status("未找到 black/ruff：python -m pip install black");
+    }
+
     pub fn apply_session(&mut self, session: &crate::settings::Session) {
         if session.dark != self.is_dark() {
             self.toggle_theme();
@@ -613,6 +653,7 @@ impl GuiApp {
                     self.window.request_redraw();
                 }
             }
+            "格式化文档" => self.format_document(),
             "清除多光标" => {
                 self.editor.clear_extra_cursors();
                 self.show_status("已清除多光标");
@@ -4727,9 +4768,21 @@ const PALETTE_COMMANDS: &[&str] = &[
     "冲突块",
     "大纲",
     "清除多光标",
+    "格式化文档",
     "添加光标向下",
     "添加光标向上",
 ];
+
+fn formatter_candidates() -> Vec<(String, Vec<String>)> {
+    vec![
+        ("black".to_string(), vec!["-q".to_string(), "-".to_string()]),
+        (
+            "python".to_string(),
+            vec!["-m".to_string(), "black".to_string(), "-q".to_string(), "-".to_string()],
+        ),
+        ("ruff".to_string(), vec!["format".to_string(), "-".to_string()]),
+    ]
+}
 
 fn palette_commands(query: &str) -> Vec<&'static str> {
     const ALIASES: &[(&str, &str)] = &[
@@ -4741,6 +4794,7 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("conflicts", "冲突块"),
         ("outline", "大纲"),
         ("clear cursors", "清除多光标"),
+        ("format", "格式化文档"),
         ("add cursor", "添加光标向下"),
     ];
     let query = query.to_lowercase();

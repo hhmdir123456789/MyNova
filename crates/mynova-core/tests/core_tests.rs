@@ -647,3 +647,12 @@ fn multi_cursor_backspace_is_one_undo_step() {
     assert!(editor.undo());
     assert_eq!(editor.rope.as_str(), "ab\ncd");
 }
+#[test]
+fn replace_all_undoable_is_single_step() {
+    let mut editor = Editor::new();
+    editor.set_text("def  f( a,b ):\n    return a+b\n");
+    editor.replace_all_undoable("def f(a, b):\n    return a + b\n");
+    assert_eq!(editor.rope.as_str(), "def f(a, b):\n    return a + b\n");
+    assert!(editor.undo());
+    assert_eq!(editor.rope.as_str(), "def  f( a,b ):\n    return a+b\n");
+}

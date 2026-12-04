@@ -279,6 +279,21 @@ impl Editor {
         self.refresh_all_cursors();
     }
 
+    /// 用新全文替换，并记为一步撤销（格式化等批量替换用）。
+    pub fn replace_all_undoable(&mut self, text: &str) {
+        let before = self.rope.as_str().to_string();
+        if before == text {
+            return;
+        }
+        let before_chars = before.chars().count();
+        let after_chars = text.chars().count();
+        let cursor_before = self.cursor.pos.min(before_chars);
+        let cursor_after = cursor_before.min(after_chars);
+        if let Some(edit) = Edit::from_texts(&before, text, cursor_before, cursor_after) {
+            self.commit_edit(edit);
+        }
+    }
+
     pub fn delete_backward(&mut self) {
         if !self.selection.is_empty() {
             self.delete_selection();
