@@ -2959,6 +2959,11 @@ impl GuiApp {
         self.run_find();
     }
 
+    /// 大文件查找防抖是否仍在等待；供事件循环使用 WaitUntil 唤醒。
+    pub fn find_pending(&self) -> bool {
+        self.find_pending.is_some()
+    }
+
     fn poll_find(&mut self) {
         if let Some(started) = self.find_pending {
             if started.elapsed() >= std::time::Duration::from_millis(120) {

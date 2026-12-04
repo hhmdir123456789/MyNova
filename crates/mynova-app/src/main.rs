@@ -211,6 +211,7 @@ impl ApplicationHandler for MyApp {
             || app.lsp_starting()
             || app.completion_pending()
             || app.terminal_running()
+            || app.find_pending()
         {
             event_loop.set_control_flow(ControlFlow::WaitUntil(
                 std::time::Instant::now() + std::time::Duration::from_millis(160),
