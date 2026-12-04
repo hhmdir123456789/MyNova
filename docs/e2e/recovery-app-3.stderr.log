@@ -1,2 +1,2 @@
 🧪 自检: WSL Alpine 不可用（top 需要先运行 scripts/import-wsl-alpine.ps1）
-发现 2 个崩溃备份，可在 C:\Users\86545\AppData\Local\Temp\mynova-recovery-afdf99\backup 手动恢复
+发现 2 个崩溃备份，可在 C:\Users\86545\AppData\Local\Temp\mynova-recovery-0c052a\backup 手动恢复

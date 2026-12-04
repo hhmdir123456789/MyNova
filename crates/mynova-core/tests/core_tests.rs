@@ -637,6 +637,36 @@ fn multi_cursor_insert_is_one_undo_step() {
 }
 
 #[test]
+fn column_block_select_replaces_every_line_in_one_undo_step() {
+    let mut editor = Editor::new();
+    editor.set_text("abc\ndef\nghi");
+    editor.column_block_select(0, 1, 2, 2);
+    assert_eq!(editor.extra_cursors().len(), 2);
+    assert_eq!(editor.extra_selections().len(), 2);
+    // 锚点行是主光标行：选区 1..2。
+    assert_eq!(editor.selection.get_range(), (1, 2));
+    editor.insert_text_multi("Z");
+    assert_eq!(editor.rope.as_str(), "aZc\ndZf\ngZi");
+    assert!(editor.undo());
+    assert_eq!(editor.rope.as_str(), "abc\ndef\nghi");
+}
+
+#[test]
+fn column_block_select_clamps_columns_and_handles_reverse_drag() {
+    let mut editor = Editor::new();
+    editor.set_text("abcd\nxy\nz");
+    // 从第 3 行（只有 1 个字符）往左上拖到第 1 行第 9 列：全部夹到行尾。
+    editor.column_block_select(2, 9, 0, 9);
+    assert_eq!(editor.extra_cursors().len(), 2);
+    // 锚点行 "z" 只有 1 个字符：列 9 夹到行尾，选区退化为空（9..9）。
+    assert_eq!(editor.selection.get_range(), (9, 9));
+    assert!(editor.extra_selections().is_empty());
+    // 反向拖拽（锚点在下、目标在上）也覆盖 0..=2 行。
+    assert_eq!(editor.extra_cursors()[0].line, 0);
+    assert_eq!(editor.extra_cursors()[1].line, 1);
+}
+
+#[test]
 fn multi_cursor_backspace_is_one_undo_step() {
     let mut editor = Editor::new();
     editor.set_text("ab\ncd");

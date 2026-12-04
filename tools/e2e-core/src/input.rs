@@ -248,6 +248,76 @@ pub fn validate_click_modifiers(spec: &str) -> Result<()> {
     parse_click_modifiers(spec).map(|_| ())
 }
 
+fn mouse_input(x: i32, y: i32, flags: MOUSE_EVENT_FLAGS) -> INPUT {
+    INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx: x,
+                dy: y,
+                mouseData: 0,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
+}
+
+/// 解析 `--drag "x1,y1,x2,y2"`（客户区坐标）。
+pub fn parse_drag(spec: &str) -> Result<(i32, i32, i32, i32)> {
+    let parts: Vec<&str> = spec.split(',').map(str::trim).collect();
+    if parts.len() != 4 {
+        return Err(E2eError::InvalidCoord(spec.into()));
+    }
+    let mut values = [0i32; 4];
+    for (index, part) in parts.iter().enumerate() {
+        values[index] = part
+            .parse()
+            .map_err(|_| E2eError::InvalidCoord(spec.into()))?;
+    }
+    Ok((values[0], values[1], values[2], values[3]))
+}
+
+/// 鼠标拖拽：移动到起点 → 按住修饰键 → 左键按下 → 分 10 步移到终点 → 抬起。
+pub fn drag(hwnd: HWND, spec: &str, modifiers: &str) -> Result<()> {
+    let (x1, y1, x2, y2) = parse_drag(spec)?;
+    let modifiers = parse_click_modifiers(modifiers)?;
+    let mut p1 = POINT { x: x1, y: y1 };
+    unsafe { ClientToScreen(hwnd, &mut p1) }.ok()?;
+    let mut p2 = POINT { x: x2, y: y2 };
+    unsafe { ClientToScreen(hwnd, &mut p2) }.ok()?;
+
+    unsafe {
+        let _ = SetCursorPos(p1.x, p1.y);
+    }
+    std::thread::sleep(Duration::from_millis(80));
+    for modifier in &modifiers {
+        send(&[key_input(*modifier, false)])?;
+        std::thread::sleep(Duration::from_millis(MODIFIER_HOLD_MS));
+    }
+    std::thread::sleep(Duration::from_millis(STEP_MS));
+
+    send(&[mouse_input(p1.x, p1.y, MOUSEEVENTF_LEFTDOWN)])?;
+    std::thread::sleep(Duration::from_millis(STEP_MS));
+    for step in 1..=10 {
+        let x = p1.x + (p2.x - p1.x) * step / 10;
+        let y = p1.y + (p2.y - p1.y) * step / 10;
+        unsafe {
+            let _ = SetCursorPos(x, y);
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    send(&[mouse_input(p2.x, p2.y, MOUSEEVENTF_LEFTUP)])?;
+    std::thread::sleep(Duration::from_millis(STEP_MS));
+
+    for modifier in modifiers.iter().rev() {
+        send(&[key_input(*modifier, true)])?;
+        std::thread::sleep(Duration::from_millis(STEP_MS));
+    }
+    Ok(())
+}
+
 pub fn click_at(hwnd: HWND, x: i32, y: i32, modifiers: &str) -> Result<()> {
     let modifiers = parse_click_modifiers(modifiers)?;
     for modifier in &modifiers {

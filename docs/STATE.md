@@ -30,32 +30,40 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
 - Git：`app/src/git.rs` status/diff/commit；**提交模态真正可用**（字符/空格/退格/Enter/Esc）；
   状态栏 `⎇ 分支 ±N`；非仓库时直接提示、不打开模态。
 - 多光标：**打字/空格/IME 都走 `insert_text_multi`**（所有光标同时插入、一步撤销）；
-  **Alt+点击**在点击处加光标（不移动主光标）。
+  **Alt+点击**加光标、**Alt+拖拽**按列矩形选区（`column_block_select`，3 行一次替换）。
+- 保存点 `*`：`saved_text` / `TabState.saved` + 事件后 `refresh_modified_state()`；
+  撤销回保存点标题自动去掉 `*`；恢复副本/合并结果没有保存点，`*` 保留。
+- 查找：防抖到期由 `about_to_wait` 自动唤醒重绘（`find` 用例**不再点击**）；
+  `STATE.find` 暴露 total/current/pending。
+- 与磁盘比较：Git 仓库优先 `git diff`（patch 着色进底部面板），否则文本 diff。
+- 像素断言：e2e 支持 `--region x,y,w,h` + `--region-max/min-ink`；
+  `foldclick` 用 ink=0.0000（折叠后空白）/ 0.0306（展开后有字）证明折叠的像素效果。
 - 修复：多光标时 `renderer.rs` 主光标准星 `cur - line.start_char` 下溢 panic；
   E2E 的 `click_at` 以前不移动鼠标（点不到目标），改为 `SetCursorPos` + 按下/抬起。
 - P0-02 决策：保留顶点裁剪（不引入 GPU scissor），语义由 `clip_rect_width()` 单测锁住，
   理由见 `docs/e2e/README.md`「P0-02 裁剪决策」。
-- E2E：**12/12 PASS（退出码 0，约 3m10s，2026-12-05 02:43–02:46）**：
-  startup/menu/settings/find/terminal/panel + folding（行号 1→5）+ git（%TEMP% 临时仓库提交）
-  + multicursor（两行同改 + 一步撤销）+ settingskeys（模态吞键 + 键盘切格式化保存）
-  + altclick（Alt+点击 → `cursors=[0,2]`，两行同改）+ foldclick（点行号槽 → 行号 1..6，再点 1..8）；
-  截图与 `*.app.log` 在 `docs/e2e/`。
-- 崩溃恢复 E2E：`recovery.ps1` **3/3 PASS（2026-12-05 02:21，退出码 0）**——
-  自动备份（`.bak` 68 B + meta 1 个）/ 恢复回调（标题含「恢复副本」）/ 清空备份（4→0）。
-- 测试：**199 passed**（+2：设置导航 `setting_step`、折叠标记范围），22 套件，0 failed，0 warning；
-  `tools/e2e` CLI 3 passed。
+- E2E：**14/14 PASS（退出码 0，一次通过，2026-12-05 03:41–03:44）**：
+  startup/menu/settings/find/terminal/panel + folding + git（模态分两步）+ multicursor
+  + settingskeys + altclick + foldclick（含像素断言）+ gitdiff（git diff 面板）
+  + altdrag（3 行矩形选区 + 三行同改）；截图与 `*.app.log` 在 `docs/e2e/`。
+- 崩溃恢复 E2E：`recovery.ps1` **3/3 PASS（2026-12-05 03:40，退出码 0）**——
+  自动备份（`.bak` 68 B + meta 1 个）/ 恢复副本（标题带 `*`）/ 清空备份（4→0）。
+- 测试：**201 passed**（+2：列块选择正常/反向夹紧），22 套件，0 failed，0 warning；
+  `tools/e2e-core` 10、`tools/e2e` CLI 3。
 
 ## 下一步（按顺序，别扩展）
 
-1. `folding` 用例只断言了 `STATE.gutter`；如要做像素级断言，先给 e2e 增加
-   "指定矩形内非背景色比例"检查（否则 P0-02 的 GPU scissor 永远无法自动验收）。
-2. Alt+点击的**选区广播**（Alt+拖拽按列选）还没有 E2E：补 `--click-modifiers ALT` 的
-   按下-拖动-抬起序列，断言 `extra_selections`。
-3. 已知缺陷（未修，先登记）：撤销到保存点时 `is_modified` 不回退（标题仍带 `*`）；
-   查找防抖到期后不主动 `request_redraw()`（`find` 用例仍需点一下正文）。
-4. `git::diff` 还没接到 UI（「与磁盘比较」走的是 fileio 文本比较）；接上后补逐块对比截图。
-5. 改了备份/恢复（`backup.rs`、`gui.rs` 的 poll_backup）后重跑 `recovery.ps1`；
-   改了窗口/按键路径则重跑 `cases.ps1`（12 条）。
+1. **P0-02 真正 scissor**：现在有了 `--region-max-ink` 判据，可以做了——
+   在两个 draw call 之间切 `set_scissor_rect`，用 `region ink` 断言右侧面板/正文边界，
+   失败就回退到顶点裁剪。
+2. 调试器 / Notebook / WASM / SSH 仍是占位 crate（14/12/12/36 行）：挑一个做垂直切片
+   （建议 DAP：attach 一个 Python 进程 + 断点面板）。
+3. `mynova-lsp` / `mynova-terminal` 两个占位 crate 与 app 里的真实实现并存：
+   把 `app/src/lsp.rs`、`pty.rs`+`ansi.rs` 迁到 crate 层，保持测试全绿。
+4. 已知简化：12 IME 预编辑只显示在状态栏；23 不恢复窗口位置；19 搜索无索引
+   （大文件全文扫描 + 防抖）。
+5. 侧栏/菜单还没 E2E 的画面：逐块对比、三路合并、方案面板；补截图用例即可。
+6. 改了备份/恢复后重跑 `recovery.ps1`；改了窗口/按键/鼠标路径重跑 `cases.ps1`（14 条）。
 
 ## 已知坑
 
@@ -66,6 +74,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
 - 原生命令（git 等）的 stderr 在 `$ErrorActionPreference='Stop'` 下会变成终止性错误，
   脚本里用 `2>$null`，别用 `2>&1`。
 - 多光标时 `cursor_here` 由额外光标置真，画主光标准星前必须用 `caret_col()` 判边界。
+- `add_tab(editor, true)`（恢复副本/三路合并）必须让 `saved_text=None`：
+  这类标签还没有保存点，否则 `*` 会被 `refresh_modified_state()` 误清掉。
+- E2E 的 `--click/--drag/--region` 都是**客户区坐标**；`--region` 在 e2e 内部用
+  `client_offset_in_window()` 换算到全窗截图（别再手工加标题栏高度）。
+- 查找防抖不需要点正文：`about_to_wait` 的 `find_pending()` → `WaitUntil` 会自己唤醒。
 - 行号槽宽度只有 `Renderer::gutter_width()` 一个公式；改它要同步
   `text_origin_x`/`caret_point`/`build_vertices`（三处都调它，别再抄常数）。
 - E2E 必须隔离 `MYNOVA_BACKUP_DIR`（`cases.ps1` 已指到 %TEMP%）：用户真实备份会弹

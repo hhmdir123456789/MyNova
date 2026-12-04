@@ -17,7 +17,7 @@
 | wgpu 绘制窗口与文字 | ✅ | 截图；每帧生成顶点 |
 | 行号栏、光标准星、选区高亮、当前行高亮、状态栏 | ✅ | `docs/editor-dark.png`、`docs/editor-selection.png` |
 | Python 语法高亮（关键字/字符串/注释/数字/内置/装饰器） | ✅ 行级 | `docs/editor-syntax.png`；`syntax.rs` 11 个测试 |
-| 查找栏（输入即搜、全部命中高亮、Enter/Shift+Enter 跳转） | ✅ | `docs/editor-find.png`、`docs/editor-find-next.png` |
+| 查找栏（输入即搜、全部命中高亮、Enter/Shift+Enter 跳转；大文件防抖到期自动重绘） | ✅ | `docs/e2e/find.png`（E2E 全程无点击，`STATE.find.total=41`） |
 | 编码/换行保留（UTF-8/BOM/UTF-16/GBK，LF/CRLF） | ✅ | `fileio` 单测 + GBK 落盘字节一致 |
 | 原子保存 + 外部修改拒绝 + 大文件/二进制拦截 | ✅ | `fileio` 单测 |
 | 关闭未保存提示（保存并退出/不保存/取消） | ✅ | `docs/editor-close-prompt.png` |
@@ -48,14 +48,15 @@
 | **真实 pyright 联调**（诊断/定义/补全） | ✅ | `docs/editor-pyright.png`、`docs/editor-pyright-def.png` |
 | 光标移动 / Shift 选择 | ✅ | 方向键、Home/End、PageUp/PageDown |
 | 撤销 / 重做 | ✅ | 区间 diff：键入 → Ctrl+Z → 保存后文件还原；单测覆盖插入/删除/选区/整行/全文替换 |
-| 替换 | ✅ 核心层 | 测试覆盖；UI 尚未接入 |
+| 替换 | ✅ | Ctrl+H 替换栏（Tab 切字段、Enter 单次、Ctrl+Enter 全部）；`docs/editor-replace.png` |
+| **与磁盘比较 / git diff**（Git 仓库里显示 `git diff` patch，非仓库退回文本 diff） | ✅ | `docs/e2e/gitdiff.png` |
 | Tab 缩进 / 回车保持缩进 | ✅ | 手动验证 + 截图 |
 | 长文件滚动 | ✅ | `docs/editor-long.png`（120 行文件滚到第 51–76 行） |
 | 中文 IME 上屏 | ✅ 基本 | 接 `Ime::Commit`；不画预编辑串 |
 | **代码折叠**（行号槽 `-`/`+` 标记、点击折叠，Python 缩进块；菜单/命令同款） | ✅ | `docs/e2e/folding.png`（行号 1→5）、`docs/e2e/foldclick.png` |
 | **设置模态键盘**（↑↓/Tab 选择、Enter/Space 执行、Esc 关闭，模态期间按键不进正文） | ✅ | `docs/e2e/settingskeys-*.png` |
 | **Git 提交**（命令面板「Git 提交」→ 模态输入信息 → 状态栏 `⎇ 分支 ±N` 刷新） | ✅ | `docs/e2e/git.png`；E2E 在 `%TEMP%` 临时仓库里提交并断言 `git log` |
-| **多光标输入 / 一步撤销**（「添加光标向下」或 **Alt+点击** 加光标，所有光标同时插入，Ctrl+Z 一次还原） | ✅ | `docs/e2e/multicursor-typed.png`、`docs/e2e/altclick-typed.png` |
+| **多光标输入 / 一步撤销**（「添加光标向下」、**Alt+点击** 或 **Alt+拖拽列选**；所有光标同时插入，Ctrl+Z 一次还原） | ✅ | `docs/e2e/multicursor-typed.png`、`docs/e2e/altclick-typed.png`、`docs/e2e/altdrag-typed.png` |
 | LSP / DAP / 终端 / Notebook / SSH / WASM | ❌ 仅占位 | 对应 crate 是 3–6 行类型骨架 |
 
 ## 快速开始
@@ -66,7 +67,7 @@
 cargo build --release --bin mynova-app
 cargo run --release --bin mynova-app -- README.md
 cargo run --release --bin mynova-app -- path/to/project   # 打开文件夹
-cargo test --workspace        # 199 passed（2026-12-05）
+cargo test --workspace        # 201 passed（2026-12-05）
 ```
 
 字体：优先用系统 `simhei.ttf` / `msyh.ttc` / `consola.ttf`；都不存在时启动会报错退出。
@@ -122,7 +123,7 @@ powershell -ExecutionPolicy Bypass -File scripts\import-wsl-alpine.ps1
 
 ## 端到端验证记录（2026-12-04）
 
-- `cargo test --workspace` → **199 passed, 0 failed**（2026-12-05），0 warning
+- `cargo test --workspace` → **201 passed, 0 failed**（2026-12-05），0 warning
 - 启动窗口后键入 `abc`，Ctrl+S → 磁盘文件出现 `abc`
 - 键入 `abc`，Ctrl+Z，Ctrl+S → 磁盘文件回到原文，没有 `abc`
 - 打开 120 行文件，连按 3 次 PageDown → 窗口显示 `LINE 051`–`LINE 076`
@@ -295,7 +296,7 @@ crates/
 
 - ✅ 有专项测试或截图：10（符号 fallback 截图）、14（`MYNOVA_PTY_TEST=1` 集成测试，cmd `mode con` 读到 12×90）、15（宽字符选区单测）、19（选项/正则/防抖单测）、21（外部修改 + 冲突框截图）、22（缩进/注释/跳行/括号单测）、23（session 往返单测）、24（命令面板截图）。
 - ⚠️ **实现但未专项验证**（诚实降级，不阻塞发布）：9 DPI 跨屏、11 AltGr 国际键盘、13 点击切换终端焦点、16 终端 Ctrl+V、17 PTY 回收时序、18 LSP 崩溃自动重启。这些只有代码路径与整体编译/测试通过，没有对应场景的 E2E。
-- 已知简化：10 atlas 满时全清重建（未压测）；12 预编辑只显示在状态栏；19 无索引（全文扫描 + 防抖）；23 不恢复窗口位置；24 无顶部菜单。
+- 已知简化：10 atlas 满时全清重建（未压测）；12 预编辑只显示在状态栏；19 无索引（全文扫描 + 防抖）；23 不恢复窗口位置；24 顶部菜单已实现（常用项）。
 ## 性能基线（criterion，2026-12-04）
 
 命令：cargo bench -p mynova-core --bench editor_bench -- --sample-size 10 --warm-up-time 0.2 --measurement-time 1
@@ -344,4 +345,4 @@ target\debug\mynova-mcp.exe
 - 菜单项右侧显示快捷键；禁用项灰显，点击/悬停显示原因。
 - 多光标：状态栏显示 N 光标；Esc 清除额外光标；Tab/Shift+Tab、Enter、粘贴均支持全部光标（一步撤销）。
 - 新增 重新加载文件（别名 eload file）：按磁盘重读，保留编码/换行，可撤销。
-- 测试基线：199 passed，0 warnings（2026-12-05）。
+- 测试基线：201 passed，0 warnings（2026-12-05）。

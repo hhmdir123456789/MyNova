@@ -147,12 +147,15 @@ impl ApplicationHandler for MyApp {
                     app.ensure_cursor_visible();
                     app.request_redraw();
                 }
+                app.refresh_modified_state();
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state == ElementState::Pressed && app.handle_key_event(event) {
                     app.ensure_cursor_visible();
                     app.request_redraw();
                 }
+                // 编辑/撤销后按"保存时的文本"重算 `*`。
+                app.refresh_modified_state();
                 if app.take_exit_request() {
                     event_loop.exit();
                 }
@@ -180,6 +183,8 @@ impl ApplicationHandler for MyApp {
                     }
                     _ => {}
                 }
+                // 菜单/右键菜单里的剪切、粘贴也走鼠标路径。
+                app.refresh_modified_state();
                 if app.take_exit_request() {
                     event_loop.exit();
                 }

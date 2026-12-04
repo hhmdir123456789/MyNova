@@ -273,6 +273,50 @@ impl Editor {
         self.push_extra_cursor(self.rope.line_start_of(line) + col)
     }
 
+    /// Alt+拖拽的矩形选区：锚点 `(anchor_line, anchor_col)` 到
+    /// `(target_line, target_col)`（均为 0-based，列按字符计，越界夹到行尾）。
+    ///
+    /// 主光标落在锚点行，其余每行一个额外光标 + 选区；整块替换/删除走
+    /// `apply_multi_ranges`，因此是**一步撤销**。
+    pub fn column_block_select(
+        &mut self,
+        anchor_line: usize,
+        anchor_col: usize,
+        target_line: usize,
+        target_col: usize,
+    ) {
+        let total = self.rope.line_count();
+        if total == 0 {
+            return;
+        }
+        let anchor_line = anchor_line.min(total - 1);
+        let target_line = target_line.min(total - 1);
+        let top = anchor_line.min(target_line);
+        let bottom = anchor_line.max(target_line);
+
+        let anchor_start = self.rope.line_start_of(anchor_line);
+        let anchor_len = self.rope.line_end_of(anchor_line) - anchor_start;
+        let a = anchor_col.min(anchor_len);
+        let t = target_col.min(anchor_len);
+        self.cursor = self.cursor_from_pos(anchor_start + t);
+        self.selection.start = anchor_start + a;
+        self.selection.end = anchor_start + t;
+
+        self.clear_extra_cursors();
+        for line in top..=bottom {
+            if line == anchor_line {
+                continue;
+            }
+            let start = self.rope.line_start_of(line);
+            let len = self.rope.line_end_of(line) - start;
+            let a = start + anchor_col.min(len);
+            let t = start + target_col.min(len);
+            self.extra_cursors.push(self.cursor_from_pos(t));
+            self.extra_anchors.push(if a != t { Some(a) } else { None });
+        }
+        self.refresh_all_cursors();
+    }
+
     fn refresh_all_cursors(&mut self) {
         self.update_line_col();
         for cursor in &mut self.extra_cursors {

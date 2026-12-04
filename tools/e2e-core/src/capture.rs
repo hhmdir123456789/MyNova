@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::Path;
 
 use image::RgbaImage;
@@ -91,6 +92,45 @@ pub fn capture_rgba(hwnd: HWND, mode: &str) -> Result<RgbaImage> {
     }
     RgbaImage::from_raw(w as u32, h as u32, rgba)
         .ok_or_else(|| E2eError::CaptureFailed("像素缓冲区无效".into()))
+}
+
+/// 客户区左上角相对窗口左上角的偏移（全窗截图 ↔ 客户区坐标换算）。
+pub fn client_offset_in_window(hwnd: HWND) -> Result<(i32, i32)> {
+    unsafe {
+        let mut rect = RECT::default();
+        GetWindowRect(hwnd, &mut rect)?;
+        let mut origin = POINT { x: 0, y: 0 };
+        ClientToScreen(hwnd, &mut origin).ok()?;
+        Ok((origin.x - rect.left, origin.y - rect.top))
+    }
+}
+
+/// 区域"墨迹比例"：区域内与最常见颜色（背景）不同的像素占比。
+///
+/// 用途：判断某个矩形里"有没有画出文字/内容"。空白背景 ≈ 0，
+/// 有字形的行通常 > 1%。返回 None 表示区域为空或越界。
+pub fn region_ink_ratio(img: &RgbaImage, x: u32, y: u32, w: u32, h: u32) -> Option<f64> {
+    let (img_w, img_h) = img.dimensions();
+    if w == 0 || h == 0 || x >= img_w || y >= img_h {
+        return None;
+    }
+    let x1 = (x.saturating_add(w)).min(img_w);
+    let y1 = (y.saturating_add(h)).min(img_h);
+    let mut counts: HashMap<[u8; 3], u64> = HashMap::new();
+    for py in y..y1 {
+        for px in x..x1 {
+            let pixel = img.get_pixel(px, py);
+            *counts
+                .entry([pixel[0], pixel[1], pixel[2]])
+                .or_insert(0) += 1;
+        }
+    }
+    let total: u64 = counts.values().sum();
+    if total == 0 {
+        return None;
+    }
+    let dominant = counts.values().copied().max().unwrap_or(0);
+    Some(1.0 - dominant as f64 / total as f64)
 }
 
 /// 截取窗口并保存为图片（按扩展名选格式）。

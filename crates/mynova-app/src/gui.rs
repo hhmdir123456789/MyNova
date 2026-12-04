@@ -42,6 +42,8 @@ pub struct TabState {
     pub path: Option<std::path::PathBuf>,
     pub editor: Option<Editor>,
     pub modified: bool,
+    /// 该标签"上次保存/打开时"的文本快照，用于把 `*` 精确回退到保存点。
+    pub saved: Option<String>,
 }
 
 pub struct Sidebar {
@@ -191,6 +193,8 @@ pub struct GuiApp {
     pub editor: Editor,
     pub theme: Theme,
     pub is_modified: bool,
+    /// 当前编辑器"上次保存/打开时"的文本；用于撤销回保存点时清掉 `*`。
+    pub saved_text: Option<String>,
     pub status_message: String,
     pub status_timer: u32,
     pub clipboard: String,
@@ -207,6 +211,8 @@ pub struct GuiApp {
     pub mouse_anchor: Option<usize>,
     pub mouse_dragging: bool,
     pub drag_anchor_col: usize,
+    /// Alt+拖拽的锚点 `(line, col)`；鼠标移动时按矩形选区广播到各行。
+    pub alt_drag: Option<(usize, usize)>,
     pub scroll_x: f32,
     pub context_menu: Option<ContextMenuState>,
     pub last_click: Option<(std::time::Instant, f32, f32)>,
@@ -305,6 +311,7 @@ impl GuiApp {
             editor: Editor::new(),
             theme: Theme::default(),
             is_modified: false,
+            saved_text: Some(String::new()),
             status_message: String::from("欢迎使用 MyNova 编辑器"),
             status_timer: 0,
             clipboard: String::new(),
@@ -314,6 +321,7 @@ impl GuiApp {
                 path: None,
                 editor: None,
                 modified: false,
+                saved: Some(String::new()),
             }],
             active: 0,
             cursor_pos: (0.0, 0.0),
@@ -326,6 +334,7 @@ impl GuiApp {
             mouse_anchor: None,
             mouse_dragging: false,
             drag_anchor_col: 0,
+            alt_drag: None,
             scroll_x: 0.0,
             context_menu: None,
             last_click: None,
@@ -475,6 +484,7 @@ impl GuiApp {
         };
         self.editor.set_text(&disk);
         self.is_modified = false;
+        self.saved_text = Some(self.editor.rope.to_string());
         self.diff_lines = None;
         self.panel.visible = false;
         self.update_title();
@@ -1000,6 +1010,7 @@ impl GuiApp {
                 self.editor.replace_all_undoable(&loaded.text);
                 self.editor.disk_modified = loaded.modified;
                 self.is_modified = false;
+                self.saved_text = Some(self.editor.rope.to_string());
                 self.update_title();
                 self.show_status("已从磁盘重新加载");
             }
@@ -1356,59 +1367,128 @@ impl GuiApp {
                 self.window.request_redraw();
             }
             "关于 MyNova" => self.show_status("MyNova 0.6.0 · Rust 单文件编辑器原型"),
-            "与磁盘比较" => {
-                if let Some(path) = self.editor.file_path.clone() {
-                    match std::fs::read_to_string(&path) {
-                        Ok(disk) => {
-                            let lines = mynova_core::diff_lines(&disk, self.editor.rope.as_str());
-                            let added = lines.iter().filter(|line| line.kind == mynova_core::DiffKind::Insert).count();
-                            let removed = lines.iter().filter(|line| line.kind == mynova_core::DiffKind::Delete).count();
-                            let equal = lines.iter().filter(|line| line.kind == mynova_core::DiffKind::Equal).count();
-                            self.diff_lines = Some(
-                                lines
-                                    .iter()
-                                    .map(|line| {
-                                        let (prefix, color) = match line.kind {
-                                            mynova_core::DiffKind::Insert => ("+ ", [90, 200, 120]),
-                                            mynova_core::DiffKind::Delete => ("- ", [220, 100, 100]),
-                                            mynova_core::DiffKind::Equal => ("  ", self.theme.fg),
-                                        };
-                                        PanelLine {
-                                            text: format!("{prefix}{}", line.text),
-                                            color,
-                                        }
-                                    })
-                                    .collect(),
-                            );
-                            self.diff_disk = Some(disk);
-                            self.panel.visible = true;
-                            self.show_schemes = false;
-                            self.lsp.show_diagnostics = false;
-                            self.terminal.active = false;
-                            if let Some(root) = self.sidebar.root.clone() {
-                                let scheme_id = self
-                                    .schemes
-                                    .get(self.scheme_selected)
-                                    .map(|scheme| scheme.id.clone())
-                                    .unwrap_or_default();
-                                let mut record = crate::run::RunRecord::new(
-                                    format!("run-{}", crate::scheme::unix_now()),
-                                    scheme_id,
-                                );
-                                record.output = format!("+{added} -{removed}");
-                                let _ = crate::run::save(&root, &record);
-                            }
-                            self.show_status(&format!("与磁盘比较：+{added} -{removed}（相同 {equal} 行）"));
-                        }
-                        Err(err) => self.show_status(&format!("读取磁盘失败: {err}")),
-                    }
-                } else {
-                    self.show_status("当前文件还没有路径");
-                }
-            }
+            "与磁盘比较" => self.compare_with_disk(),
             _ => {}
         }
         self.palette = None;
+        self.window.request_redraw();
+    }
+
+    /// 「与磁盘比较」：Git 仓库里优先用 `git diff`（patch 视角，和 `git status`
+    /// 一致）；非仓库/未跟踪文件退回内存文本比较。
+    fn compare_with_disk(&mut self) {
+        let Some(path) = self.editor.file_path.clone() else {
+            self.show_status("当前文件还没有路径");
+            return;
+        };
+        if let Some(root) = path.parent() {
+            if crate::git::is_repo(root) {
+                match crate::git::diff(root, &path) {
+                    Ok(patch) if !patch.trim().is_empty() => {
+                        let lines: Vec<PanelLine> = patch
+                            .lines()
+                            .map(|line| {
+                                let color = if line.starts_with("+++") || line.starts_with("---") {
+                                    [110, 110, 110]
+                                } else if line.starts_with('+') {
+                                    [90, 200, 120]
+                                } else if line.starts_with('-') {
+                                    [220, 100, 100]
+                                } else if line.starts_with("@@") {
+                                    [120, 170, 230]
+                                } else {
+                                    self.theme.fg
+                                };
+                                PanelLine {
+                                    text: line.to_string(),
+                                    color,
+                                }
+                            })
+                            .collect();
+                        let added = patch
+                            .lines()
+                            .filter(|line| line.starts_with('+') && !line.starts_with("+++"))
+                            .count();
+                        let removed = patch
+                            .lines()
+                            .filter(|line| line.starts_with('-') && !line.starts_with("---"))
+                            .count();
+                        self.open_diff_panel(
+                            lines,
+                            added,
+                            removed,
+                            format!("git diff：+{added} -{removed}"),
+                        );
+                        return;
+                    }
+                    Ok(_) => {
+                        // 工作区无改动（或者文件未跟踪）：继续走文本比较，
+                        // 这样"未保存的编辑 vs 磁盘"仍能看见差异。
+                    }
+                    Err(err) => {
+                        self.show_status(&format!("git diff 失败，改用文本比较：{err}"));
+                    }
+                }
+            }
+        }
+        let Ok(disk) = std::fs::read_to_string(&path) else {
+            self.show_status("读取磁盘失败");
+            return;
+        };
+        let lines = mynova_core::diff_lines(&disk, self.editor.rope.as_str());
+        let added = lines.iter().filter(|line| line.kind == mynova_core::DiffKind::Insert).count();
+        let removed = lines.iter().filter(|line| line.kind == mynova_core::DiffKind::Delete).count();
+        let equal = lines.iter().filter(|line| line.kind == mynova_core::DiffKind::Equal).count();
+        let panel_lines: Vec<PanelLine> = lines
+            .iter()
+            .map(|line| {
+                let (prefix, color) = match line.kind {
+                    mynova_core::DiffKind::Insert => ("+ ", [90, 200, 120]),
+                    mynova_core::DiffKind::Delete => ("- ", [220, 100, 100]),
+                    mynova_core::DiffKind::Equal => ("  ", self.theme.fg),
+                };
+                PanelLine {
+                    text: format!("{prefix}{}", line.text),
+                    color,
+                }
+            })
+            .collect();
+        self.diff_disk = Some(disk);
+        self.open_diff_panel(
+            panel_lines,
+            added,
+            removed,
+            format!("与磁盘比较：+{added} -{removed}（相同 {equal} 行）"),
+        );
+    }
+
+    /// 把比较结果放进底部面板，并记一条与方案关联的运行记录。
+    fn open_diff_panel(
+        &mut self,
+        lines: Vec<PanelLine>,
+        added: usize,
+        removed: usize,
+        status: String,
+    ) {
+        self.diff_lines = Some(lines);
+        self.panel.visible = true;
+        self.show_schemes = false;
+        self.show_outline = false;
+        self.show_conflicts = false;
+        self.lsp.show_diagnostics = false;
+        self.terminal.active = false;
+        if let Some(root) = self.sidebar.root.clone() {
+            let scheme_id = self
+                .schemes
+                .get(self.scheme_selected)
+                .map(|scheme| scheme.id.clone())
+                .unwrap_or_default();
+            let mut record =
+                crate::run::RunRecord::new(format!("run-{}", crate::scheme::unix_now()), scheme_id);
+            record.output = format!("+{added} -{removed}");
+            let _ = crate::run::save(&root, &record);
+        }
+        self.show_status(&status);
         self.window.request_redraw();
     }
 
@@ -1497,23 +1577,34 @@ impl GuiApp {
     }
 
     fn stash_active(&mut self) {
+        let saved = self.saved_text.clone();
         let slot = &mut self.tabs[self.active];
         slot.name = self.editor.file_name.clone();
         slot.path = self.editor.file_path.clone();
         slot.modified = self.is_modified;
+        slot.saved = saved;
         slot.editor = Some(std::mem::replace(&mut self.editor, Editor::new()));
     }
 
     fn add_tab(&mut self, editor: Editor, modified: bool) {
         self.stash_active();
+        // 恢复副本/三路合并结果这类 `modified=true` 的新标签没有"保存点"，
+        // saved_text 保持 None，否则 `*` 会被误清掉（它们还没落盘）。
+        let saved = if modified {
+            None
+        } else {
+            Some(editor.rope.to_string())
+        };
         self.tabs.push(TabState {
             name: editor.file_name.clone(),
             path: editor.file_path.clone(),
             editor: None,
             modified,
+            saved: saved.clone(),
         });
         self.editor = editor;
         self.is_modified = modified;
+        self.saved_text = saved;
         self.active = self.tabs.len() - 1;
         self.update_title();
         self.window.request_redraw();
@@ -1529,6 +1620,7 @@ impl GuiApp {
         };
         self.editor = editor;
         self.is_modified = self.tabs[index].modified;
+        self.saved_text = self.tabs[index].saved.clone();
         self.active = index;
         self.scroll_x = 0.0;
         self.update_title();
@@ -1553,8 +1645,10 @@ impl GuiApp {
                 path: None,
                 editor: None,
                 modified: false,
+                saved: Some(String::new()),
             }];
             self.active = 0;
+            self.saved_text = Some(String::new());
             self.update_title();
             self.window.request_redraw();
             return;
@@ -1883,11 +1977,18 @@ impl GuiApp {
         }
 
         // Alt+点击：在点击处加一个额外光标，不移动主光标（与 VSCode 一致）。
+        // 按住继续拖动时，`alt_drag` 让每一行都得到同一个矩形选区。
         if self.modifiers.alt_key() && !self.modifiers.control_key() {
             if let Some(pos) = self.editor_hit(x, y) {
                 self.terminal.focused = false;
                 self.completion = None;
                 self.context_menu = None;
+                let line = self.editor.rope.line_at_pos(pos);
+                let col = self.editor.rope.col_at_pos(pos);
+                self.alt_drag = Some((line, col));
+                self.mouse_anchor = Some(pos);
+                self.mouse_dragging = true;
+                self.drag_anchor_col = col;
                 if self.editor.add_extra_cursor_at(pos) {
                     self.show_status("已添加光标");
                 }
@@ -1898,6 +1999,7 @@ impl GuiApp {
 
         // 编辑区：单击定位 / 双击选词 / 三击选行
         if let Some(pos) = self.editor_hit(x, y) {
+            self.alt_drag = None;
             self.terminal.focused = false;
             self.completion = None;
             self.context_menu = None;
@@ -2033,6 +2135,7 @@ impl GuiApp {
     pub fn on_mouse_up(&mut self) {
         self.mouse_dragging = false;
         self.mouse_anchor = None;
+        self.alt_drag = None;
         self.sidebar_drag = false;
         self.h_scroll_drag = None;
         self.terminal.dragging = false;
@@ -2091,6 +2194,17 @@ impl GuiApp {
         }
         if !self.mouse_dragging {
             return;
+        }
+        // Alt+拖拽：把矩形选区广播到锚点行与当前行之间的每一行。
+        if let Some((anchor_line, anchor_col)) = self.alt_drag {
+            if let Some(pos) = self.editor_hit(x, y) {
+                let line = self.editor.rope.line_at_pos(pos);
+                let col = self.editor.rope.col_at_pos(pos);
+                self.editor
+                    .column_block_select(anchor_line, anchor_col, line, col);
+                self.window.request_redraw();
+                return;
+            }
         }
         let Some(anchor) = self.mouse_anchor else {
             return;
@@ -2363,6 +2477,7 @@ impl GuiApp {
                     Ok(mtime) => {
                         self.editor.disk_modified = Some(mtime);
                         self.is_modified = false;
+                        self.saved_text = Some(self.editor.rope.to_string());
                         self.update_title();
                         self.show_status("已覆盖外部修改");
                     }
@@ -2378,6 +2493,7 @@ impl GuiApp {
                         self.editor.line_ending = loaded.line_ending;
                         self.editor.disk_modified = loaded.modified;
                         self.is_modified = false;
+                        self.saved_text = Some(self.editor.rope.to_string());
                         self.update_title();
                         self.show_status("已从磁盘重载");
                     }
@@ -2820,6 +2936,23 @@ impl GuiApp {
         self.window.set_title(&title);
     }
 
+    /// 按"上次保存/打开时的文本"重算 `*`：撤销回到保存点时标题自动去掉 `*`。
+    ///
+    /// 只在事件处理后被主循环调用（不是每帧），先比长度再比内容，避免逐键扫全文。
+    pub fn refresh_modified_state(&mut self) {
+        let modified = {
+            let Some(saved) = &self.saved_text else {
+                return;
+            };
+            let text = self.editor.rope.as_str();
+            text.len() != saved.len() || text != saved.as_str()
+        };
+        if modified != self.is_modified {
+            self.is_modified = modified;
+            self.update_title();
+        }
+    }
+
     // ── 文件 ────────────────────────────────────────────────────
 
     pub fn open_file(&mut self) -> Result<()> {
@@ -2871,9 +3004,11 @@ impl GuiApp {
             // 复用空白标签，避免开第一个文件时留下一个空的"未命名"
             self.editor = editor;
             self.is_modified = false;
+            self.saved_text = Some(self.editor.rope.to_string());
             self.tabs[0].name = file_name;
             self.tabs[0].path = Some(path.clone());
             self.tabs[0].modified = false;
+            self.tabs[0].saved = self.saved_text.clone();
             self.tabs[0].editor = None;
             self.active = 0;
             self.update_title();
@@ -2926,6 +3061,7 @@ impl GuiApp {
         };
         self.editor.disk_modified = Some(mtime);
         self.is_modified = false;
+        self.saved_text = Some(self.editor.rope.to_string());
         self.update_title();
         self.show_status("已保存");
         Ok(())
@@ -2947,6 +3083,7 @@ impl GuiApp {
                 .map(|f| f.to_string_lossy().to_string())
                 .unwrap_or_else(|| "未命名".to_string());
             self.is_modified = false;
+            self.saved_text = Some(self.editor.rope.to_string());
             self.update_title();
             self.show_status("已保存");
         }
@@ -6477,11 +6614,37 @@ impl GuiApp {
                     "selected": self.settings_selected,
                     "format_on_save": self.format_on_save,
                 },
+                "extra_selections": self.editor.extra_selections().len(),
                 "layout": {
                     "top": TOP_BAR_HEIGHT,
                     "pad_top": 8.0,
                     "line_h": self.renderer.body_line_height(),
                     "fold": [fold_left, fold_right],
+                    "text_left": self.renderer.text_origin_x(
+                        self.visible_sidebar_width(),
+                        frame.total_lines,
+                    ) - self.scroll_x,
+                    "char_w": self.renderer.char_advance('a'),
+                },
+                "find": {
+                    "total": self.editor.find_results.len(),
+                    "current": self.editor.current_find_index,
+                    "pending": self.find_pending.is_some(),
+                },
+                "panel": {
+                    "visible": frame.panel.is_some(),
+                    "lines": frame
+                        .panel
+                        .as_ref()
+                        .map(|panel| {
+                            panel
+                                .lines
+                                .iter()
+                                .take(12)
+                                .map(|line| line.text.clone())
+                                .collect::<Vec<String>>()
+                        })
+                        .unwrap_or_default(),
                 },
                 "status": frame.status,
             });

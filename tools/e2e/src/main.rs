@@ -38,6 +38,26 @@ struct Cli {
     #[arg(long = "click-modifiers", default_value = "")]
     click_modifiers: String,
 
+    /// 鼠标拖拽（客户区坐标），"x1,y1,x2,y2"；用于 Alt+拖拽列选。
+    #[arg(long)]
+    drag: Option<String>,
+
+    /// 拖拽时按住的修饰键（逗号分隔：ALT/CTRL/SHIFT）
+    #[arg(long = "drag-modifiers", default_value = "")]
+    drag_modifiers: String,
+
+    /// 截图后检查客户区矩形 "x,y,w,h" 的"墨迹比例"（与区域内最常见颜色的差异占比）
+    #[arg(long)]
+    region: Option<String>,
+
+    /// 区域墨迹比例上限（判断"这一块是空白"）
+    #[arg(long = "region-max-ink")]
+    region_max_ink: Option<f64>,
+
+    /// 区域墨迹比例下限（判断"这一块有内容"）
+    #[arg(long = "region-min-ink")]
+    region_min_ink: Option<f64>,
+
     /// 把窗口移到屏幕内的指定矩形（物理像素），"x,y,w,h"，
     /// 例如 "0,0,1900,1000"。DPI 感知下用于避免右侧菜单栏被裁掉。
     #[arg(long = "window-rect")]
@@ -116,6 +136,24 @@ fn main() -> anyhow::Result<()> {
     // 坏修饰键要在找窗口之前就拒绝，否则错误信息会变成"找不到窗口"。
     e2e_core::validate_click_modifiers(&cli.click_modifiers)
         .context("--click-modifiers 无效")?;
+    e2e_core::validate_click_modifiers(&cli.drag_modifiers)
+        .context("--drag-modifiers 无效")?;
+    if let Some(spec) = &cli.drag {
+        e2e_core::parse_drag(spec).context("--drag 无效")?;
+    }
+    if let Some(spec) = &cli.region {
+        parse_rect(spec)?;
+    }
+    for (name, value) in [
+        ("--region-max-ink", cli.region_max_ink),
+        ("--region-min-ink", cli.region_min_ink),
+    ] {
+        if let Some(value) = value {
+            if !(0.0..=1.0).contains(&value) {
+                bail!("{name} 必须在 0..=1 之间，收到 {value}");
+            }
+        }
+    }
 
     let deadline = Instant::now() + Duration::from_millis(cli.wait_ms);
     let hwnd = loop {
@@ -152,6 +190,9 @@ fn main() -> anyhow::Result<()> {
         let (x, y) = e2e_core::parse_xy(click)?;
         e2e_core::click_at(hwnd, x, y, &cli.click_modifiers)?;
     }
+    if let Some(spec) = &cli.drag {
+        e2e_core::drag(hwnd, spec, &cli.drag_modifiers)?;
+    }
     if cli.post_keys_ms > 0 {
         std::thread::sleep(Duration::from_millis(cli.post_keys_ms));
     }
@@ -175,6 +216,27 @@ fn main() -> anyhow::Result<()> {
                 cli.min_nonwhite_ratio
             );
             if ratio >= cli.min_nonwhite_ratio {
+                if let Some(spec) = &cli.region {
+                    let (rx, ry, rw, rh) = parse_rect(spec)?;
+                    let (ox, oy) = e2e_core::client_offset_in_window(hwnd)?;
+                    let x = (rx + ox).max(0) as u32;
+                    let y = (ry + oy).max(0) as u32;
+                    let ink = e2e_core::region_ink_ratio(&img, x, y, rw as u32, rh as u32)
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("--region 区域越界: x={x} y={y} w={rw} h={rh}")
+                        })?;
+                    eprintln!("region ink={ink:.4} spec={spec}");
+                    if let Some(max) = cli.region_max_ink {
+                        if ink > max {
+                            bail!("区域墨迹 {ink:.4} > 上限 {max:.4}（{spec}）");
+                        }
+                    }
+                    if let Some(min) = cli.region_min_ink {
+                        if ink < min {
+                            bail!("区域墨迹 {ink:.4} < 下限 {min:.4}（{spec}）");
+                        }
+                    }
+                }
                 break;
             }
             if attempt >= cli.max_attempts {

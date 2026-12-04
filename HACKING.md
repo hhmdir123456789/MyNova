@@ -476,3 +476,38 @@ M1–M4 的交付项均已实现并有构建/测试/截图或磁盘证据。后�
   「恢复最近备份」，把按键吃掉（实测串到旧文件、标题变成 `* multi.py`）。
 - **test 计数**：`cargo test --workspace` 197 → **199**（+设置导航、+折叠标记范围），
   22 套件 / 0 warning；`tools/e2e` CLI 测试 2 → 3。
+
+### 3.26 保存点 `*` / 查找自动重绘 / git diff 面板 / 像素断言 / Alt+拖拽（2026-12-05）
+
+收口 STATE「下一步」里剩下的四项。
+
+- **撤销回保存点不再残留 `*`**：新增 `GuiApp.saved_text` 与 `TabState.saved`，
+  保存/打开/重载/接受磁盘版本/切标签时更新；主循环在键盘/IME/鼠标事件后调
+  `refresh_modified_state()`，先比长度再比内容（不逐帧扫全文）。
+  `add_tab(editor, modified=true)`（恢复副本、三路合并结果）**没有保存点**，
+  `saved` 保持 `None`，否则标题的 `*` 会被误清掉——这是本轮修出来的回归：
+  recovery 路径 2 的标题一度从 `* crash.py (恢复副本)` 变成没有 `*`。
+  E2E：`multicursor` 断言撤销后 `modified=false`。
+- **查找防抖其实会自己重绘**：`about_to_wait` 里已有 `find_pending()` →
+  `WaitUntil(160ms)` + `request_redraw()`，`poll_lsp` → `poll_find` 到点执行。
+  旧 README「点一下正文才会跑搜索」已过时。`find` 用例删掉 `--click`，
+  `STATE.find`（total/current/pending）断言 `total=41, pending=false`。
+- **`git::diff` 接 UI**：「与磁盘比较」在 Git 仓库里优先跑 `git diff`，把 patch
+  按 `+`/`-`/`@@`/文件头着色放进底部面板；非仓库/未跟踪文件退回内存文本比较。
+  面板与运行记录抽成 `open_diff_panel()`；新增 E2E `gitdiff`（%TEMP% 临时仓库：
+  已提交 base + 未提交改动，断言面板出现 `diff --git` 与 `+print('changed')`）。
+- **像素级区域断言**：`e2e` 新增 `--region "x,y,w,h"`（**客户区坐标**，内部用
+  `client_offset_in_window()` 换算到全窗截图坐标）+ `--region-max-ink` /
+  `--region-min-ink`。`region_ink_ratio()` = 区域内与最常见颜色不同的像素占比。
+  `foldclick` 用它证明折叠后第 7/8 行区域是空白（ink=0.0000），展开后同一区域
+  有文字（ink=0.0306）——这是 P0-02「没有像素判据」的补强。
+- **Alt+拖拽列选**：core 新增 `column_block_select(anchor_line, anchor_col,
+  target_line, target_col)`：主光标在锚点行、其余行各一个额外光标 + 选区，
+  整块编辑走 `apply_multi_ranges`（一步撤销）。GUI 的 `alt_drag` 在 Alt 按下后
+  随鼠标移动重建矩形；`e2e` 新增 `--drag "x1,y1,x2,y2"` + `--drag-modifiers`
+  （`SetCursorPos` 插值 10 步）。E2E `altdrag`：3 行光标 + 2 个额外选区，
+  输入 Z 后 `aZa/bZb/cZc`。core 两条单测覆盖正常/反向/列夹紧。
+- **`git` 用例拆两步**：打开模态和输入信息分成两个 e2e 调用；同一次调用里
+  "模态还没开就打字"会把字符打进正文（标题变 `*`，曾偶发一次）。
+- **test 计数**：`cargo test --workspace` **201 passed / 22 套件 / 0 warning**
+  （+列块选择 2 条）；`tools/e2e-core` 13（+3：区域墨迹/越界/拖拽解析）、`tools/e2e` CLI 3。

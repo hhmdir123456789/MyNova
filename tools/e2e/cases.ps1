@@ -260,6 +260,23 @@ function New-GitFixture {
     return $file
 }
 
+# Git diff 接 UI：同样的临时仓库，但**不提交**改动，让「与磁盘比较」走 git diff。
+function New-GitDiffFixture {
+    $dir = Join-Path $env:TEMP ("mynova-gitdiff-e2e-" + [System.IO.Path]::GetRandomFileName())
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    git -C $dir init -q 2>$null | Out-Null
+    git -C $dir config user.email 'e2e@example.com' 2>$null
+    git -C $dir config user.name 'e2e' 2>$null
+    git -C $dir config core.autocrlf false 2>$null
+    $file = Join-Path $dir 'diff_case.py'
+    [System.IO.File]::WriteAllText($file, "print('base')`n", [System.Text.UTF8Encoding]::new($false))
+    git -C $dir add -A 2>$null | Out-Null
+    git -C $dir commit -q -m 'base' 2>$null | Out-Null
+    [System.IO.File]::WriteAllText($file, "print('changed')`n", [System.Text.UTF8Encoding]::new($false))
+    $script:gitDiffRepo = $dir
+    return $file
+}
+
 function Assert-GitCase {
     param($Ctx)
     $repo = $script:gitRepo
@@ -306,13 +323,14 @@ function Assert-MulticursorCase {
     for ($i = $typedIndex + 1; $i -lt $states.Count; $i++) {
         $s = $states[$i]
         $lines = @($s.lines)
-        if ($lines.Count -ge 2 -and $lines[0] -eq 'aaa' -and $lines[1] -eq 'bbb') {
+        # 撤销回到保存点：标题的 `*` 也要一起消失（modified 必须变回 false）。
+        if ($lines.Count -ge 2 -and $lines[0] -eq 'aaa' -and $lines[1] -eq 'bbb' -and $s.modified -eq $false) {
             $undoneIndex = $i
             break
         }
     }
-    if ($undoneIndex -lt 0) { throw '一步撤销后没有回到 aaa/bbb' }
-    return "两行同改（STATE #$typedIndex），一步撤销（STATE #$undoneIndex）"
+    if ($undoneIndex -lt 0) { throw '一步撤销后没有回到 aaa/bbb（或 modified 没有清掉）' }
+    return "两行同改（STATE #$typedIndex），一步撤销且 modified 回 false（STATE #$undoneIndex）"
 }
 
 # 设置模态键盘：打开后按字母不能被正文吃掉；↓ 选择「格式化保存」并 Enter，
@@ -388,6 +406,74 @@ function Assert-FoldClickCase {
     }
     if ($openedAt -lt 0) { throw '再点一次标记后没有展开回 1..8' }
     return "点行号槽折叠（行号 1..6，STATE #$foldedAt），再点展开（行号 1..8，STATE #$openedAt）"
+}
+
+# 查找：不做任何点击，靠防抖到期后的自动重绘出结果（以前 find 用例需要点一下正文）。
+function Assert-FindCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    if ($states.Count -eq 0) { throw '没有收到 STATE 行（MYNOVA_DEBUG_STATE 没生效？）' }
+    $last = $states[-1]
+    if ([int]$last.find.total -lt 1) { throw "查找没有结果（total=$($last.find.total)）" }
+    if (@($last.find.pending)[0] -eq $true) { throw '查找防抖仍然 pending（没有自动重绘）' }
+    return "查找自动完成：total=$($last.find.total)，全程没有点击"
+}
+
+# Git diff 接 UI：临时仓库里有已提交的 base + 未提交改动，面板要显示 git diff 的 patch。
+function Assert-GitDiffCase {
+    param($Ctx)
+    $repo = $script:gitDiffRepo
+    if (-not $repo) { throw '临时仓库未创建' }
+    if (-not $repo.StartsWith($env:TEMP, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "拒绝在临时目录外断言 Git diff：$repo"
+    }
+    $diff = @(git -C $repo diff 2>$null)
+    if ($LASTEXITCODE -ne 0 -or @($diff | Where-Object { $_ -match '\S' }).Count -eq 0) {
+        throw "临时仓库没有 diff 输出：$($diff -join ' / ')"
+    }
+    $states = @($Ctx.States)
+    if ($states.Count -eq 0) { throw '没有收到 STATE 行' }
+    $shown = -1
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $panel = @($states[$i].panel)[0]
+        if (-not $panel.visible) { continue }
+        $lines = @($panel.lines)
+        $hasHeader = @($lines | Where-Object { $_ -match '^diff --git ' }).Count -gt 0
+        $hasPlus = @($lines | Where-Object { $_ -match "^\+\s*print\('changed'\)" }).Count -gt 0
+        if ($hasHeader -and $hasPlus) { $shown = $i; break }
+    }
+    if ($shown -lt 0) { throw '底部面板里没有 git diff 的 diff --git / +print(changed) 行' }
+    return "面板显示 git diff（STATE #$shown，$(($diff | Where-Object { $_ -match '^\+' } | Select-Object -First 1))）"
+}
+
+# Alt+拖拽：第 1 行第 1 列 → 第 3 行第 2 列的矩形选区（3 行），输入后三行同时替换。
+function Assert-AltDragCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    if ($states.Count -eq 0) { throw '没有收到 STATE 行' }
+    $dragged = -1
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $s = $states[$i]
+        $cursors = @($s.cursors)
+        if ($cursors.Count -eq 3 -and ($cursors -join ',') -eq '0,1,2' -and [int]$s.extra_selections -eq 2) {
+            $dragged = $i
+            break
+        }
+    }
+    if ($dragged -lt 0) { throw 'Alt+拖拽后没有 3 行光标 + 2 个额外选区' }
+    $typed = -1
+    for ($i = $dragged + 1; $i -lt $states.Count; $i++) {
+        $lines = @($states[$i].lines)
+        if ($lines.Count -ge 3 -and
+            $lines[0].ToLower() -eq 'aza' -and
+            $lines[1].ToLower() -eq 'bzb' -and
+            $lines[2].ToLower() -eq 'czc') {
+            $typed = $i
+            break
+        }
+    }
+    if ($typed -lt 0) { throw '输入 Z 后三行没有同时替换（期望 aZa/bZb/cZc）' }
+    return "Alt+拖拽 3 行矩形选区（STATE #$dragged），输入后 aZa/bZb/cZc（STATE #$typed）"
 }
 
 # ── 单条用例执行 ───────────────────────────────────────────────
@@ -489,6 +575,31 @@ function Invoke-MyNovaCaseOnce {
             if ($click) { $e2eArgs += @('--click', [string]$click) }
             if ($step['ClickModifiers']) {
                 $e2eArgs += @('--click-modifiers', [string]$step['ClickModifiers'])
+            }
+            # Drag 也支持脚本块（用 layout 的 text_left/char_w 现算列坐标）。
+            $drag = $step['Drag']
+            if ($drag -is [scriptblock]) {
+                $drag = & $drag ([pscustomobject]@{
+                    States = @(Read-StateObjects -LogPath $appLog)
+                })
+            }
+            if ($drag) { $e2eArgs += @('--drag', [string]$drag) }
+            if ($step['DragModifiers']) {
+                $e2eArgs += @('--drag-modifiers', [string]$step['DragModifiers'])
+            }
+            # Region 同样支持脚本块：用 layout 现算"要检查哪一块像素"。
+            $region = $step['Region']
+            if ($region -is [scriptblock]) {
+                $region = & $region ([pscustomobject]@{
+                    States = @(Read-StateObjects -LogPath $appLog)
+                })
+            }
+            if ($region) { $e2eArgs += @('--region', [string]$region) }
+            if ($null -ne $step['RegionMaxInk']) {
+                $e2eArgs += @('--region-max-ink', [string]$step['RegionMaxInk'])
+            }
+            if ($null -ne $step['RegionMinInk']) {
+                $e2eArgs += @('--region-min-ink', [string]$step['RegionMinInk'])
             }
             if ($step['PostMs'] -gt 0) { $e2eArgs += @('--post-keys-ms', [string]$step['PostMs']) }
 
@@ -615,14 +726,14 @@ $cases = @(
     @{
         # CAPS LOCK 会影响 e2e 打出的字母大小写（winit 收到 Character("M")），
         # 所以先用 ALT+C 关掉「区分大小写」，查询串大小写都不影响命中。
-        # 文件 15121 字符 > 2000，输入后查找被防抖 120ms 挂起；
-        # 应用在 ControlFlow::Wait 下不会自己再重绘，点一下正文触发重绘才会跑搜索
-        # （这是现有 exe 的行为，见 docs/e2e/README.md）。
+        # 文件 15121 字符 > 2000，查找被防抖 120ms；应用在 about_to_wait 里
+        # 用 WaitUntil 唤醒并 request_redraw，**不需要再点正文**（本轮验证）。
         Name   = 'find'
         Keys   = 'ESC,CTRL+F,ALT+C,mynova'
-        Click  = '700,600'
+        Click  = ''
         PostMs = 900
-        Expect = '顶部查找栏「查找: MYNOVA  1/N」 + 正文黄色命中高亮'
+        Check  = { param($ctx) Assert-FindCase $ctx }
+        Expect = '顶部查找栏「查找: MYNOVA  1/N」 + 正文黄色命中高亮（无点击，靠防抖自动重绘）'
     },
     @{
         # F6 打开 PTY 终端，输入 echo e2e + Enter；e2e 发完按键后额外等 2s 让 shell 回显。
@@ -664,11 +775,11 @@ $cases = @(
         Prepare   = { New-GitFixture }
         Cleanup   = { if ($script:gitRepo -and (Test-Path -LiteralPath $script:gitRepo)) { Remove-Item -LiteralPath $script:gitRepo -Recurse -Force -ErrorAction SilentlyContinue } }
         MinNonWhite = 0.2
-        Steps     = @(@{
-            Keys   = 'ESC,CTRL+SHIFT+P,git,SPACE,commit,ENTER,e2e,SPACE,commit,ENTER'
-            PostMs = 1200
-            Png    = 'git.png'
-        })
+        Steps     = @(
+            # 打开提交模态与输入信息分两步：模态没打开就打字会落进正文（曾把标题打成 "*"）。
+            @{ Keys = 'ESC,CTRL+SHIFT+P,git,SPACE,commit,ENTER'; PostMs = 700; Png = 'git-modal.png' },
+            @{ Keys = 'e2e,SPACE,commit,ENTER'; PostMs = 1200; Png = 'git.png' }
+        )
         Check  = { param($ctx) Assert-GitCase $ctx }
         Expect = '模态提交成功：临时仓库第 2 个提交 = e2e commit；状态栏 ⎇ 分支（无 ±N）'
     },
@@ -723,7 +834,7 @@ $cases = @(
             @{ Keys = 'Y'; PostMs = 500; Png = 'altclick-typed.png' }
         )
         Check  = { param($ctx) Assert-AltClickCase $ctx }
-        Expect = 'Alt+点击第 3 行新增光标（cursors=2），输入 Y 后两行同时出现 Y'
+        Expect = 'Alt+点击正文新增光标（cursors=2），输入 Y 后点击行与主光标行同时出现 Y'
     },
     @{
         # 行号槽折叠标记：点第 6 行（def second）的 "-" 折叠成 1..6，再点变回 1..8。
@@ -740,6 +851,14 @@ $cases = @(
                     $y = [double]$layout.top + [double]$layout.pad_top + 5.5 * [double]$layout.line_h
                     "$x,$([int][math]::Round($y))"
                 }
+                # 折叠后第 7/8 行所在的那块应该是空白：像素级验证，而不只看行号。
+                Region = {
+                    param($ctx)
+                    $l = @($ctx.States)[-1].layout
+                    $y = [double]$l.top + [double]$l.pad_top + 6 * [double]$l.line_h
+                    "120,$([int][math]::Round($y)),560,$([int][math]::Round(2 * [double]$l.line_h))"
+                }
+                RegionMaxInk = 0.005
                 PostMs = 600
                 Png    = 'foldclick.png'
             },
@@ -751,12 +870,63 @@ $cases = @(
                     $y = [double]$layout.top + [double]$layout.pad_top + 5.5 * [double]$layout.line_h
                     "$x,$([int][math]::Round($y))"
                 }
+                # 展开后同一块重新出现 "c = 3" / "return c"：墨迹比例必须 > 1%。
+                Region = {
+                    param($ctx)
+                    $l = @($ctx.States)[-1].layout
+                    $y = [double]$l.top + [double]$l.pad_top + 6 * [double]$l.line_h
+                    "120,$([int][math]::Round($y)),560,$([int][math]::Round(2 * [double]$l.line_h))"
+                }
+                RegionMinInk = 0.01
                 PostMs = 600
                 Png    = 'foldclick-open.png'
             }
         )
         Check  = { param($ctx) Assert-FoldClickCase $ctx }
         Expect = '点第 6 行折叠标记 → 行号 1..6（folded_starts=6）；再点 → 行号 1..8'
+    },
+    @{
+        # git diff 接 UI：临时仓库有已提交 base + 未提交改动 → 面板显示 patch。
+        Name        = 'gitdiff'
+        Prepare     = { New-GitDiffFixture }
+        Cleanup     = { if ($script:gitDiffRepo -and (Test-Path -LiteralPath $script:gitDiffRepo)) { Remove-Item -LiteralPath $script:gitDiffRepo -Recurse -Force -ErrorAction SilentlyContinue } }
+        MinNonWhite = 0.2
+        Steps       = @(@{
+            Keys   = 'ESC,CTRL+SHIFT+P,compare,SPACE,with,SPACE,disk,ENTER'
+            PostMs = 900
+            Png    = 'gitdiff.png'
+        })
+        Check  = { param($ctx) Assert-GitDiffCase $ctx }
+        Expect = '底部面板显示 git diff（diff --git / +print(changed)），状态栏「git diff：+1 -1」'
+    },
+    @{
+        # Alt+拖拽：第 1 行第 1 列 → 第 3 行第 2 列的 3 行矩形选区，输入 Z 三行同改。
+        Name          = 'altdrag'
+        Fixture       = 'multi.py'
+        AllowModified = $true
+        MinNonWhite   = 0.2
+        Steps         = @(
+            @{ Keys = 'ESC'; PostMs = 400; Png = 'altdrag-before.png' },
+            @{
+                Drag = {
+                    param($ctx)
+                    $l = @($ctx.States)[-1].layout
+                    $textLeft = [double]$l.text_left
+                    $charW = [double]$l.char_w
+                    $line0 = [double]$l.top + [double]$l.pad_top + 0.5 * [double]$l.line_h
+                    $line2 = [double]$l.top + [double]$l.pad_top + 2.5 * [double]$l.line_h
+                    $x1 = [int][math]::Round($textLeft + 1.2 * $charW)
+                    $x2 = [int][math]::Round($textLeft + 2.2 * $charW)
+                    "$x1,$([int][math]::Round($line0)),$x2,$([int][math]::Round($line2))"
+                }
+                DragModifiers = 'ALT'
+                PostMs        = 500
+                Png           = 'altdrag.png'
+            },
+            @{ Keys = 'Z'; PostMs = 500; Png = 'altdrag-typed.png' }
+        )
+        Check  = { param($ctx) Assert-AltDragCase $ctx }
+        Expect = 'Alt+拖拽 3 行矩形选区（extra_selections=2），输入 Z 后 aZa/bZb/cZc'
     }
 )
 
