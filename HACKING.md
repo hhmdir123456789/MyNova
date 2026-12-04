@@ -17,8 +17,8 @@ winit WindowEvent ──> GuiApp::handle_key_event / on_ime
              （字符索引、区间 diff 撤销栈、查找替换）
                          │
                          ▼
-              Renderer::render(text, 首行)
-        （fontdue 光栅化 → 1024² 字形图集 → 顶点 → wgpu 管线）
+              Renderer::render(&Frame)
+        （Frame：可见行/选区/光标/顶栏/面板；fontdue → 1024² 图集 → wgpu）
 ```
 
 没有 Tokio 运行时；LSP、PTY 终端、MCP 服务各自用标准线程/子进程，主线程仍负责 UI 与键盘事件。
@@ -272,6 +272,7 @@ Windows 需要 MSVC 工具链；Linux 需要 x11/wayland 开发包。
 - 测试是可执行的行为契约，不是装饰。**禁止** `assert!(true)`、
   `assert_eq!(1, 1)` 这类永远通过的"防护测试"。
 - 每个新行为至少一条测试；中文/Emoji 是必测项。
+- 基线：`cargo test --workspace` → **179 passed**（2026-12-04，含 mcp/benches）。
 - 测试位置：
   - `crates/mynova-core/tests/core_tests.rs`（64 条：字符索引/行列/行操作/撤销/查找/多光标/diff/merge3）
   - `crates/mynova-editor/tests/editor_tests.rs`（30 条：视图层委托）
