@@ -259,6 +259,8 @@ pub struct Frame {
     pub cursor: Option<usize>,
     /// 额外光标（多光标）的文档字符下标
     pub extra_cursors: Vec<usize>,
+    /// 额外选区（文档字符范围）
+    pub extra_selections: Vec<(usize, usize)>,
 }
 
 pub struct Renderer {
@@ -655,6 +657,21 @@ impl Renderer {
         );
     }
 
+    fn x_at_col(&mut self, line: &LineItem, text_x: f32, col: usize) -> f32 {
+        let mut x = text_x;
+        let mut walked = 0usize;
+        'walk: for span in &line.spans {
+            for ch in span.text.chars() {
+                if walked >= col {
+                    break 'walk;
+                }
+                x += self.advance_of(ch, BODY_PX);
+                walked += 1;
+            }
+        }
+        x
+    }
+
     fn advance_of(&mut self, ch: char, px: u32) -> f32 {
         if ch == '\t' {
             self.glyph(' ', px).map(|g| g.advance).unwrap_or(px as f32 * 0.3) * TAB_SPACES
@@ -992,6 +1009,31 @@ impl Renderer {
                     }
                     pen_x += advance;
                     char_index += 1;
+                }
+            }
+
+            for (sel_start, sel_end) in &frame.extra_selections {
+                if *sel_end <= line.start_char || *sel_start >= line.start_char + char_count {
+                    continue;
+                }
+                let c0 = sel_start.saturating_sub(line.start_char).min(char_count);
+                let c1 = sel_end.saturating_sub(line.start_char).min(char_count);
+                if c1 <= c0 {
+                    continue;
+                }
+                let x0 = self.x_at_col(line, text_x, c0);
+                let x1 = self.x_at_col(line, text_x, c1);
+                let left = x0.max(text_left);
+                let right = x1.min(width);
+                if right > left {
+                    self.push_rect(
+                        left,
+                        y_top,
+                        right - left,
+                        line_h,
+                        self.color(frame.selection_bg, 0.35),
+                        &mut vertices,
+                    );
                 }
             }
 

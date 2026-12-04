@@ -677,3 +677,27 @@ fn diff_segments_chinese() {
     assert_eq!(apply_segments(&segments, &[true]), new);
     assert_eq!(apply_segments(&segments, &[false]), old);
 }
+#[test]
+fn multi_cursor_selection_extends_with_anchor() {
+    let mut editor = Editor::new();
+    editor.set_text("abc\ndef");
+    editor.move_cursor_to(0);
+    assert!(editor.add_cursor_below());
+    assert!(editor.extra_selections().is_empty());
+    editor.extend_extra_horizontal(2);
+    assert_eq!(editor.extra_selections(), vec![(4, 6)]);
+    editor.extend_extra_vertical(0);
+    assert_eq!(editor.extra_selections(), vec![(4, 6)]);
+}
+
+#[test]
+fn multi_cursor_selection_cleared_on_edit() {
+    let mut editor = Editor::new();
+    editor.set_text("abc\ndef");
+    editor.move_cursor_to(0);
+    assert!(editor.add_cursor_below());
+    editor.extend_extra_horizontal(2);
+    editor.insert_text_multi("X");
+    assert!(editor.extra_selections().is_empty());
+    assert_eq!(editor.rope.as_str(), "Xabc\ndef");
+}

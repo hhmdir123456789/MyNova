@@ -3755,7 +3755,9 @@ impl GuiApp {
                 }
                 NamedKey::ArrowLeft => {
                     self.move_horizontal(-1, shift);
-                    if !shift {
+                    if shift {
+                        self.editor.extend_extra_horizontal(-1);
+                    } else {
                         self.move_extras_horizontal(-1);
                     }
                     self.report_cursor();
@@ -3763,7 +3765,9 @@ impl GuiApp {
                 }
                 NamedKey::ArrowRight => {
                     self.move_horizontal(1, shift);
-                    if !shift {
+                    if shift {
+                        self.editor.extend_extra_horizontal(1);
+                    } else {
                         self.move_extras_horizontal(1);
                     }
                     self.report_cursor();
@@ -3771,7 +3775,9 @@ impl GuiApp {
                 }
                 NamedKey::ArrowUp => {
                     let moved = self.move_vertical(-1, shift);
-                    if !shift {
+                    if shift {
+                        self.editor.extend_extra_vertical(-1);
+                    } else {
                         self.move_extras_vertical(-1);
                     }
                     self.report_cursor();
@@ -3779,7 +3785,9 @@ impl GuiApp {
                 }
                 NamedKey::ArrowDown => {
                     let moved = self.move_vertical(1, shift);
-                    if !shift {
+                    if shift {
+                        self.editor.extend_extra_vertical(1);
+                    } else {
                         self.move_extras_vertical(1);
                     }
                     self.report_cursor();
@@ -5198,6 +5206,7 @@ impl GuiApp {
             selection,
             matches,
             cursor: Some(self.editor.cursor.pos),
+            extra_selections: self.editor.extra_selections(),
             extra_cursors: self
                 .editor
                 .extra_cursors()
