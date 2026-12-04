@@ -22,7 +22,7 @@ pub use conflict::{ConflictChoice, ConflictHunk, conflict_hunks, resolve_conflic
 pub use diff::{DiffKind, DiffLine, diff_lines};
 pub use merge3::{MergeResult, merge3};
 pub use outline::{OutlineItem, OutlineKind, outline};
-pub use edit::Edit;
+pub use edit::{Edit, EditPart};
 pub use selection::Selection;
 pub use search::Search;
 pub use history::History;
@@ -72,6 +72,7 @@ pub enum LineEnding {
 pub struct Editor {
     pub rope: Rope,
     pub cursor: Cursor,
+    pub extra_cursors: Vec<Cursor>,
     pub selection: Selection,
     pub search: Search,
     pub history: History,
@@ -92,6 +93,7 @@ impl Editor {
         Self {
             rope: Rope::new(),
             cursor: Cursor::new(0),
+            extra_cursors: Vec::new(),
             selection: Selection::new(),
             search: Search::new(),
             history: History::new(),
@@ -139,6 +141,142 @@ impl Editor {
             cursor_before,
             cursor_after,
         ));
+    }
+
+    pub fn clear_extra_cursors(&mut self) {
+        self.extra_cursors.clear();
+    }
+
+    pub fn extra_cursors(&self) -> &[Cursor] {
+        &self.extra_cursors
+    }
+
+    fn cursor_from_pos(&self, pos: usize) -> Cursor {
+        let pos = pos.min(self.rope.len());
+        Cursor {
+            pos,
+            line: self.rope.line_at_pos(pos),
+            col: self.rope.col_at_pos(pos),
+        }
+    }
+
+    fn push_extra_cursor(&mut self, pos: usize) -> bool {
+        if pos == self.cursor.pos || self.extra_cursors.iter().any(|cursor| cursor.pos == pos) {
+            return false;
+        }
+        let cursor = self.cursor_from_pos(pos);
+        self.extra_cursors.push(cursor);
+        true
+    }
+
+    pub fn add_cursor_below(&mut self) -> bool {
+        let line = self.cursor.line + 1;
+        if line >= self.rope.line_count() {
+            return false;
+        }
+        let col = self
+            .cursor
+            .col
+            .min(self.rope.get_line(line).chars().count());
+        self.push_extra_cursor(self.rope.line_start_of(line) + col)
+    }
+
+    pub fn add_cursor_above(&mut self) -> bool {
+        if self.cursor.line == 0 {
+            return false;
+        }
+        let line = self.cursor.line - 1;
+        let col = self
+            .cursor
+            .col
+            .min(self.rope.get_line(line).chars().count());
+        self.push_extra_cursor(self.rope.line_start_of(line) + col)
+    }
+
+    fn refresh_all_cursors(&mut self) {
+        self.update_line_col();
+        for cursor in &mut self.extra_cursors {
+            cursor.line = self.rope.line_at_pos(cursor.pos);
+            cursor.col = self.rope.col_at_pos(cursor.pos);
+        }
+    }
+
+    /// 在所有光标处插入同一段文本，记为**一步**撤销。
+    pub fn insert_text_multi(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if self.extra_cursors.is_empty() || !self.selection.is_empty() {
+            self.insert_text(text);
+            return;
+        }
+        let mut positions = vec![self.cursor.pos];
+        positions.extend(self.extra_cursors.iter().map(|cursor| cursor.pos));
+        positions.sort_unstable();
+        positions.dedup();
+        let len = text.chars().count();
+        let parts: Vec<EditPart> = positions
+            .iter()
+            .map(|pos| EditPart {
+                start: *pos,
+                removed: String::new(),
+                inserted: text.to_string(),
+            })
+            .collect();
+        let main_before = self.cursor.pos;
+        let mut shift: isize = 0;
+        for part in &parts {
+            let pos = (part.start as isize + shift) as usize;
+            self.rope.insert(pos, &part.inserted);
+            shift += len as isize;
+        }
+        let map = |pos: usize| pos + positions.iter().filter(|start| **start <= pos).count() * len;
+        self.cursor.pos = map(main_before);
+        for cursor in &mut self.extra_cursors {
+            cursor.pos = map(cursor.pos);
+        }
+        self.history.push(Edit::compound(parts, main_before, self.cursor.pos));
+        self.selection.clear();
+        self.refresh_all_cursors();
+    }
+
+    /// 在所有光标处退格，记为**一步**撤销。
+    pub fn delete_backward_multi(&mut self) {
+        if self.extra_cursors.is_empty() || !self.selection.is_empty() {
+            self.delete_backward();
+            return;
+        }
+        let mut positions = vec![self.cursor.pos];
+        positions.extend(self.extra_cursors.iter().map(|cursor| cursor.pos));
+        positions.sort_unstable();
+        positions.dedup();
+        positions.retain(|pos| *pos > 0);
+        if positions.is_empty() {
+            return;
+        }
+        let parts: Vec<EditPart> = positions
+            .iter()
+            .map(|pos| EditPart {
+                start: pos - 1,
+                removed: self.rope.slice(pos - 1, *pos),
+                inserted: String::new(),
+            })
+            .collect();
+        let main_before = self.cursor.pos;
+        let mut shift: isize = 0;
+        for part in &parts {
+            let pos = (part.start as isize + shift) as usize;
+            self.rope.remove(pos, 1);
+            shift -= 1;
+        }
+        let map = |pos: usize| pos - positions.iter().filter(|start| **start <= pos).count();
+        self.cursor.pos = map(main_before).min(self.rope.len());
+        for cursor in &mut self.extra_cursors {
+            cursor.pos = map(cursor.pos).min(self.rope.len());
+        }
+        self.history.push(Edit::compound(parts, main_before, self.cursor.pos));
+        self.selection.clear();
+        self.refresh_all_cursors();
     }
 
     pub fn delete_backward(&mut self) {
@@ -274,6 +412,7 @@ impl Editor {
         self.cursor.pos = edit.apply(&mut self.rope).min(self.rope.len());
         self.history.push(edit);
         self.selection.clear();
+        self.extra_cursors.clear();
         self.update_line_col();
     }
 
@@ -282,6 +421,7 @@ impl Editor {
             return false;
         };
         self.cursor.pos = edit.revert(&mut self.rope).min(self.rope.len());
+        self.extra_cursors.clear();
         self.update_line_col();
         self.selection.clear();
         true
@@ -292,6 +432,7 @@ impl Editor {
             return false;
         };
         self.cursor.pos = edit.apply(&mut self.rope).min(self.rope.len());
+        self.extra_cursors.clear();
         self.update_line_col();
         self.selection.clear();
         true

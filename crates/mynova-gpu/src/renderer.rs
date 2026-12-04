@@ -257,6 +257,8 @@ pub struct Frame {
     pub matches: Vec<(usize, usize)>,
     /// 文档字符下标
     pub cursor: Option<usize>,
+    /// 额外光标（多光标）的文档字符下标
+    pub extra_cursors: Vec<usize>,
 }
 
 pub struct Renderer {
@@ -897,7 +899,11 @@ impl Renderer {
             let cursor_here = frame
                 .cursor
                 .map(|cur| cur >= line.start_char && cur <= line.start_char + char_count)
-                .unwrap_or(false);
+                .unwrap_or(false)
+                || frame
+                    .extra_cursors
+                    .iter()
+                    .any(|cur| *cur >= line.start_char && *cur <= line.start_char + char_count);
 
             if cursor_here {
                 self.push_rect(
@@ -1014,6 +1020,33 @@ impl Renderer {
                             &mut vertices,
                         );
                     }
+                }
+            }
+            for cur in frame.extra_cursors.iter().copied() {
+                if cur < line.start_char || cur > line.start_char + char_count {
+                    continue;
+                }
+                let col = cur - line.start_char;
+                let mut x = text_x;
+                let mut walked = 0;
+                'walk_extra: for span in &line.spans {
+                    for ch in span.text.chars() {
+                        if walked >= col {
+                            break 'walk_extra;
+                        }
+                        x += self.advance_of(ch, BODY_PX);
+                        walked += 1;
+                    }
+                }
+                if x >= text_left && x <= width {
+                    self.push_rect(
+                        x,
+                        y_top + 1.0,
+                        2.0,
+                        line_h - 2.0,
+                        self.color(frame.cursor_color, 0.6),
+                        &mut vertices,
+                    );
                 }
             }
         }

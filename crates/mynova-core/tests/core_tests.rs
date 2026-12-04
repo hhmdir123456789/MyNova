@@ -623,3 +623,27 @@ fn undo_memory_budget_evicts_oldest() {
     assert_eq!(history.len(), 1);
     assert_eq!(history.bytes(), 10);
 }
+#[test]
+fn multi_cursor_insert_is_one_undo_step() {
+    let mut editor = Editor::new();
+    editor.set_text("ab\ncd");
+    editor.move_cursor_to(0);
+    assert!(editor.add_cursor_below());
+    assert_eq!(editor.extra_cursors().len(), 1);
+    editor.insert_text_multi("X");
+    assert_eq!(editor.rope.as_str(), "Xab\nXcd");
+    assert!(editor.undo());
+    assert_eq!(editor.rope.as_str(), "ab\ncd");
+}
+
+#[test]
+fn multi_cursor_backspace_is_one_undo_step() {
+    let mut editor = Editor::new();
+    editor.set_text("ab\ncd");
+    editor.move_cursor_to(1);
+    assert!(editor.add_cursor_below());
+    editor.delete_backward_multi();
+    assert_eq!(editor.rope.as_str(), "b\nd");
+    assert!(editor.undo());
+    assert_eq!(editor.rope.as_str(), "ab\ncd");
+}

@@ -601,6 +601,23 @@ impl GuiApp {
             "三路合并" => self.three_way_merge(),
             "冲突块" => self.open_conflicts(),
             "大纲" => self.open_outline(),
+            "添加光标向下" => {
+                if self.editor.add_cursor_below() {
+                    self.show_status("已添加光标");
+                    self.window.request_redraw();
+                }
+            }
+            "添加光标向上" => {
+                if self.editor.add_cursor_above() {
+                    self.show_status("已添加光标");
+                    self.window.request_redraw();
+                }
+            }
+            "清除多光标" => {
+                self.editor.clear_extra_cursors();
+                self.show_status("已清除多光标");
+                self.window.request_redraw();
+            }
             "关于 MyNova" => self.show_status("MyNova 0.6.0 · Rust 单文件编辑器原型"),
             "与磁盘比较" => {
                 if let Some(path) = self.editor.file_path.clone() {
@@ -4377,6 +4394,12 @@ impl GuiApp {
             selection,
             matches,
             cursor: Some(self.editor.cursor.pos),
+            extra_cursors: self
+                .editor
+                .extra_cursors()
+                .iter()
+                .map(|cursor| cursor.pos)
+                .collect(),
         };
 
         if std::env::var_os("MYNOVA_DEBUG_RENDER").is_some() {
@@ -4658,6 +4681,9 @@ const PALETTE_COMMANDS: &[&str] = &[
     "三路合并",
     "冲突块",
     "大纲",
+    "清除多光标",
+    "添加光标向下",
+    "添加光标向上",
 ];
 
 fn palette_commands(query: &str) -> Vec<&'static str> {
@@ -4669,6 +4695,8 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("merge", "三路合并"),
         ("conflicts", "冲突块"),
         ("outline", "大纲"),
+        ("clear cursors", "清除多光标"),
+        ("add cursor", "添加光标向下"),
     ];
     let query = query.to_lowercase();
     let mut names: Vec<&'static str> = PALETTE_COMMANDS

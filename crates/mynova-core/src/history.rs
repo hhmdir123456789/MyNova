@@ -19,7 +19,12 @@ pub struct History {
 }
 
 fn edit_bytes(edit: &Edit) -> usize {
-    edit.removed.len() + edit.inserted.len()
+    let parts: usize = edit
+        .parts
+        .iter()
+        .map(|part| part.removed.len() + part.inserted.len())
+        .sum();
+    edit.removed.len() + edit.inserted.len() + parts
 }
 
 impl History {
