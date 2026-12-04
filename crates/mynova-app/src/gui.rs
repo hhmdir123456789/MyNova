@@ -175,16 +175,9 @@ pub struct TermCache {
     bg: [u8; 3],
 }
 
-pub struct AcceptanceOutcome {
-    pub command: String,
-    pub exit_code: i32,
-    pub stdout: String,
-    pub stderr: String,
-}
-
-pub struct AcceptanceResult {
-    pub scheme_id: String,
-    pub outcomes: Vec<AcceptanceOutcome>,
+pub enum AcceptanceEvent {
+    Line(runner::LineKind, String),
+    Finished { scheme_id: String, outcomes: Vec<(String, i32)> },
 }
 
 pub struct PaletteState {
@@ -258,7 +251,9 @@ pub struct GuiApp {
     pub schemes: Vec<crate::scheme::Scheme>,
     pub scheme_selected: usize,
     pub scheme_detail: bool,
-    pub acceptance_rx: Option<std::sync::mpsc::Receiver<AcceptanceResult>>,
+    pub acceptance_rx: Option<std::sync::mpsc::Receiver<AcceptanceEvent>>,
+    pub acceptance_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub acceptance_running: bool,
     pub show_schemes: bool,
     pub diff_lines: Option<Vec<PanelLine>>,
     pub diff_disk: Option<String>,
@@ -359,6 +354,8 @@ impl GuiApp {
             scheme_selected: 0,
             scheme_detail: false,
             acceptance_rx: None,
+            acceptance_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            acceptance_running: false,
             show_schemes: false,
             diff_lines: None,
             diff_disk: None,
@@ -720,17 +717,18 @@ impl GuiApp {
         self.terminal.active = false;
         if let Ok(mut output) = self.panel.output.lock() {
             output.clear();
-            for command in &commands {
-                output.push(OutputLine {
-                    kind: LineKind::Info,
-                    text: format!("$ {command}"),
-                });
-            }
         }
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.acceptance_cancel = cancel.clone();
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
+            use std::io::BufRead;
+            use std::process::Stdio;
             let mut outcomes = Vec::new();
             for command in commands {
+                if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
                 let mut process = if cfg!(windows) {
                     let mut process = std::process::Command::new("cmd");
                     process.args(["/C", &command]);
@@ -740,70 +738,84 @@ impl GuiApp {
                     process.args(["-c", &command]);
                     process
                 };
-                let outcome = match process.current_dir(&root).output() {
-                    Ok(output) => AcceptanceOutcome {
-                        command,
-                        exit_code: output.status.code().unwrap_or(-1),
-                        stdout: String::from_utf8_lossy(&output.stdout).to_string(),
-                        stderr: String::from_utf8_lossy(&output.stderr).to_string(),
-                    },
-                    Err(err) => AcceptanceOutcome {
-                        command,
-                        exit_code: -1,
-                        stdout: String::new(),
-                        stderr: err.to_string(),
-                    },
-                };
-                outcomes.push(outcome);
+                process.stdout(Stdio::piped()).stderr(Stdio::piped());
+                match process.current_dir(&root).spawn() {
+                    Ok(mut child) => {
+                        let mut readers = Vec::new();
+                        if let Some(stdout) = child.stdout.take() {
+                            let sender = sender.clone();
+                            readers.push(std::thread::spawn(move || {
+                                for line in std::io::BufReader::new(stdout).lines() {
+                                    let Ok(line) = line else { continue };
+                                    let _ = sender.send(AcceptanceEvent::Line(
+                                        runner::LineKind::Stdout,
+                                        line,
+                                    ));
+                                }
+                            }));
+                        }
+                        if let Some(stderr) = child.stderr.take() {
+                            let sender = sender.clone();
+                            readers.push(std::thread::spawn(move || {
+                                for line in std::io::BufReader::new(stderr).lines() {
+                                    let Ok(line) = line else { continue };
+                                    let _ = sender.send(AcceptanceEvent::Line(
+                                        runner::LineKind::Stderr,
+                                        line,
+                                    ));
+                                }
+                            }));
+                        }
+                        let exit = loop {
+                            if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                                let _ = child.kill();
+                                let _ = child.wait();
+                                break -2;
+                            }
+                            match child.try_wait() {
+                                Ok(Some(status)) => break status.code().unwrap_or(-1),
+                                Ok(None) => {
+                                    std::thread::sleep(std::time::Duration::from_millis(50))
+                                }
+                                Err(_) => break -1,
+                            }
+                        };
+                        for reader in readers {
+                            let _ = reader.join();
+                        }
+                        outcomes.push((command, exit));
+                    }
+                    Err(err) => {
+                        let _ = sender.send(AcceptanceEvent::Line(
+                            runner::LineKind::Error,
+                            format!("无法启动: {err}"),
+                        ));
+                        outcomes.push((command, -1));
+                    }
+                }
             }
-            let _ = sender.send(AcceptanceResult { scheme_id, outcomes });
+            let _ = sender.send(AcceptanceEvent::Finished { scheme_id, outcomes });
         });
         self.acceptance_rx = Some(receiver);
+        self.acceptance_running = true;
         self.show_status("方案验收运行中…");
         self.window.request_redraw();
     }
 
-    fn finish_acceptance(&mut self, result: AcceptanceResult) {
-        let mut failed = 0usize;
-        if let Ok(mut output) = self.panel.output.lock() {
-            for outcome in &result.outcomes {
-                if outcome.exit_code != 0 {
-                    failed += 1;
-                }
-                for line in outcome.stdout.lines() {
-                    output.push(OutputLine {
-                        kind: LineKind::Stdout,
-                        text: line.to_string(),
-                    });
-                }
-                for line in outcome.stderr.lines() {
-                    output.push(OutputLine {
-                        kind: LineKind::Stderr,
-                        text: line.to_string(),
-                    });
-                }
-                output.push(OutputLine {
-                    kind: if outcome.exit_code == 0 {
-                        LineKind::Stdout
-                    } else {
-                        LineKind::Error
-                    },
-                    text: format!("exit={}  {}", outcome.exit_code, outcome.command),
-                });
-            }
-        }
+    fn finish_acceptance(&mut self, scheme_id: String, outcomes: Vec<(String, i32)>) {
+        let failed = outcomes.iter().filter(|(_, code)| *code != 0).count();
         if let Some(root) = self.sidebar.root.clone() {
-            for outcome in &result.outcomes {
+            for (command, exit_code) in &outcomes {
                 let mut record = crate::run::RunRecord::new(
                     format!("run-{}", crate::scheme::unix_now()),
-                    result.scheme_id.clone(),
+                    scheme_id.clone(),
                 );
-                record.status = if outcome.exit_code == 0 {
+                record.status = if *exit_code == 0 {
                     "passed".to_string()
                 } else {
                     "failed".to_string()
                 };
-                record.output = format!("exit={} {}", outcome.exit_code, outcome.command);
+                record.output = format!("exit={exit_code} {command}");
                 let _ = crate::run::save(&root, &record);
             }
         }
@@ -812,15 +824,15 @@ impl GuiApp {
             .done
             .store(true, std::sync::atomic::Ordering::SeqCst);
         self.panel.title = if failed == 0 {
-            format!("方案验收（{} 条通过）", result.outcomes.len())
+            format!("方案验收（{} 条通过）", outcomes.len())
         } else {
-            format!(
-                "方案验收（{}/{} 失败）",
-                failed,
-                result.outcomes.len()
-            )
+            format!("方案验收（{failed}/{} 失败）", outcomes.len())
         };
-        self.show_status(&self.panel.title.clone());
+        self.acceptance_running = false;
+        self.acceptance_cancel
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        let title = self.panel.title.clone();
+        self.show_status(&title);
         self.window.request_redraw();
     }
 
@@ -1064,6 +1076,15 @@ impl GuiApp {
             "编辑方案目标" => self.scheme_goal_input = Some(String::new()),
             "编辑验收命令" => self.scheme_acceptance_input = Some(String::new()),
             "运行方案验收" => self.run_scheme_acceptance(),
+            "取消方案验收" => {
+                if self.acceptance_running {
+                    self.acceptance_cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+                    self.show_status("正在取消方案验收…");
+                } else {
+                    self.show_status("当前没有运行中的验收");
+                }
+                self.window.request_redraw();
+            }
             "切换方案状态" => self.cycle_scheme_status(),
             "保存并格式化" => self.save_and_format(),
             "切换保存时格式化" => {
@@ -4128,13 +4149,31 @@ impl GuiApp {
     fn poll_lsp(&mut self) {
         self.poll_find();
         self.poll_backup();
-        if let Some(received) = self
-            .acceptance_rx
-            .as_ref()
-            .and_then(|receiver| receiver.try_recv().ok())
-        {
-            self.acceptance_rx = None;
-            self.finish_acceptance(received);
+        if let Some(receiver) = self.acceptance_rx.take() {
+            let mut finished = None;
+            loop {
+                match receiver.try_recv() {
+                    Ok(AcceptanceEvent::Line(kind, text)) => {
+                        if let Ok(mut output) = self.panel.output.lock() {
+                            output.push(OutputLine { kind, text });
+                        }
+                    }
+                    Ok(AcceptanceEvent::Finished {
+                        scheme_id,
+                        outcomes,
+                    }) => {
+                        finished = Some((scheme_id, outcomes));
+                        break;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+                }
+            }
+            if let Some((scheme_id, outcomes)) = finished {
+                self.finish_acceptance(scheme_id, outcomes);
+            } else if self.acceptance_running {
+                self.acceptance_rx = Some(receiver);
+            }
         }
         self.poll_external_changes();
         if let Some(client) = self.lsp.client.clone() {
@@ -5651,6 +5690,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "编辑方案目标",
     "编辑验收命令",
     "运行方案验收",
+    "取消方案验收",
     "切换方案状态",
     "保存并格式化",
     "切换保存时格式化",
@@ -5748,6 +5788,7 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("edit scheme goal", "编辑方案目标"),
         ("edit scheme acceptance", "编辑验收命令"),
         ("run acceptance", "运行方案验收"),
+        ("cancel acceptance", "取消方案验收"),
         ("cycle scheme", "切换方案状态"),
         ("format and save", "保存并格式化"),
         ("format on save", "切换保存时格式化"),
