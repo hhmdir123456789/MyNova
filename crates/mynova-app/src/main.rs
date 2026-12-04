@@ -4,6 +4,8 @@ mod ansi;
 mod backup;
 mod explorer;
 mod fileio;
+#[allow(dead_code)] // 进程层已测试；UI 接入在下一批
+mod git;
 mod gui;
 mod lsp;
 mod pty;
