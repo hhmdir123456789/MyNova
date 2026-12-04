@@ -958,6 +958,26 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn reload_from_disk(&mut self) {
+        let Some(path) = self.editor.file_path.clone() else {
+            self.show_status("当前文件还没有路径");
+            return;
+        };
+        match crate::fileio::read_file(&path) {
+            Ok(loaded) => {
+                self.editor.encoding = loaded.encoding;
+                self.editor.line_ending = loaded.line_ending;
+                self.editor.replace_all_undoable(&loaded.text);
+                self.editor.disk_modified = loaded.modified;
+                self.is_modified = false;
+                self.update_title();
+                self.show_status("已从磁盘重新加载");
+            }
+            Err(err) => self.show_status(&format!("重新加载失败: {err}")),
+        }
+        self.window.request_redraw();
+    }
+
     fn open_run_scheme(&mut self) {
         let Some(run) = self.runs.get(self.run_selected) else {
             return;
@@ -1242,6 +1262,7 @@ impl GuiApp {
             "编辑方案目标" => self.scheme_goal_input = Some(String::new()),
             "编辑验收命令" => self.scheme_acceptance_input = Some(String::new()),
             "运行方案验收" => self.run_scheme_acceptance(),
+            "重新加载文件" => self.reload_from_disk(),
             "清空崩溃备份" => {
                 self.clear_backup_confirm = true;
                 self.window.request_redraw();
@@ -6236,6 +6257,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "编辑验收命令",
     "运行方案验收",
     "清空崩溃备份",
+    "重新加载文件",
     "取消方案验收",
     "切换方案状态",
     "保存并格式化",
@@ -6372,6 +6394,7 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("edit scheme acceptance", "编辑验收命令"),
         ("run acceptance", "运行方案验收"),
         ("clear backups", "清空崩溃备份"),
+        ("reload file", "重新加载文件"),
         ("cancel acceptance", "取消方案验收"),
         ("cycle scheme", "切换方案状态"),
         ("format and save", "保存并格式化"),
