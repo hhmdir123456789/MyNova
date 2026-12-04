@@ -21,22 +21,22 @@ winit WindowEvent ──> GuiApp::handle_key_event / on_ime
         （fontdue 光栅化 → 1024² 字形图集 → 顶点 → wgpu 管线）
 ```
 
-没有 Tokio 运行时，没有 LSP，没有后台任务。主线程做所有事。
+没有 Tokio 运行时；LSP、PTY 终端、MCP 服务各自用标准线程/子进程，主线程仍负责 UI 与键盘事件。
 
 ## 2. Crate 状态（诚实版）
 
 | crate | 状态 |
 |---|---|
-| `mynova-core` | ✅ Rope / Editor / Selection / History（区间 diff 栈）/ Search，55 个测试 |
+| `mynova-core` | ✅ Rope / Editor / Selection / History（区间 diff 栈）/ Search / diff / merge3 / outline，64 个测试 |
 | `mynova-gpu` | ✅ wgpu 22 文本渲染（surface、管线、图集） |
 | `mynova-editor` | ✅ `core::Editor` 的薄封装，9 个测试 |
 | `mynova-app` | ✅ winit 0.30 事件循环、按键/IME、文件打开保存、Python 词法着色、查找栏 |
-| `mynova-lsp` | ⬜ 占位（`LspClient` / `LspGuardian` 空类型） |
+| `mynova-mcp` | ✅ stdio JSON-RPC MCP 服务（scheme_list / scheme_get / task_run，含超时） |
 | `mynova-debug` | ⬜ 占位 |
 | `mynova-notebook` | ⬜ 占位 |
 | `mynova-remote` | ⬜ 占位（`SshSession::connect()` 直接返回错误） |
 | `mynova-wasm` | ⬜ 占位 |
-| `mynova-terminal` | ⬜ 占位 |
+| `mynova-terminal` | ⬜ 占位（真实 PTY 在 `mynova-app/src/pty.rs`） |
 
 "占位"= 只有类型骨架、不干活。不要把它们写进 README 的"已实现"。
 
@@ -273,8 +273,8 @@ Windows 需要 MSVC 工具链；Linux 需要 x11/wayland 开发包。
   `assert_eq!(1, 1)` 这类永远通过的"防护测试"。
 - 每个新行为至少一条测试；中文/Emoji 是必测项。
 - 测试位置：
-  - `crates/mynova-core/tests/core_tests.rs`（52 条：字符索引/行列/行操作/撤销/查找）
-  - `crates/mynova-editor/tests/editor_tests.rs`（9 条：视图层委托）
+  - `crates/mynova-core/tests/core_tests.rs`（64 条：字符索引/行列/行操作/撤销/查找/多光标/diff/merge3）
+  - `crates/mynova-editor/tests/editor_tests.rs`（30 条：视图层委托）
   - `crates/mynova-app/src/syntax.rs` 的 `#[cfg(test)] mod tests`（11 条：词法着色）
   - `crates/mynova-app/src/explorer.rs` 的 `#[cfg(test)] mod tests`（8 条：文件树/搜索）
   - `crates/mynova-app/src/runner.rs` 的 `#[cfg(test)] mod tests`（6 条：进程输出/退出码/shell 包装）
