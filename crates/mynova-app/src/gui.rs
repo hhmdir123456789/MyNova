@@ -251,6 +251,9 @@ pub struct GuiApp {
     pub conflict_index: usize,
     pub conflict_choices: Vec<Option<mynova_core::ConflictChoice>>,
     pub show_conflicts: bool,
+    pub outline_items: Vec<mynova_core::OutlineItem>,
+    pub outline_selected: usize,
+    pub show_outline: bool,
 }
 
 impl GuiApp {
@@ -336,6 +339,9 @@ impl GuiApp {
             conflict_index: 0,
             conflict_choices: Vec::new(),
             show_conflicts: false,
+            outline_items: Vec::new(),
+            outline_selected: 0,
+            show_outline: false,
         }
     }
 
@@ -406,6 +412,46 @@ impl GuiApp {
         self.panel.visible = false;
         self.update_title();
         self.show_status("已接受磁盘版本（未写盘）");
+        self.window.request_redraw();
+    }
+
+    fn open_outline(&mut self) {
+        let items = mynova_core::outline(self.editor.rope.as_str());
+        if items.is_empty() {
+            self.show_status("没有可显示的大纲（def/class）");
+            return;
+        }
+        self.outline_items = items;
+        self.outline_selected = 0;
+        self.show_outline = true;
+        self.panel.visible = true;
+        self.show_schemes = false;
+        self.show_runs = false;
+        self.show_conflicts = false;
+        self.diff_lines = None;
+        self.diff_disk = None;
+        self.lsp.show_diagnostics = false;
+        self.terminal.active = false;
+        self.show_status("大纲：↑↓ 选择 Enter 跳转 Esc 关闭");
+        self.window.request_redraw();
+    }
+
+    fn jump_outline(&mut self) {
+        let Some(item) = self.outline_items.get(self.outline_selected).cloned() else {
+            return;
+        };
+        let last_line = self.editor.rope.line_count().saturating_sub(1);
+        let line = item.line.min(last_line);
+        let start = self.editor.rope.line_start_of(line);
+        self.editor.move_cursor_to(start + item.col);
+        self.show_outline = false;
+        self.panel.visible = false;
+        self.ensure_cursor_visible();
+        let kind = match item.kind {
+            mynova_core::OutlineKind::Function => "def",
+            mynova_core::OutlineKind::Class => "class",
+        };
+        self.show_status(&format!("跳到 {kind} {}", item.name));
         self.window.request_redraw();
     }
 
@@ -554,6 +600,7 @@ impl GuiApp {
             "运行记录" => self.toggle_runs(),
             "三路合并" => self.three_way_merge(),
             "冲突块" => self.open_conflicts(),
+            "大纲" => self.open_outline(),
             "关于 MyNova" => self.show_status("MyNova 0.6.0 · Rust 单文件编辑器原型"),
             "与磁盘比较" => {
                 if let Some(path) = self.editor.file_path.clone() {
@@ -2206,6 +2253,34 @@ impl GuiApp {
             }
         }
 
+        if self.panel.visible && self.show_outline {
+            match &key_event.logical_key {
+                Key::Named(NamedKey::ArrowUp) => {
+                    self.outline_selected = self.outline_selected.saturating_sub(1);
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::ArrowDown) => {
+                    if self.outline_selected + 1 < self.outline_items.len() {
+                        self.outline_selected += 1;
+                    }
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    self.jump_outline();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.show_outline = false;
+                    self.panel.visible = false;
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => {}
+            }
+        }
+
         if self.panel.visible && self.show_conflicts {
             match &key_event.logical_key {
                 Key::Character(ch) if !self.modifiers.control_key() => {
@@ -3782,7 +3857,43 @@ impl GuiApp {
             }
         }
         let panel_view = if self.panel.visible {
-            if self.show_conflicts {
+            if self.show_outline {
+                let mut lines: Vec<PanelLine> = self
+                    .outline_items
+                    .iter()
+                    .enumerate()
+                    .map(|(index, item)| {
+                        let marker = if index == self.outline_selected { ">" } else { " " };
+                        let kind = match item.kind {
+                            mynova_core::OutlineKind::Function => "def",
+                            mynova_core::OutlineKind::Class => "class",
+                        };
+                        PanelLine {
+                            text: format!("{marker} {kind} {}  (行 {})", item.name, item.line + 1),
+                            color: if index == self.outline_selected {
+                                self.theme.selection
+                            } else {
+                                self.theme.fg
+                            },
+                        }
+                    })
+                    .collect();
+                if lines.is_empty() {
+                    lines.push(PanelLine {
+                        text: "没有可显示的大纲".to_string(),
+                        color: self.theme.fg,
+                    });
+                }
+                Some(PanelView {
+                    title: format!(
+                        "大纲 ({})  ↑↓ 选择  Enter 跳转  Esc 关闭",
+                        self.outline_items.len()
+                    ),
+                    lines,
+                    bg: self.theme.gutter_bg,
+                    title_fg: self.theme.status_fg,
+                })
+            } else if self.show_conflicts {
                 let mut lines: Vec<PanelLine> = self
                     .conflict_hunks
                     .iter()
@@ -4546,6 +4657,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "运行记录",
     "三路合并",
     "冲突块",
+    "大纲",
 ];
 
 fn palette_commands(query: &str) -> Vec<&'static str> {
@@ -4556,6 +4668,7 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("runs", "运行记录"),
         ("merge", "三路合并"),
         ("conflicts", "冲突块"),
+        ("outline", "大纲"),
     ];
     let query = query.to_lowercase();
     let mut names: Vec<&'static str> = PALETTE_COMMANDS
