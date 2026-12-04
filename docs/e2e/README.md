@@ -291,12 +291,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1
 （e2e 的 `center_nonwhite`/退出码）、`recovery-app-N.{stdout,stderr}.log`
 （含「发现 N 个崩溃备份」）、`recovery-summary.log`。临时目录跑完即删。
 
-### recovery.ps1 本次运行结果（2026-12-05 01:39–01:40，退出码 0）
+### recovery.ps1 本次运行结果（2026-12-05 02:20–02:21，退出码 0）
 
 | 路径 | 结果 | 证据 |
 |---|---|---|
-| 1 自动备份 | PASS | `60452f8c29585c33.bak` 68 B，内容 = `X` + 原文，`.meta.json` 1 个；强杀 pid 模拟崩溃 |
-| 2 恢复最近 | PASS | 标题 `* crash.py (恢复副本) - MyNova 编辑器`；`recovery-prompt.png` 138,128 B（模态「发现 1 个未保存备份」）、`recovery-restore.png` 140,975 B、`recovery-copy.png` 141,056 B |
-| 3 清空备份 | PASS | 清空前 4 个文件（路径 2 的恢复副本又自动写了 1 份）→ 0；状态栏「已删除 4 个备份文件」；`recovery-cleared.png` 126,016 B |
+| 1 自动备份 | PASS | `59e4d69857ac819a.bak` 68 B，内容 = `x/X` + 原文，`.meta.json` 1 个；强杀 pid 模拟崩溃 |
+| 2 恢复最近 | PASS | 标题 `* crash.py (恢复副本) - MyNova 编辑器`；`recovery-prompt.png` 140,177 B（模态「发现 1 个未保存备份」）、`recovery-restore.png` 143,346 B、`recovery-copy.png` 142,191 B |
+| 3 清空备份 | PASS | 清空前 4 个文件（路径 2 的恢复副本又自动写了 1 份）→ 0；状态栏「已删除 4 个备份文件」；`recovery-cleared.png` 125,763 B |
 
 截图均为 1900×1000。

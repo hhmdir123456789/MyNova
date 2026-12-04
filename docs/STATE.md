@@ -35,6 +35,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
 - E2E：**9/9 PASS（退出码 0，约 2m20s）**：startup/menu/settings/find/terminal/panel +
   folding（行号 1→5）/ git（%TEMP% 临时仓库提交）/ multicursor（两行同改 + 一步撤销）；
   截图与 `*.app.log` 在 `docs/e2e/`。
+- 崩溃恢复 E2E：`recovery.ps1` **3/3 PASS（2026-12-05 02:21，退出码 0）**——
+  自动备份（`.bak` 68 B + meta 1 个）/ 恢复回调（标题含「恢复副本」）/ 清空备份（4→0）。
 - 测试：197 passed（+2：顶点裁剪、光标列边界），0 failed，0 warning。
 
 ## 下一步（按顺序，别扩展）
@@ -46,7 +48,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
 3. 已知缺陷（未修，先登记）：撤销到保存点时 `is_modified` 不回退（标题仍带 `*`）；
    查找防抖到期后不主动 `request_redraw()`（`find` 用例仍需点一下正文）。
 4. `git::diff` 还没接到 UI（「与磁盘比较」走的是 fileio 文本比较）；接上后补逐块对比截图。
-5. `tools/e2e/recovery.ps1` 本轮未重跑；改了主应用后需要重跑一次（3 路径）。
+5. 改了备份/恢复（`backup.rs`、`gui.rs` 的 poll_backup）后重跑 `recovery.ps1`；
+   改了窗口/按键路径则重跑 `cases.ps1`（9 条）。
 
 ## 已知坑
 
