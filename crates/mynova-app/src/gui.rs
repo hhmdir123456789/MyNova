@@ -266,6 +266,8 @@ pub struct GuiApp {
     pub activity_active: usize,
     pub right_panel_visible: bool,
     pub git_summary: Option<String>,
+    pub git_commit_modal: bool,
+    pub git_commit_message: String,
     pub show_schemes: bool,
     pub diff_lines: Option<Vec<PanelLine>>,
     pub diff_disk: Option<String>,
@@ -380,6 +382,8 @@ impl GuiApp {
             activity_active: 0,
             right_panel_visible: true,
             git_summary: None,
+            git_commit_modal: false,
+            git_commit_message: String::new(),
             show_schemes: false,
             diff_lines: None,
             diff_disk: None,
@@ -1283,6 +1287,11 @@ impl GuiApp {
             "编辑验收命令" => self.scheme_acceptance_input = Some(String::new()),
             "运行方案验收" => self.run_scheme_acceptance(),
             "重新加载文件" => self.reload_from_disk(),
+            "Git 提交" => {
+                self.git_commit_message.clear();
+                self.git_commit_modal = true;
+                self.window.request_redraw();
+            }
             "切换右侧面板" => {
                 self.right_panel_visible = !self.right_panel_visible;
                 self.show_status(if self.right_panel_visible {
@@ -5818,7 +5827,17 @@ impl GuiApp {
             None
         };
 
-        let modal_view = if self.settings_modal {
+        let modal_view = if self.git_commit_modal {
+            Some(ModalView {
+                title: "Git 提交".to_string(),
+                message: format!("提交信息：{}_", self.git_commit_message),
+                buttons: vec!["提交".to_string(), "取消".to_string()],
+                selected: 0,
+                bg: self.theme.gutter_bg,
+                fg: self.theme.fg,
+                selected_bg: self.theme.selection,
+            })
+        } else if self.settings_modal {
             Some(ModalView {
                 title: "设置".to_string(),
                 message: format!(
@@ -6501,6 +6520,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "重新加载文件",
     "设置",
     "切换右侧面板",
+    "Git 提交",
     "取消方案验收",
     "切换方案状态",
     "保存并格式化",
@@ -6640,6 +6660,7 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("reload file", "重新加载文件"),
         ("settings", "设置"),
         ("toggle right panel", "切换右侧面板"),
+        ("git commit", "Git 提交"),
         ("cancel acceptance", "取消方案验收"),
         ("cycle scheme", "切换方案状态"),
         ("format and save", "保存并格式化"),
