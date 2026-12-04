@@ -2171,6 +2171,39 @@ impl GuiApp {
 
     // ── 光标移动 ────────────────────────────────────────────────
 
+    fn move_extras_horizontal(&mut self, delta: isize) {
+        let rope = &self.editor.rope;
+        for cursor in &mut self.editor.extra_cursors {
+            let line_start = rope.line_start(cursor.pos);
+            let line_end = rope.line_end(cursor.pos);
+            let pos = if delta < 0 {
+                cursor.pos.saturating_sub(1).max(line_start)
+            } else {
+                (cursor.pos + 1).min(line_end)
+            };
+            cursor.pos = pos;
+            cursor.line = rope.line_at_pos(pos);
+            cursor.col = rope.col_at_pos(pos);
+        }
+    }
+
+    fn move_extras_vertical(&mut self, delta: isize) {
+        let rope = &self.editor.rope;
+        let line_count = rope.line_count();
+        for cursor in &mut self.editor.extra_cursors {
+            let target = cursor.line as isize + delta;
+            if target < 0 || target >= line_count as isize {
+                continue;
+            }
+            let line = target as usize;
+            let col = cursor.col.min(rope.get_line(line).chars().count());
+            let pos = rope.line_start_of(line) + col;
+            cursor.pos = pos;
+            cursor.line = line;
+            cursor.col = col;
+        }
+    }
+
     fn move_vertical(&mut self, delta: isize, extend: bool) -> bool {
         let line = self.editor.cursor.line as isize;
         let target = line + delta;
@@ -3181,21 +3214,33 @@ impl GuiApp {
                 }
                 NamedKey::ArrowLeft => {
                     self.move_horizontal(-1, shift);
+                    if !shift {
+                        self.move_extras_horizontal(-1);
+                    }
                     self.report_cursor();
                     true
                 }
                 NamedKey::ArrowRight => {
                     self.move_horizontal(1, shift);
+                    if !shift {
+                        self.move_extras_horizontal(1);
+                    }
                     self.report_cursor();
                     true
                 }
                 NamedKey::ArrowUp => {
                     let moved = self.move_vertical(-1, shift);
+                    if !shift {
+                        self.move_extras_vertical(-1);
+                    }
                     self.report_cursor();
                     moved
                 }
                 NamedKey::ArrowDown => {
                     let moved = self.move_vertical(1, shift);
+                    if !shift {
+                        self.move_extras_vertical(1);
+                    }
                     self.report_cursor();
                     moved
                 }
