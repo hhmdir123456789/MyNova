@@ -248,6 +248,7 @@ pub struct GuiApp {
     pub runs: Vec<crate::run::RunRecord>,
     pub run_selected: usize,
     pub show_runs: bool,
+    pub run_detail: bool,
     pub conflict_source: Option<String>,
     pub conflict_hunks: Vec<mynova_core::ConflictHunk>,
     pub conflict_index: usize,
@@ -338,6 +339,7 @@ impl GuiApp {
             runs: Vec::new(),
             run_selected: 0,
             show_runs: false,
+            run_detail: false,
             conflict_source: None,
             conflict_hunks: Vec::new(),
             conflict_index: 0,
@@ -557,6 +559,7 @@ impl GuiApp {
             .as_ref()
             .map(|root| crate::run::load_all(root))
             .unwrap_or_default();
+        eprintln!("RUNS root={:?} len={}", self.sidebar.root, self.runs.len());
         if self.run_selected >= self.runs.len() {
             self.run_selected = self.runs.len().saturating_sub(1);
         }
@@ -2501,7 +2504,19 @@ impl GuiApp {
                     self.window.request_redraw();
                     return true;
                 }
+                Key::Named(NamedKey::Enter) => {
+                    if self.runs.get(self.run_selected).is_some() {
+                        self.run_detail = true;
+                        self.window.request_redraw();
+                    }
+                    return true;
+                }
                 Key::Named(NamedKey::Escape) => {
+                    if self.run_detail {
+                        self.run_detail = false;
+                        self.window.request_redraw();
+                        return true;
+                    }
                     self.show_runs = false;
                     self.panel.visible = false;
                     self.window.request_redraw();
@@ -4201,33 +4216,88 @@ impl GuiApp {
                     title_fg: self.theme.status_fg,
                 })
             } else if self.show_runs {
-                let mut lines: Vec<PanelLine> = self
-                    .runs
-                    .iter()
-                    .enumerate()
-                    .map(|(index, run)| {
-                        let marker = if index == self.run_selected { ">" } else { " " };
-                        PanelLine {
-                            text: format!(
-                                "{marker} [{}] {}  {}",
-                                run.status, run.id, run.output
-                            ),
-                            color: if index == self.run_selected {
-                                self.theme.selection
+                let (title, lines) = if self.run_detail {
+                    match self.runs.get(self.run_selected) {
+                        Some(run) => {
+                            let scheme = if run.scheme_id.is_empty() {
+                                "（无）".to_string()
                             } else {
-                                self.theme.fg
-                            },
+                                run.scheme_id.clone()
+                            };
+                            (
+                                format!("运行详情  {}  Esc 返回列表", run.id),
+                                vec![
+                                    PanelLine {
+                                        text: format!("id: {}", run.id),
+                                        color: self.theme.fg,
+                                    },
+                                    PanelLine {
+                                        text: format!("scheme: {scheme}"),
+                                        color: self.theme.fg,
+                                    },
+                                    PanelLine {
+                                        text: format!("status: {}", run.status),
+                                        color: self.theme.fg,
+                                    },
+                                    PanelLine {
+                                        text: format!("started: {}", run.started_at),
+                                        color: self.theme.fg,
+                                    },
+                                    PanelLine {
+                                        text: format!("finished: {}", run.finished_at),
+                                        color: self.theme.fg,
+                                    },
+                                    PanelLine {
+                                        text: format!("output: {}", run.output),
+                                        color: [90, 200, 120],
+                                    },
+                                ],
+                            )
                         }
-                    })
-                    .collect();
-                if lines.is_empty() {
-                    lines.push(PanelLine {
-                        text: "还没有运行记录：先执行“与磁盘比较”".to_string(),
-                        color: self.theme.fg,
-                    });
-                }
+                        None => (
+                            "运行详情".to_string(),
+                            vec![PanelLine {
+                                text: "没有选中运行".to_string(),
+                                color: self.theme.fg,
+                            }],
+                        ),
+                    }
+                } else {
+                    let mut lines: Vec<PanelLine> = self
+                        .runs
+                        .iter()
+                        .enumerate()
+                        .map(|(index, run)| {
+                            let marker = if index == self.run_selected { ">" } else { " " };
+                            PanelLine {
+                                text: format!(
+                                    "{marker} [{}] {}  {}",
+                                    run.status, run.id, run.output
+                                ),
+                                color: if index == self.run_selected {
+                                    self.theme.selection
+                                } else {
+                                    self.theme.fg
+                                },
+                            }
+                        })
+                        .collect();
+                    if lines.is_empty() {
+                        lines.push(PanelLine {
+                            text: "还没有运行记录：先执行“与磁盘比较”".to_string(),
+                            color: self.theme.fg,
+                        });
+                    }
+                    (
+                        format!(
+                            "运行记录 ({})  ↑↓ 选择  Enter 详情  Esc 关闭",
+                            self.runs.len()
+                        ),
+                        lines,
+                    )
+                };
                 Some(PanelView {
-                    title: format!("运行记录 ({})  ↑↓ 选择  Esc 关闭", self.runs.len()),
+                    title,
                     lines,
                     bg: self.theme.gutter_bg,
                     title_fg: self.theme.status_fg,
