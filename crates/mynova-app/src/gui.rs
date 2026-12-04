@@ -220,6 +220,7 @@ pub struct GuiApp {
     pub preedit: String,
     pub goto_line: Option<String>,
     pub rename_symbol_input: Option<String>,
+    pub scheme_title_input: Option<String>,
     pub find_case_sensitive: bool,
     pub find_whole_word: bool,
     pub find_regex: bool,
@@ -315,6 +316,7 @@ impl GuiApp {
             preedit: String::new(),
             goto_line: None,
             rename_symbol_input: None,
+            scheme_title_input: None,
             find_case_sensitive: true,
             find_whole_word: false,
             find_regex: false,
@@ -675,6 +677,60 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn apply_scheme_title(&mut self) {
+        let Some(title) = self.scheme_title_input.take() else {
+            return;
+        };
+        let title = title.trim().to_string();
+        if title.is_empty() {
+            self.show_status("方案标题不能为空");
+            return;
+        }
+        let Some(root) = self.sidebar.root.clone() else {
+            self.show_status("先打开一个文件夹");
+            return;
+        };
+        let Some(scheme) = self.schemes.get_mut(self.scheme_selected) else {
+            self.show_status("没有选中方案");
+            return;
+        };
+        scheme.title = title;
+        match crate::scheme::save(&root, scheme) {
+            Ok(_) => {
+                self.refresh_schemes();
+                self.show_status("方案已重命名");
+            }
+            Err(err) => self.show_status(&format!("保存方案失败: {err}")),
+        }
+        self.window.request_redraw();
+    }
+
+    fn cycle_scheme_status(&mut self) {
+        let Some(root) = self.sidebar.root.clone() else {
+            self.show_status("先打开一个文件夹");
+            return;
+        };
+        let Some(scheme) = self.schemes.get_mut(self.scheme_selected) else {
+            self.show_status("没有选中方案");
+            return;
+        };
+        scheme.status = match scheme.status {
+            crate::scheme::SchemeStatus::Draft => crate::scheme::SchemeStatus::Active,
+            crate::scheme::SchemeStatus::Active => crate::scheme::SchemeStatus::Done,
+            crate::scheme::SchemeStatus::Done => crate::scheme::SchemeStatus::Blocked,
+            crate::scheme::SchemeStatus::Blocked => crate::scheme::SchemeStatus::Draft,
+        };
+        let status = scheme.status.as_str().to_string();
+        match crate::scheme::save(&root, scheme) {
+            Ok(_) => {
+                self.refresh_schemes();
+                self.show_status(&format!("方案状态: {status}"));
+            }
+            Err(err) => self.show_status(&format!("保存方案失败: {err}")),
+        }
+        self.window.request_redraw();
+    }
+
     fn open_hunks(&mut self) {
         let Some(path) = self.editor.file_path.clone() else {
             self.show_status("当前文件还没有路径");
@@ -777,6 +833,8 @@ impl GuiApp {
             "格式化文档" => self.format_document(),
             "重命名符号" => self.rename_symbol_input = Some(String::new()),
             "逐块对比" => self.open_hunks(),
+            "重命名方案" => self.scheme_title_input = Some(String::new()),
+            "切换方案状态" => self.cycle_scheme_status(),
             "保存并格式化" => self.save_and_format(),
             "切换保存时格式化" => {
                 self.format_on_save = !self.format_on_save;
@@ -2789,6 +2847,38 @@ impl GuiApp {
             }
         }
 
+        if let Some(input) = self.scheme_title_input.clone() {
+            match &key_event.logical_key {
+                Key::Character(ch) if !self.modifiers.control_key() && !ch.is_empty() => {
+                    self.scheme_title_input = Some(format!("{input}{ch}"));
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Backspace) => {
+                    let mut next = input;
+                    next.pop();
+                    self.scheme_title_input = Some(next);
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Space) => {
+                    self.scheme_title_input = Some(format!("{input} "));
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    self.apply_scheme_title();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.scheme_title_input = None;
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => return true,
+            }
+        }
+
         if let Some(input) = self.rename_symbol_input.clone() {
             match &key_event.logical_key {
                 Key::Character(ch) if !self.modifiers.control_key() && !ch.is_empty() => {
@@ -2800,6 +2890,11 @@ impl GuiApp {
                     let mut next = input;
                     next.pop();
                     self.rename_symbol_input = Some(next);
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Space) => {
+                    self.rename_symbol_input = Some(format!("{input} "));
                     self.window.request_redraw();
                     return true;
                 }
@@ -4053,7 +4148,9 @@ impl GuiApp {
         }
 
         let language = if self.is_python() { "Python" } else { "Plain Text" };
-        let top_bar = if let Some(input) = &self.rename_symbol_input {
+        let top_bar = if let Some(input) = &self.scheme_title_input {
+            format!("重命名方案: {input}    Enter 确认 / Esc 取消")
+        } else if let Some(input) = &self.rename_symbol_input {
             format!("重命名符号: {input}    Enter 确认 / Esc 取消")
         } else if let Some((_, input)) = &self.rename_target {
             format!("重命名: {input}    Enter 确认 / Esc 取消")
@@ -5131,6 +5228,8 @@ const PALETTE_COMMANDS: &[&str] = &[
     "格式化文档",
     "重命名符号",
     "逐块对比",
+    "重命名方案",
+    "切换方案状态",
     "保存并格式化",
     "切换保存时格式化",
     "添加光标向下",
@@ -5223,6 +5322,8 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("format", "格式化文档"),
         ("rename symbol", "重命名符号"),
         ("hunks", "逐块对比"),
+        ("rename scheme", "重命名方案"),
+        ("cycle scheme", "切换方案状态"),
         ("format and save", "保存并格式化"),
         ("format on save", "切换保存时格式化"),
         ("add cursor", "添加光标向下"),
