@@ -999,3 +999,20 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **241 passed / 22 套件 / 0 warning**；E2E 默认 40 条
 （+opt-in 2 条，共 42 条）。
+
+### 3.47 attach 根因（部分）、签名占位符、方案导出（2026-12-05）
+
+- **attach 根因**：打开 `MYNOVA_DEBUG_DAP=1` 记录 DAP 收发后看到 debugpy 直接拒绝：
+  `"connect" and "host"/"port" are mutually exclusive`。之前我们同时发了两者，所以 attach 一直失败。
+  现在只发 `{"connect":{"host","port"}}`；attach 响应超时放宽到 20s。
+- **仍阻塞**：connect-only 后 adapter 发 `debugpyWaitingForServer`，没有 stopped；
+  改 processId attach 时 adapter 要 ~4s 才 `initialized`，之后仍未停到断点。
+  真实 attach 用例依旧没有接入，`MYNOVA_DEBUG_DAP` 日志开关保留便于下次排查。
+- **签名占位符**：服务器只给 `name()` + detail 签名时，`signature_placeholders` 从
+  `def f(a: int, b=1)` 生成 `${1:a}, ${2:b}`（跳过 self/cls、支持 *args），再由 snippet
+  展开逻辑插入；单测覆盖。
+- **方案导出**：`scheme::export` 写 `<root>/.mynova/exports/scheme-<id>.json`；命令
+  `导出方案`（`export scheme`）；单测 + E2E `schemeexport`（临时副本，状态栏「已导出方案」）。
+
+计数：`cargo test --workspace` **243 passed / 22 套件 / 0 warning**；E2E 默认 41 条
+（+opt-in 2 条，共 43 条）。

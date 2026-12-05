@@ -1389,6 +1389,7 @@ impl GuiApp {
             "诊断" => self.toggle_diagnostics(),
             "关闭标签" => self.close_tab(),
             "方案列表" => self.toggle_schemes(),
+            "导出方案" => self.export_scheme_selected(),
             "新建方案" => self.create_scheme(),
             "运行记录" => self.toggle_runs(),
             "删除运行记录" => self.remove_run_selected(),
@@ -3178,6 +3179,20 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn export_scheme_selected(&mut self) {
+        let Some(root) = self.sidebar.root.clone() else {
+            return;
+        };
+        let Some(scheme) = self.schemes.get(self.scheme_selected).cloned() else {
+            return;
+        };
+        match crate::scheme::export(&root, &scheme) {
+            Ok(path) => self.show_status(&format!("已导出方案：{}", path.display())),
+            Err(err) => self.show_status(&format!("导出方案失败：{err}")),
+        }
+        self.window.request_redraw();
+    }
+
     fn export_run_selected(&mut self) {
         let Some(root) = self.sidebar.root.clone() else {
             return;
@@ -3348,8 +3363,6 @@ impl GuiApp {
                 let host = parts.next().unwrap_or("").to_string();
                 let port = parts.next().and_then(|value| value.parse::<u16>().ok());
                 serde_json::json!({
-                    "host": host,
-                    "port": port,
                     "connect": { "host": host, "port": port },
                 })
             };
@@ -6408,7 +6421,23 @@ impl GuiApp {
         }
         self.editor.selection.start = start;
         self.editor.selection.end = self.editor.cursor.pos;
-        let (inserted, placeholders) = expand_completion_text(&item.insert_text);
+        // 服务器没给 snippet、但 insert_text 是 `name()` 时，用 detail 签名补参数占位符。
+        let raw_insert = if !item.insert_text.contains("${")
+            && item.insert_text.ends_with("()")
+            && !item.detail.is_empty()
+        {
+            match signature_placeholders(&item.detail) {
+                Some(params) => format!(
+                    "{}({})",
+                    &item.insert_text[..item.insert_text.len() - 2],
+                    params
+                ),
+                None => item.insert_text.clone(),
+            }
+        } else {
+            item.insert_text.clone()
+        };
+        let (inserted, placeholders) = expand_completion_text(&raw_insert);
         self.editor.insert_text(&inserted);
         let end = self.editor.cursor.pos;
         let begin = end.saturating_sub(inserted.chars().count());
@@ -8428,6 +8457,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "关于 MyNova",
     "与磁盘比较",
     "方案列表",
+    "导出方案",
     "新建方案",
     "运行记录",
     "删除运行记录",
@@ -8587,6 +8617,7 @@ fn formatter_candidates() -> Vec<(String, Vec<String>)> {
 const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("compare with disk", "与磁盘比较"),
         ("schemes", "方案列表"),
+        ("export scheme", "导出方案"),
         ("new scheme", "新建方案"),
         ("runs", "运行记录"),
         ("delete run", "删除运行记录"),
@@ -8731,6 +8762,46 @@ fn expand_completion_text(raw: &str) -> (String, Vec<(usize, usize)>) {
     }
     (out, placeholders)
 }
+/// 从 `detail` 的签名里提取参数名，生成 `${1:p1}, ${2:p2}` 占位符文本。
+/// 例：`def compute(value: int, count: int = 1)` → `${1:value}, ${2:count}`。
+fn signature_placeholders(detail: &str) -> Option<String> {
+    let start = detail.find('(')?;
+    let end = detail.rfind(')')?;
+    if end <= start + 1 {
+        return None;
+    }
+    let inner = &detail[start + 1..end];
+    let mut names = Vec::new();
+    for part in inner.split(',') {
+        let part = part.trim().trim_start_matches('*');
+        if part.is_empty() || part == "self" || part == "cls" {
+            continue;
+        }
+        let name = part
+            .split([':', '='])
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_end_matches('?');
+        if !name.is_empty()
+            && name.chars().next().is_some_and(|ch| ch.is_alphabetic() || ch == '_')
+        {
+            names.push(name.to_string());
+        }
+    }
+    if names.is_empty() {
+        return None;
+    }
+    Some(
+        names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| format!("${{{}:{}}}", index + 1, name))
+            .collect::<Vec<_>>()
+            .join(", "),
+    )
+}
+
 /// 文档首行的纯文本（去掉 Markdown 标记/链接语法），用于状态栏。
 fn plain_documentation(doc: &str) -> String {
     let first = doc.lines().next().unwrap_or("").trim();
@@ -8854,6 +8925,21 @@ mod tests {
         let (text, ranges) = super::expand_completion_text("plain");
         assert_eq!(text, "plain");
         assert!(ranges.is_empty());
+    }
+
+    #[test]
+    fn signature_placeholders_from_detail() {
+        assert_eq!(
+            super::signature_placeholders("def compute(value: int, count: int = 1) -> int")
+                .as_deref(),
+            Some("${1:value}, ${2:count}")
+        );
+        assert_eq!(
+            super::signature_placeholders("def method(self, x, *args)").as_deref(),
+            Some("${1:x}, ${2:args}")
+        );
+        assert_eq!(super::signature_placeholders("class Foo"), None);
+        assert_eq!(super::signature_placeholders("def f()"), None);
     }
 
     #[test]

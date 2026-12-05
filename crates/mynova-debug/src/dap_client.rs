@@ -59,6 +59,9 @@ impl DapClient {
         });
         let stdin = self.stdin.as_mut().context("调试适配器已断开")?;
         write_message(stdin, &message)?;
+        if std::env::var_os("MYNOVA_DEBUG_DAP").is_some() {
+            eprintln!("DAP > {message}");
+        }
         Ok(id)
     }
 
@@ -133,6 +136,9 @@ fn spawn_reader(stdout: ChildStdout, sender: mpsc::Sender<Value>) {
     std::thread::spawn(move || {
         let mut reader = BufReader::new(stdout);
         while let Ok(Some(message)) = read_message(&mut reader) {
+            if std::env::var_os("MYNOVA_DEBUG_DAP").is_some() {
+                eprintln!("DAP < {message}");
+            }
             if sender.send(message).is_err() {
                 break;
             }

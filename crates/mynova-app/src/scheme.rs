@@ -133,6 +133,15 @@ fn safe_id(id: &str) -> String {
     }
 }
 
+/// 把方案导出到 `<root>/.mynova/exports/scheme-<id>.json`。
+pub fn export(root: &Path, scheme: &Scheme) -> std::io::Result<PathBuf> {
+    let exports = root.join(".mynova").join("exports");
+    std::fs::create_dir_all(&exports)?;
+    let path = exports.join(format!("scheme-{}.json", safe_id(&scheme.id)));
+    std::fs::write(&path, scheme.to_json())?;
+    Ok(path)
+}
+
 pub fn save(root: &Path, scheme: &Scheme) -> std::io::Result<PathBuf> {
     let dir = dir(root);
     std::fs::create_dir_all(&dir)?;
@@ -145,8 +154,7 @@ pub fn save(root: &Path, scheme: &Scheme) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-pub fn load_all(root: &Path) -> Vec<Scheme> {
-    let Ok(read_dir) = std::fs::read_dir(dir(root)) else {
+pub fn load_all(root: &Path) -> Vec<Scheme> {    let Ok(read_dir) = std::fs::read_dir(dir(root)) else {
         return Vec::new();
     };
     let mut schemes: Vec<Scheme> = read_dir
@@ -216,6 +224,17 @@ mod tests {
         std::fs::create_dir_all(dir(&root)).unwrap();
         std::fs::write(dir(&root).join("broken.json"), "{not json").unwrap();
         assert!(load_all(&root).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn export_writes_json_to_exports_dir() {
+        let root = temp_root();
+        let scheme = Scheme::new("demo", "演示方案");
+        let path = export(&root, &scheme).unwrap();
+        assert!(path.starts_with(root.join(".mynova").join("exports")));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"demo\""));
         let _ = std::fs::remove_dir_all(&root);
     }
 
