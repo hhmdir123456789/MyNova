@@ -56,6 +56,10 @@ pub const ACTIVITY_BAR_WIDTH: f32 = ACTIVITY_W;
 /// 右侧工具窗宽度。
 pub const RIGHT_PANEL_WIDTH: f32 = RIGHT_W;
 pub const RIGHT_RAIL_WIDTH: f32 = RAIL_W;
+/// 右侧 Content 面板第一行文本的 y 坐标（标题栏下方）。
+pub const RIGHT_PANEL_LINES_TOP: f32 = TOP_H + 52.0;
+/// 右侧 Content 面板行高。
+pub const RIGHT_PANEL_LINE_H: f32 = 22.0;
 /// 侧栏第一行文件树条目的 y 坐标。
 pub const SIDEBAR_ROWS_TOP: f32 = TOP_H + SIDEBAR_TITLE_H;
 /// 文件树单行高度。
@@ -1864,7 +1868,7 @@ impl Renderer {
                 self.push_text(
                     line,
                     x + 12.0,
-                    TOP_H + 52.0 + index as f32 * 22.0,
+                    RIGHT_PANEL_LINES_TOP + index as f32 * RIGHT_PANEL_LINE_H,
                     SMALL_PX,
                     self.color(dim(frame.fg), 1.0),
                     &mut vertices,

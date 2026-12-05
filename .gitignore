@@ -6,3 +6,4 @@ tools/*/target/
 
 docs/e2e/*.app.log
 docs/e2e/*.app.stdout.log
+docs/e2e/run.log

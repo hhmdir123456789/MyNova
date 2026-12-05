@@ -10,7 +10,7 @@ use anyhow::Result;
 use mynova_core::{Editor, Theme};
 use mynova_gpu::{menu_label_rects,
     modal_geometry, CompletionView, ContextMenuView, Frame, HScrollbar, LineItem, ModalView,
-    ActivityBarView, RightPanelView, RightRailView, MenuBarView, RIGHT_PANEL_WIDTH, RIGHT_RAIL_WIDTH, PanelLine, ACTIVITY_BAR_WIDTH, PanelView, Renderer, SidebarRow, SidebarView, Span, TerminalView, PANEL_HEIGHT, PANEL_LINE_HEIGHT,
+    ActivityBarView, RightPanelView, RightRailView, MenuBarView, RIGHT_PANEL_WIDTH, RIGHT_RAIL_WIDTH, RIGHT_PANEL_LINES_TOP, RIGHT_PANEL_LINE_H, PanelLine, ACTIVITY_BAR_WIDTH, PanelView, Renderer, SidebarRow, SidebarView, Span, TerminalView, PANEL_HEIGHT, PANEL_LINE_HEIGHT,
     PANEL_TITLE_HEIGHT, SIDEBAR_ROWS_TOP,
     STATUS_BAR_HEIGHT, TAB_START_X, TAB_WIDTH, TOP_BAR_HEIGHT, TREE_ROW_HEIGHT,
 };
@@ -2038,6 +2038,11 @@ impl GuiApp {
                 {
                     self.right_panel_visible = false;
                     self.show_status("已隐藏右侧面板");
+                } else if y >= RIGHT_PANEL_LINES_TOP {
+                    let row = ((y - RIGHT_PANEL_LINES_TOP) / RIGHT_PANEL_LINE_H).floor();
+                    if row >= 0.0 {
+                        self.activate_content_row(row as usize);
+                    }
                 }
                 self.window.request_redraw();
                 return true;
@@ -3468,6 +3473,25 @@ impl GuiApp {
                 }
             }
         }
+    }
+
+    /// 右侧 Content 面板的行点击：大纲跳转，搜索结果打开命中文件。
+    fn activate_content_row(&mut self, index: usize) {
+        match self.content_mode {
+            ContentMode::Outline => {
+                if index < self.outline_items.len() {
+                    self.outline_selected = index;
+                    self.jump_outline();
+                }
+            }
+            ContentMode::Search => {
+                if index < self.sidebar.search_hits.len() {
+                    self.open_search_hit(index);
+                }
+            }
+            ContentMode::Info => {}
+        }
+        self.window.request_redraw();
     }
 
     pub fn open_folder(&mut self, path: PathBuf) {
@@ -5599,6 +5623,10 @@ impl GuiApp {
                     self.editor.insert_text_multi(text);
                     self.is_modified = true;
                     self.update_title();
+                    // 输入 `.` 时自动请求成员补全（前缀过滤在结果回来时做）。
+                    if text == "." && self.lsp.client.is_some() && self.editor.file_path.is_some() {
+                        self.trigger_completion();
+                    }
                     true
                 } else {
                     false
@@ -5817,6 +5845,11 @@ impl GuiApp {
         } else {
             "LSP 不可用".to_string()
         }
+    }
+
+    /// 光标前的标识符前缀（字母/数字/下划线），用于补全过滤。
+    fn completion_prefix(&self) -> String {
+        identifier_prefix(&self.editor)
     }
 
     pub fn trigger_completion(&mut self) {
@@ -6047,10 +6080,27 @@ impl GuiApp {
         if let Some(receiver) = self.completion_rx.take() {
             match receiver.try_recv() {
                 Ok(items) => {
-                    if items.is_empty() {
-                        self.show_status("没有补全建议");
+                    // 前缀过滤：只保留与光标前标识符同前缀的条目。
+                    let prefix = self.completion_prefix();
+                    let filtered: Vec<lsp::CompletionItem> = if prefix.is_empty() {
+                        items
                     } else {
-                        self.completion = Some(CompletionState { items, selected: 0 });
+                        let prefix = prefix.to_lowercase();
+                        items
+                            .into_iter()
+                            .filter(|item| {
+                                item.label.to_lowercase().starts_with(&prefix)
+                                    || item.insert_text.to_lowercase().starts_with(&prefix)
+                            })
+                            .collect()
+                    };
+                    if filtered.is_empty() {
+                        self.show_status("没有匹配当前前缀的补全");
+                    } else {
+                        self.completion = Some(CompletionState {
+                            items: filtered,
+                            selected: 0,
+                        });
                     }
                 }
                 Err(TryRecvError::Empty) => self.completion_rx = Some(receiver),
@@ -7979,6 +8029,20 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
     names
 }
 
+/// 光标前的标识符前缀（字母/数字/下划线）；补全过滤用。
+fn identifier_prefix(editor: &mynova_core::Editor) -> String {
+    let mut start = editor.cursor.pos;
+    while start > 0 {
+        let ch = editor.rope.char_at(start - 1);
+        if ch.is_alphanumeric() || ch == '_' {
+            start -= 1;
+        } else {
+            break;
+        }
+    }
+    editor.rope.slice(start, editor.cursor.pos)
+}
+
 /// 调试适配器候选：优先 `MYNOVA_DAP`（"program arg1 arg2"），否则 `python -m debugpy.adapter`。
 fn debug_adapter_candidates() -> Vec<(String, Vec<String>)> {
     if let Ok(value) = std::env::var("MYNOVA_DAP") {
@@ -8037,9 +8101,22 @@ fn sidebar_divider_hit(x: f32, sidebar_width: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        clamp_sidebar_width, column_at_x, external_change, matching_brackets, parse_goto_line,
-        scroll_for_drag, selection_text, setting_step, sidebar_divider_hit, word_bounds,
+        clamp_sidebar_width, column_at_x, external_change, identifier_prefix, matching_brackets,
+        parse_goto_line, scroll_for_drag, selection_text, setting_step, sidebar_divider_hit,
+        word_bounds,
     };
+
+    #[test]
+    fn identifier_prefix_stops_at_non_word_chars() {
+        let mut editor = mynova_core::Editor::new();
+        editor.set_text("foo.bar_baz + 1");
+        editor.cursor.pos = 11;
+        assert_eq!(identifier_prefix(&editor), "bar_baz");
+        editor.cursor.pos = 4;
+        assert_eq!(identifier_prefix(&editor), "");
+        editor.cursor.pos = 3;
+        assert_eq!(identifier_prefix(&editor), "foo");
+    }
 
     #[test]
     fn external_change_detects_mtime_mismatch() {

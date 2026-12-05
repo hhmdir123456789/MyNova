@@ -866,3 +866,20 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   快照尺寸/ink 不再进文档。
 
 效果：日常一轮验证从 ~7 分钟降到 ~2.3 分钟；文档手写量 ~0；截图 churn 可控。
+
+### 3.40 B：Content 面板点击跳转、补全前缀过滤、文档纠偏（2026-12-05）
+
+- **Content 面板行点击**：`mynova-gpu` 导出 `RIGHT_PANEL_LINES_TOP` / `RIGHT_PANEL_LINE_H`
+  （渲染与命中检测共用同一几何）；`activate_content_row(index)`：
+  大纲行 → 设 `outline_selected` 并 `jump_outline()`；搜索行 → `open_search_hit()`。
+  E2E `contentclick` 点第一行，断言状态栏「跳到 def compute」。
+- **补全前缀过滤**：结果回来时用 `identifier_prefix(editor)`（光标前字母/数字/下划线）
+  过滤 label/insert_text；无匹配就提示而不是弹空列表。抽成自由函数并加单测
+  （`foo.bar_baz` 的三种光标位置）。
+- **自动触发**：只在输入 `.` 且 LSP 就绪/有文件路径时触发一次（避免每个键都打 LSP，
+  也避免干扰 E2E 的普通打字）。
+- **纠偏**：README 说"外部修改没有覆盖/重载选择框"是过时的——代码里早有
+  `conflict_modal`（覆盖/重载/取消），本次只改文档；也把"补全不按前缀过滤"改成实际行为。
+
+计数：`cargo test --workspace` **237 passed / 22 套件 / 0 warning**；E2E 默认 28 条
+（+opt-in 2 条，共 30 条）。

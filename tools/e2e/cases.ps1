@@ -1,6 +1,6 @@
-﻿# MyNova 窗口 E2E 冒烟用例（29 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（30 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
-# scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline / treeops / contentpanel / tabclose；opt-in：debug-real / ssh）。
+# scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline / treeops / contentpanel / contentclick / tabclose；opt-in：debug-real / ssh）。
 #
 # 依赖（已构建好，脚本不会重新编译主应用）：
 #   target\debug\mynova-app.exe
@@ -477,6 +477,21 @@ function Assert-AltDragCase {
     }
     if ($typed -lt 0) { throw '输入 Z 后三行没有同时替换（期望 aZa/bZb/cZc）' }
     return "Alt+拖拽 3 行矩形选区（STATE #$dragged），输入后 aZa/bZb/cZc（STATE #$typed）"
+}
+
+# 内容面板点击：点大纲第一行，跳到 def compute（状态栏 + 光标位置）。
+function Assert-ContentClickCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    if ($states.Count -eq 0) { throw '没有收到 STATE 行（MYNOVA_DEBUG_STATE 没生效？）' }
+    $hit = -1
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        if ("$($states[$i].status)" -match '跳到 def compute') { $hit = $i; break }
+    }
+    if ($hit -lt 0) {
+        throw "点大纲行后没有跳到 compute（最后 status：$($states[-1].status)）"
+    }
+    return "内容面板点击：跳到大纲条目 compute（STATE #$hit）"
 }
 
 # 侧栏新建文件：命令面板 tree new file → 侧栏出现 untitled.txt。
@@ -1532,6 +1547,18 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-ContentPanelCase $ctx }
         Expect = '内容面板：大纲显示 compute'
+    },
+    @{
+        # 内容面板点击：大纲第一行 → 跳到 compute（x 在面板内，y=90 对应第一行）。
+        Name        = 'contentclick'
+        Fixture     = 'debug_demo.py'
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,content,SPACE,outline,ENTER'; PostMs = 800; Png = 'contentclick-before.png' },
+            @{ Click = '1700,90'; PostMs = 500; Png = 'contentclick.png' }
+        )
+        Check  = { param($ctx) Assert-ContentClickCase $ctx }
+        Expect = '内容面板点击：大纲行 → 跳到 compute'
     },
     @{
         # 标签关闭按钮：点标签右侧 ×（TAB_START_X+TAB_WIDTH-10, y=16）。

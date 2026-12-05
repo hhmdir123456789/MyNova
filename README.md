@@ -72,7 +72,7 @@
 cargo build --release --bin mynova-app
 cargo run --release --bin mynova-app -- README.md
 cargo run --release --bin mynova-app -- path/to/project   # 打开文件夹
-cargo test --workspace        # 236 passed（2026-12-05）
+cargo test --workspace        # 237 passed（2026-12-05）
 ```
 
 字体：优先用系统 `simhei.ttf` / `msyh.ttc` / `consola.ttf`；都不存在时启动会报错退出。
@@ -129,7 +129,7 @@ powershell -ExecutionPolicy Bypass -File scripts\import-wsl-alpine.ps1
 
 ## 端到端验证记录（2026-12-04）
 
-- `cargo test --workspace` → **236 passed, 0 failed**（2026-12-05），0 warning
+- `cargo test --workspace` → **237 passed, 0 failed**（2026-12-05），0 warning
 - 启动窗口后键入 `abc`，Ctrl+S → 磁盘文件出现 `abc`
 - 键入 `abc`，Ctrl+Z，Ctrl+S → 磁盘文件回到原文，没有 `abc`
 - 打开 120 行文件，连按 3 次 PageDown → 窗口显示 `LINE 051`–`LINE 076`
@@ -208,15 +208,15 @@ crates/
   没有语义分析，函数/变量名颜色是启发式的
 - 替换确认是键盘/鼠标模态框：Tab/←/→ 切换，Enter 确认，鼠标点按钮；Esc 取消
 - 编码检测按 BOM/UTF-8/GBK 判定，未知编码会退回 GBK（可能乱码）；暂不支持手动选编码
-- 外部修改时保存会被拒绝（提示重开或另存），没有"覆盖/重载"选择框
+- 外部修改时保存会弹出「覆盖 / 重载 / 取消」模态（`conflict_modal`；原文档写"没有选择框"已过时）
 - 超过 20MB 或含 NUL 的文件拒绝打开；关闭时"保存并退出"对没有路径的新文件会报错并取消
 - 撤销记录区间 diff（`Edit { start, removed, inserted }`），不再是整篇快照；
   预算按旧/新文本字节数累计（200 步 / 64MB），大文件仍受这两个上限约束
 - 标签不支持拖拽重排（有 × 关闭按钮）；侧栏可拖宽；文件树可新建/重命名/删除/刷新（命令面板 / Delete）
 - 项目搜索只搜常见文本扩展名、最多 200 条命中、不支持正则/大小写/全词；结果列表不显示上下文
 - 侧栏文件树最多 2000 行，超出的条目不会显示
-- 补全只有纯文本列表：没有函数签名/文档、不按前缀过滤、不做参数占位；
-  需要服务端返回 items，且 Ctrl+Space 手动触发
+- 补全：纯文本列表（无签名/文档/参数占位）；按光标前标识符前缀过滤；
+  Ctrl+Space 手动触发，输入 `.` 后自动触发一次
 - 没有 LSP 补全弹层之外的代码操作（重命名、格式化、hint 等）
 - 默认不会自带 LSP 服务端：需自行安装 `pyright` / `pylsp`，或用 `MYNOVA_LSP="命令 参数"`
   指定；`tools/mock_lsp.py` 只用于验证协议，不是真的语言服务器
@@ -351,4 +351,4 @@ target\debug\mynova-mcp.exe
 - 菜单项右侧显示快捷键；禁用项灰显，点击/悬停显示原因。
 - 多光标：状态栏显示 N 光标；Esc 清除额外光标；Tab/Shift+Tab、Enter、粘贴均支持全部光标（一步撤销）。
 - 新增 重新加载文件（别名 eload file）：按磁盘重读，保留编码/换行，可撤销。
-- 测试基线：236 passed，0 warnings（2026-12-05）。
+- 测试基线：237 passed，0 warnings（2026-12-05）。
