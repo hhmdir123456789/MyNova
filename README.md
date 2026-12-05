@@ -17,7 +17,7 @@
 | wgpu 绘制窗口与文字 | ✅ | 截图；每帧生成顶点 |
 | 行号栏、光标准星、选区高亮、当前行高亮、状态栏 | ✅ | `docs/editor-dark.png`、`docs/editor-selection.png` |
 | Python 语法高亮（关键字/字符串/注释/数字/内置/装饰器） | ✅ 行级 | `docs/editor-syntax.png`；`syntax.rs` 11 个测试 |
-| 查找栏（输入即搜、全部命中高亮、Enter/Shift+Enter 跳转；大文件防抖到期自动重绘） | ✅ | `docs/e2e/find.png`（E2E 全程无点击，`STATE.find.total=41`） |
+| 查找栏（输入即搜、全部命中高亮、Enter/Shift+Enter 跳转；大文件防抖到期自动重绘） | ✅ | `docs/e2e/find.png`（E2E 全程无点击，`STATE.find.total=42`） |
 | 编码/换行保留（UTF-8/BOM/UTF-16/GBK，LF/CRLF） | ✅ | `fileio` 单测 + GBK 落盘字节一致 |
 | 原子保存 + 外部修改拒绝 + 大文件/二进制拦截 | ✅ | `fileio` 单测 |
 | 关闭未保存提示（保存并退出/不保存/取消） | ✅ | `docs/editor-close-prompt.png` |
@@ -31,7 +31,7 @@
 | LSP 诊断（F8 面板，错误/警告分级） | ✅ | `docs/editor-lsp.png` |
 | LSP 定义跳转（F12） | ✅ | `docs/editor-lsp-definition.png` |
 | LSP 补全弹层（Ctrl+Space，↑↓ 选择、Enter/Tab 插入） | ✅ | `docs/editor-completion.png` |
-| **DAP 调试垂直切片**（F9 断点、`debug start/continue/step/stop`、底部调试面板：状态/调用栈/变量/输出） | ✅ 协议+UI | `docs/e2e/debug.png`；mock 适配器 `tools/mock_dap.py` |
+| **DAP 调试**（F9 断点、`debug start/continue/step/stop`、底部调试面板：状态/调用栈/变量/输出） | ✅ 真实 debugpy | `docs/e2e/debug-real.png`（debugpy 1.8.22）；mock 适配器 `tools/mock_dap.py` 用于默认套件 |
 | 终端命令面板（F6 聚焦，Enter 执行 shell 命令，Esc 退出） | ✅ | `docs/editor-terminal.png` |
 | **PTY 终端**（持久 shell，`cd`/环境变量跨命令保留） | ✅ | `docs/editor-pty.png` |
 | 鼠标编辑（点击定位、拖拽选择、滚轮滚动） | ✅ | `docs/editor-mouse-select.png`、`docs/editor-mouse-scroll.png` |

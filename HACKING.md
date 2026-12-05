@@ -572,7 +572,26 @@ M1–M4 的交付项均已实现并有构建/测试/截图或磁盘证据。后�
   用例 `debug`：F9 第 2 行 → `debug start` → 断言 `stopped_at=debug_demo.py:2` 且
   `variables=["value = 42  (int)"]` → `debug continue` → `active=false`。
 - **test 计数**：`cargo test --workspace` **211 passed / 22 套件 / 0 warning**
-  （+10 mynova-debug）；E2E 16 条。
-- **未验证 / 限制**：真实 `debugpy` 还没联调（只验了协议与 UI 接线）；线程列表、
-  单步后高亮当前行、条件断点/日志断点都没做；`DapClient::request` 是同步阻塞，
-  适配器卡住时 UI 最多卡 2–5s（沿用 LSP 的做法）。
+  （+10 mynova-debug）；E2E 默认 16 条 + opt-in 1 条。
+- **未验证 / 限制**：线程列表、单步后高亮当前行、条件断点/日志断点都没做；
+  `DapClient::request` 是同步阻塞，适配器卡住时 UI 最多卡 2–5s（沿用 LSP 的做法）。
+
+### 3.29 真实 debugpy 联调（2026-12-05）
+
+装了 `debugpy 1.8.22`（`pip install debugpy`）后，用 `MYNOVA_DAP="python -m debugpy.adapter"`
+跑同一个 fixture，暴露出三个只有真适配器才会踩的点：
+
+- **顺序**：`debugpy` 要求 `launch` **先于** `setBreakpoints`——先 setBreakpoints 会返回
+  `success:false "Server is not available"`（debugpy 的调试 server 是 launch 时才起的）。
+  现在的顺序：`initialize → launch → setBreakpoints → configurationDone`。
+- **launch 的 response 是延迟的**：debugpy 收到 `configurationDone` 之后才回 launch 的
+  response（DAP 允许延迟回复）。客户端如果同步等 launch，会死锁。为此 `DapClient` 增加
+  `send_request()`（只发不等），`start_debug()` 用它发 launch，之后照常等
+  setBreakpoints/configurationDone；launch 的迟到 response 被 `request()` 丢弃。
+- **telemetry**：debugpy 启动时先发 `category:"telemetry"` 的 output（ptvsd/debugpy 版本），
+  面板里过滤掉，避免刷屏。
+- **scopes 要用真实 frame id**：`stackTrace` 返回的帧 id 是 2 而不是 1；`poll_debug`
+  用 `top.id` 去请求 `scopes`，才能拿到 `Locals`。
+- **E2E**：新增 opt-in 用例 `debug-real`（`OptIn = $true`，默认套件跳过，`-Only debug-real`
+  才跑；`debug start` 后等 6s 给真适配器启动）。默认 16 条仍用 mock，保证无依赖时也能跑。
+  运行结果：`debug-real` 停在 `debug_demo.py:3`、`value = 42  (int)`，continue 后 terminated。

@@ -46,8 +46,9 @@ impl DapClient {
         })
     }
 
-    /// 发一条 request 并等它的 response（期间到的 event 入队）。
-    pub fn request(&mut self, command: &str, arguments: Value, timeout: Duration) -> Result<Value> {
+    /// 只发 request、不等 response（`launch` 在 debugpy 里会延迟到 configurationDone
+    /// 之后才回；阻塞等会把启动流程卡死）。
+    pub fn send_request(&mut self, command: &str, arguments: Value) -> Result<i64> {
         let id = self.next_id;
         self.next_id += 1;
         let message = json!({
@@ -58,6 +59,12 @@ impl DapClient {
         });
         let stdin = self.stdin.as_mut().context("调试适配器已断开")?;
         write_message(stdin, &message)?;
+        Ok(id)
+    }
+
+    /// 发一条 request 并等它的 response（期间到的 event 入队）。
+    pub fn request(&mut self, command: &str, arguments: Value, timeout: Duration) -> Result<Value> {
+        let id = self.send_request(command, arguments)?;
 
         let deadline = Instant::now() + timeout;
         loop {

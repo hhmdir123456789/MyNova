@@ -51,11 +51,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   底部「调试（DAP）」面板（状态/调用栈/变量/输出）、`STATE.debug`。
   E2E 用 `tools/mock_dap.py`（协议级假适配器）验证：F9 第 2 行 → 暂停
   `debug_demo.py:2` 且 `value=42` → continue 后 terminated。
-- E2E：**16/16 PASS（退出码 0，2026-12-05 07:55–08:00；settingskeys 重试 1 次）**：
+- **真实 debugpy 联调**（2026-12-05 第四轮）：装 `debugpy 1.8.22`，用
+  `python -m debugpy.adapter` 跑通真实调试。踩到并修掉：debugpy 要求 **launch 先于
+  setBreakpoints**；launch 的 response 延迟到 configurationDone 之后（改用
+  `DapClient::send_request` 不等待）；telemetry output 过滤；scopes 用真实 frame id。
+  E2E 新增 opt-in 用例 `debug-real`（默认跳过，`-Only debug-real`）：停在
+  `debug_demo.py:3` 且 `value=42`。
+- E2E：默认 **16/16 PASS（退出码 0，2026-12-05 08:17–08:22；foldclick 重试 1 次）**，
+  opt-in `debug-real` **1/1 PASS**：
   startup/menu/settings/find/terminal/panel + folding + git（模态分两步）+ multicursor
   + settingskeys + altclick + foldclick（含像素断言）+ gitdiff（git diff 面板）
   + altdrag（3 行矩形选区 + 三行同改）+ scissor（正文段 scissor + 4 段区域 ink）
-  + debug（断点 + DAP 面板）；截图与 `*.app.log` 在 `docs/e2e/`。
+  + debug（mock 断点 + DAP 面板）；截图与 `*.app.log` 在 `docs/e2e/`。
 - 崩溃恢复 E2E：`recovery.ps1` **3/3 PASS（2026-12-05 07:41，退出码 0）**——
   自动备份（`.bak` 68 B + meta 1 个）/ 恢复副本（标题带 `*`）/ 清空备份（4→0）。
 - 测试：**211 passed**（+10 mynova-debug：分帧/断点/调用栈与变量解析），22 套件，
@@ -63,19 +70,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
 
 ## 下一步（按顺序，别扩展）
 
-1. **真实调试器联调**：当前只验证了 DAP 协议 + UI 接线（mock 适配器）。
-   下一步：装 `debugpy`（`pip install debugpy`），用 `python -m debugpy.adapter`
-   跑 `tools/e2e/fixtures/debug_demo.py`，确认真实 launch/断点/变量；同步补一条
-   `debug-real` 用例（可用 `-Only debug-real`，默认不跑）。
-2. Notebook / WASM / SSH 仍是占位 crate（12/12/36 行）：挑一个做垂直切片。
-3. `mynova-lsp` / `mynova-terminal` 两个占位 crate 与 app 里的真实实现并存：
+1. Notebook / WASM / SSH 仍是占位 crate（12/12/36 行）：挑一个做垂直切片。
+2. `mynova-lsp` / `mynova-terminal` 两个占位 crate 与 app 里的真实实现并存：
    把 `app/src/lsp.rs`、`pty.rs`+`ansi.rs` 迁到 crate 层，保持测试全绿。
-4. 已知简化：12 IME 预编辑只显示在状态栏；23 不恢复窗口位置；19 搜索无索引
+3. 已知简化：12 IME 预编辑只显示在状态栏；23 不恢复窗口位置；19 搜索无索引
    （大文件全文扫描 + 防抖）。
-5. 侧栏/菜单还没 E2E 的画面：逐块对比、三路合并、方案面板；补截图用例即可。
-6. 改了备份/恢复后重跑 `recovery.ps1`；改了窗口/按键/鼠标路径重跑 `cases.ps1`（16 条）。
-7. 性能：scissor 后顶点数不再被正文右裁剪截断，长行（>1 万字符）需要测一次
+4. 侧栏/菜单还没 E2E 的画面：逐块对比、三路合并、方案面板；补截图用例即可。
+5. 改了备份/恢复后重跑 `recovery.ps1`；改了窗口/按键/鼠标路径重跑 `cases.ps1`
+   （默认 16 条；`debug-real` 改了调试器路径时另跑 `-Only debug-real`）。
+6. 性能：scissor 后顶点数不再被正文右裁剪截断，长行（>1 万字符）需要测一次
    顶点缓冲上限；必要时恢复"超出可视区即跳过"的更早阈值。
+7. 调试增强：线程列表、单步后高亮当前行、条件/日志断点、`attach` 模式。
 
 ## 已知坑
 
@@ -99,6 +104,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   **不要**再无条件 `request_redraw()`——否则事件循环按帧率空转（实测 226 条 STATE/会话）。
 - DAP 适配器用 `MYNOVA_DAP="program args"` 覆盖；E2E 默认用 `tools/mock_dap.py`，
   它不跑 Python，只验证协议与 UI。`DapClient::request` 是同步阻塞（超时 2–5s）。
+- debugpy 的顺序是 `initialize → launch → setBreakpoints → configurationDone`；
+  launch 的 response 延迟到 configurationDone 之后，必须用 `send_request()` 发、不能同步等。
+- `debug-real` 是 opt-in 用例（`OptIn`），默认套件跳过；装了 debugpy 才用
+  `-Only debug-real` 跑。
 - E2E 必须隔离 `MYNOVA_BACKUP_DIR`（`cases.ps1` 已指到 %TEMP%）：用户真实备份会弹
   「恢复最近备份」并吞掉按键，实测串到旧文件。
 - `cargo build --workspace` 会因 `mynova-mcp.exe` 被占用失败；用 `-p mynova-app`。

@@ -1,4 +1,4 @@
-﻿//! GUI 应用主模块 —— 编辑器窗口与按键处理
+//! GUI 应用主模块 —— 编辑器窗口与按键处理
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -2924,6 +2924,18 @@ impl GuiApp {
                 last_error = format!("{program}: {err}");
                 continue;
             }
+            // debugpy 要求先 launch（它会延迟 response），之后 setBreakpoints 才可用；
+            // 所以 launch 用 send_request 发出去不等待，顺序：initialize → launch →
+            // setBreakpoints → configurationDone。
+            let launch = client.send_request(
+                "launch",
+                serde_json::json!({
+                    "program": path.to_string_lossy(),
+                    "cwd": root.to_string_lossy(),
+                    "stopOnEntry": false,
+                    "console": "internalConsole",
+                }),
+            );
             let lines = self.debug.breakpoints.lines_for(&path);
             let breakpoints = serde_json::json!({
                 "source": { "path": path.to_string_lossy() },
@@ -2936,15 +2948,6 @@ impl GuiApp {
                 "setBreakpoints",
                 breakpoints,
                 std::time::Duration::from_secs(3),
-            );
-            let launch = client.request(
-                "launch",
-                serde_json::json!({
-                    "program": path.to_string_lossy(),
-                    "cwd": root.to_string_lossy(),
-                    "stopOnEntry": false,
-                }),
-                std::time::Duration::from_secs(5),
             );
             if let Err(err) = launch {
                 last_error = format!("{program}: launch 失败: {err}");
@@ -3077,6 +3080,14 @@ impl GuiApp {
                     self.debug.variables.clear();
                 }
                 "output" => {
+                    // debugpy 会先发 ptvsd/debugpy 的 telemetry，别把它刷进调试面板。
+                    let category = body
+                        .get("category")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("");
+                    if category == "telemetry" {
+                        continue;
+                    }
                     if let Some(text) = body.get("output").and_then(|value| value.as_str()) {
                         self.debug.output.push(text.trim_end().to_string());
                         if self.debug.output.len() > 200 {

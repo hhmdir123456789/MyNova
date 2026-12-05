@@ -4,6 +4,6 @@ region ink=0.0693 spec=120,290,400,40
 capture attempt=1 1900x1000 center_nonwhite=1.0000 (min 0.2000)
 region ink=0.0000 spec=1604,290,180,40
 capture attempt=1 1900x1000 center_nonwhite=1.0000 (min 0.2000)
-region ink=0.1012 spec=1594,50,220,170
+region ink=0.1009 spec=1594,50,220,170
 capture attempt=1 1900x1000 center_nonwhite=1.0000 (min 0.2000)
-region ink=0.3655 spec=20,920,800,25
+region ink=0.3660 spec=20,920,800,25

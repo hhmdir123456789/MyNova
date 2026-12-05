@@ -1,6 +1,6 @@
-﻿# MyNova 窗口 E2E 冒烟用例（16 类：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（17 类，含 1 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
-# scissor / debug）。
+# scissor / debug；opt-in：debug-real）。
 #
 # 依赖（已构建好，脚本不会重新编译主应用）：
 #   target\debug\mynova-app.exe
@@ -475,6 +475,33 @@ function Assert-AltDragCase {
     }
     if ($typed -lt 0) { throw '输入 Z 后三行没有同时替换（期望 aZa/bZb/cZc）' }
     return "Alt+拖拽 3 行矩形选区（STATE #$dragged），输入后 aZa/bZb/cZc（STATE #$typed）"
+}
+
+# 真实 debugpy 联调（opt-in）：需要 `pip install debugpy`，默认不跑，用 -Only debug-real。
+function Assert-RealDebugCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    if ($states.Count -eq 0) { throw '没有收到 STATE 行（MYNOVA_DEBUG_STATE 没生效？）' }
+    $stoppedAt = -1
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $debug = $states[$i].debug
+        if (-not $debug.active) { continue }
+        if ("$($debug.stopped_at)" -notmatch 'debug_demo\.py:3$') { continue }
+        if (@($debug.variables) -contains 'value = 42  (int)') {
+            $stoppedAt = $i
+            break
+        }
+    }
+    if ($stoppedAt -lt 0) {
+        $last = $states[-1].debug
+        throw "真实 debugpy 没有停在 debug_demo.py:3 或变量不对（最后 status=$($last.status), stopped_at=$($last.stopped_at), vars=$(@($last.variables) -join '; ')）"
+    }
+    $endedAt = -1
+    for ($i = $stoppedAt + 1; $i -lt $states.Count; $i++) {
+        if (-not $states[$i].debug.active) { $endedAt = $i; break }
+    }
+    if ($endedAt -lt 0) { throw '真实 debugpy debug continue 后没有 terminated' }
+    return "真实 debugpy：暂停 debug_demo.py:3、value=42（STATE #$stoppedAt）；continue 后结束（STATE #$endedAt）"
 }
 
 # scissor：正文与覆盖层拆 draw call，只有正文段设 scissor。
@@ -1076,6 +1103,22 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-DebugCase $ctx }
         Expect = 'F9 断点行 2；debug start 后暂停 debug_demo.py:2 且 value=42；debug continue 后 terminated'
+    },
+    @{
+        # 真实 debugpy 联调（opt-in，需 pip install debugpy）：默认套件不跑。
+        #   powershell -File tools\e2e\cases.ps1 -Only debug-real
+        Name        = 'debug-real'
+        OptIn       = $true
+        Fixture     = 'debug_demo.py'
+        Env         = @{ MYNOVA_DAP = 'python -m debugpy.adapter' }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,DOWN,DOWN,F9'; PostMs = 500; Png = 'debug-real-breakpoint.png' },
+            @{ Keys = 'CTRL+SHIFT+P,debug,SPACE,start,ENTER'; PostMs = 6000; Png = 'debug-real.png' },
+            @{ Keys = 'CTRL+SHIFT+P,debug,SPACE,continue,ENTER'; PostMs = 3000; Png = 'debug-real-continued.png' }
+        )
+        Check  = { param($ctx) Assert-RealDebugCase $ctx }
+        Expect = '真实 debugpy：F9 第 3 行；暂停 debug_demo.py:3 且 value=42；continue 后 terminated'
     }
 )
 
@@ -1092,6 +1135,13 @@ if ($Only) {
         throw "-Only '$Only' 没有匹配任何用例（可用：$($cases.Name -join ', ')）"
     }
     Write-Host "只跑用例: $($runCases.Name -join ', ')"
+} else {
+    # OptIn 用例（依赖额外环境，如 debugpy）默认不跑；用 -Only 显式指定。
+    $runCases = @($cases | Where-Object { -not $_['OptIn'] })
+    $optIn = @($cases | Where-Object { $_['OptIn'] })
+    if ($optIn.Count -gt 0) {
+        Write-Host ("默认跳过 opt-in 用例: " + (($optIn | ForEach-Object { $_['Name'] }) -join ', ') + "（用 -Only 指定）")
+    }
 }
 try {
     if ($NoLock) {
