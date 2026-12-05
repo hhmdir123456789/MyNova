@@ -26,7 +26,7 @@
 | **替换 UI**（Ctrl+H，Tab 切换字段，Enter 单次，Shift+Enter 上一个，Ctrl+Enter 模态确认） | ✅ | `docs/editor-replace.png`、`docs/editor-replace-modal.png` || **top 实测**（WSL Alpine，`wsl -d Alpine -- top`） | ✅ | `docs/editor-top.png` |
 | 多标签页（点击/Ctrl+Tab 切换、Ctrl+W 关闭、独立撤销历史） | ✅ | `docs/editor-tabs.png`、`docs/editor-tabs-modified.png` |
 | 文件树侧栏（打开文件夹、展开/折叠、点击打开） | ✅ | `docs/editor-tree.png` |
-| 项目搜索（跨文件 grep、结果显示在侧栏、Enter 跳转） | ✅ | `docs/editor-search.png` |
+| 项目搜索（跨文件 grep、结果显示在侧栏、Enter 跳转；文件内容按 mtime 缓存） | ✅ | `docs/editor-search.png` |
 | 运行当前文件（F5 → 底部输出面板，stdout/stderr/退出码） | ✅ | `docs/editor-run.png` |
 | LSP 诊断（F8 面板，错误/警告分级） | ✅ | `docs/editor-lsp.png` |
 | LSP 定义跳转（F12） | ✅ | `docs/editor-lsp-definition.png` |

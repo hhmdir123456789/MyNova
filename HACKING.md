@@ -750,3 +750,22 @@ E2E 的 `Prepare` 跑 Python 会往 stderr 打 asyncssh 的 cryptography 弃用�
 `window.outer_position()`/`inner_size()` 写回。这条从"已知简化"里去掉。
 
 计数：`cargo test --workspace` **231 passed / 22 套件 / 0 warning**；E2E 默认 19 条。
+
+### 3.35 项目搜索加内容缓存（2026-12-05）
+
+"搜索无索引"里最容易吃到成本的是**侧栏项目搜索**：`Ctrl+Shift+F` 后每敲一个字符都会
+`search_project()` 一次，旧实现每次都把整棵树的文本文件重新 `read_to_string`。
+
+- `explorer::SearchIndex`：`HashMap<PathBuf, CachedFile{mtime,len,lines}>`；查询时遍历
+  同一套 skip/扩展名/大小规则，文件 `mtime + len` 未变就用缓存的行，变了才重读。
+  本轮没遍历到的路径在查询结束时 `retain` 掉，避免删文件后缓存泄漏。
+- `last_stats() -> (scanned, cached)`：本次查询读盘/命中缓存的文件数；GUI 写进
+  `STATE.search {hits, scanned, cached}`，单测直接断言"第二次查询 scanned=0, cached=2"。
+- GUI：`GuiApp.search_index` 跨查询复用；`search_project()` 保留为一次性索引的兼容包装
+  （旧测试/调用方不变）。
+- 单测 +2：`search_index_reuses_file_cache_across_queries`（第二次全命中缓存）、
+  `search_index_invalidates_when_file_changes`（改文件后旧命中消失、mtime 变重读）。
+- 诚实边界：**文件内查找（顶栏 find）仍是全文扫描**——正在编辑的文本每个按键都在变，
+  建索引要每次重建，收益为负；它靠防抖限制频率，这条限制保留在 STATE。
+
+计数：`cargo test --workspace` **233 passed / 22 套件 / 0 warning**；E2E 默认 19 条。

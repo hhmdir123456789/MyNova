@@ -137,66 +137,151 @@ pub fn is_text_candidate(path: &Path) -> bool {
 }
 
 /// 在目录内逐行搜索，返回最多 `max_hits` 条命中。
-pub fn search_project(root: &Path, query: &str, max_hits: usize) -> Vec<SearchHit> {
-    let mut hits = Vec::new();
-    if query.is_empty() {
-        return hits;
-    }
-    search_dir(root, query, max_hits, &mut hits);
-    hits
+struct CachedFile {
+    mtime: Option<std::time::SystemTime>,
+    len: u64,
+    lines: Vec<String>,
 }
 
-fn search_dir(dir: &Path, query: &str, max_hits: usize, hits: &mut Vec<SearchHit>) {
-    if hits.len() >= max_hits {
-        return;
-    }
-    let Ok(read_dir) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut items: Vec<_> = read_dir
-        .filter_map(|entry| entry.ok())
-        .filter(|entry| {
-            // 跳过符号链接，避免目录环/重复遍历
-            let is_symlink = entry.file_type().map(|t| t.is_symlink()).unwrap_or(false);
-            !is_symlink && should_show(&entry.path())
-        })
-        .collect();
-    items.sort_by(|a, b| a.file_name().to_string_lossy().cmp(&b.file_name().to_string_lossy()));
+/// 项目搜索的内容缓存（按 mtime + 长度失效）。
+///
+/// 侧栏搜索每敲一个字符都会重查整个项目；没有缓存时每个键位都要把所有文本文件
+/// 重新读盘。这里把"文件 → 行"缓存起来，文件没变（mtime/len 相同）就直接复用；
+/// 变了才重读。`last_stats()` 返回本次查询读盘/命中缓存的文件数，供测试与 STATE 用。
+#[derive(Default)]
+pub struct SearchIndex {
+    files: std::collections::HashMap<PathBuf, CachedFile>,
+    scanned: usize,
+    cached: usize,
+}
 
-    for item in items {
+impl SearchIndex {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// (本次读盘文件数, 本次命中缓存文件数)
+    pub fn last_stats(&self) -> (usize, usize) {
+        (self.scanned, self.cached)
+    }
+
+    pub fn search(&mut self, root: &Path, query: &str, max_hits: usize) -> Vec<SearchHit> {
+        self.scanned = 0;
+        self.cached = 0;
+        let mut hits = Vec::new();
+        if query.is_empty() {
+            return hits;
+        }
+        let mut seen = std::collections::HashSet::new();
+        self.search_dir(root, query, max_hits, &mut hits, &mut seen);
+        self.files.retain(|path, _| seen.contains(path));
+        hits
+    }
+
+    fn search_dir(
+        &mut self,
+        dir: &Path,
+        query: &str,
+        max_hits: usize,
+        hits: &mut Vec<SearchHit>,
+        seen: &mut std::collections::HashSet<PathBuf>,
+    ) {
         if hits.len() >= max_hits {
             return;
         }
-        let path = item.path();
-        if path.is_dir() {
-            search_dir(&path, query, max_hits, hits);
-            continue;
-        }
-        if !is_text_candidate(&path) {
-            continue;
-        }
-        if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(u64::MAX) > MAX_SEARCH_FILE_BYTES {
-            continue;
-        }
-        let Ok(content) = std::fs::read_to_string(&path) else {
-            continue;
+        let Ok(read_dir) = std::fs::read_dir(dir) else {
+            return;
         };
-        for (index, line) in content.lines().enumerate() {
-            if line.contains(query) {
-                let byte = line.find(query).unwrap_or(0);
+        let mut items: Vec<_> = read_dir
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| {
+                let is_symlink = entry.file_type().map(|t| t.is_symlink()).unwrap_or(false);
+                !is_symlink && should_show(&entry.path())
+            })
+            .collect();
+        items.sort_by(|a, b| a.file_name().to_string_lossy().cmp(&b.file_name().to_string_lossy()));
+
+        for item in items {
+            if hits.len() >= max_hits {
+                return;
+            }
+            let path = item.path();
+            if path.is_dir() {
+                self.search_dir(&path, query, max_hits, hits, seen);
+                continue;
+            }
+            if !is_text_candidate(&path) {
+                continue;
+            }
+            let Ok(meta) = std::fs::metadata(&path) else {
+                continue;
+            };
+            if meta.len() > MAX_SEARCH_FILE_BYTES {
+                continue;
+            }
+            seen.insert(path.clone());
+            let remaining = max_hits - hits.len();
+            hits.extend(self.search_file(&path, query, remaining, meta));
+        }
+    }
+
+    fn search_file(
+        &mut self,
+        path: &Path,
+        query: &str,
+        limit: usize,
+        meta: std::fs::Metadata,
+    ) -> Vec<SearchHit> {
+        let mtime = meta.modified().ok();
+        let len = meta.len();
+        let fresh = self
+            .files
+            .get(path)
+            .map(|cached| cached.mtime == mtime && cached.len == len)
+            .unwrap_or(false);
+        if fresh {
+            self.cached += 1;
+        } else {
+            let Ok(content) = std::fs::read_to_string(path) else {
+                return Vec::new();
+            };
+            self.scanned += 1;
+            let lines = content.lines().map(str::to_string).collect();
+            self.files.insert(
+                path.to_path_buf(),
+                CachedFile {
+                    mtime,
+                    len,
+                    lines,
+                },
+            );
+        }
+        let Some(cached) = self.files.get(path) else {
+            return Vec::new();
+        };
+        let mut hits = Vec::new();
+        for (index, line) in cached.lines.iter().enumerate() {
+            if let Some(byte) = line.find(query) {
                 let col = line[..byte].chars().count();
                 hits.push(SearchHit {
-                    path: path.clone(),
+                    path: path.to_path_buf(),
                     line: index + 1,
                     col,
                     text: truncate(line.trim(), 120),
                 });
-                if hits.len() >= max_hits {
-                    return;
+                if hits.len() >= limit {
+                    break;
                 }
             }
         }
+        hits
     }
+}
+
+/// 在目录内逐行搜索，返回最多 `max_hits` 条命中（一次性索引，仅供测试用）。
+#[cfg(test)]
+pub fn search_project(root: &Path, query: &str, max_hits: usize) -> Vec<SearchHit> {
+    SearchIndex::new().search(root, query, max_hits)
 }
 
 fn truncate(text: &str, max_chars: usize) -> String {
@@ -327,6 +412,35 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].line, 2);
         assert_eq!(hits[0].col, 0);
+    }
+
+    #[test]
+    fn search_index_reuses_file_cache_across_queries() {
+        let tree = TempTree::new("index-cache");
+        fs::write(tree.root.join("a.py"), "def a():\n    pass\n").unwrap();
+        fs::write(tree.root.join("b.py"), "def b():\n    pass\n").unwrap();
+        let mut index = SearchIndex::new();
+        let first = index.search(&tree.root, "def", 10);
+        assert_eq!(first.len(), 2);
+        assert_eq!(index.last_stats(), (2, 0), "第一次应读盘 2 个文件");
+        let second = index.search(&tree.root, "pass", 10);
+        assert_eq!(second.len(), 2);
+        assert_eq!(index.last_stats(), (0, 2), "第二次应全部命中缓存");
+    }
+
+    #[test]
+    fn search_index_invalidates_when_file_changes() {
+        let tree = TempTree::new("index-invalidate");
+        let path = tree.root.join("a.py");
+        fs::write(&path, "alpha\n").unwrap();
+        let mut index = SearchIndex::new();
+        assert_eq!(index.search(&tree.root, "alpha", 10).len(), 1);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        fs::write(&path, "beta\n").unwrap();
+        assert_eq!(index.search(&tree.root, "alpha", 10).len(), 0, "改文件后旧命中必须消失");
+        assert_eq!(index.last_stats(), (1, 0), "mtime 变了应重读一次");
+        assert_eq!(index.search(&tree.root, "beta", 10).len(), 1);
+        assert_eq!(index.last_stats(), (0, 1));
     }
 
     #[test]

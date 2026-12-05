@@ -228,6 +228,8 @@ pub struct GuiApp {
     pub active: usize,
     pub cursor_pos: (f32, f32),
     pub sidebar: Sidebar,
+    /// 项目搜索的内容缓存（跨查询复用，mtime 失效）。
+    pub search_index: explorer::SearchIndex,
     pub panel: BottomPanel,
     pub lsp: LspState,
     pub debug: DebugUi,
@@ -365,6 +367,7 @@ impl GuiApp {
             active: 0,
             cursor_pos: (0.0, 0.0),
             sidebar: Sidebar::new(),
+            search_index: explorer::SearchIndex::new(),
             panel: BottomPanel::new(),
             lsp: LspState::new(),
             debug: DebugUi::new(),
@@ -3363,7 +3366,7 @@ impl GuiApp {
             return;
         };
         self.sidebar.search_hits =
-            explorer::search_project(&root, &self.sidebar.search_query, 200);
+            self.search_index.search(&root, &self.sidebar.search_query, 200);
         self.sidebar.search_selected = 0;
     }
 
@@ -7211,6 +7214,11 @@ impl GuiApp {
                     "total": self.editor.find_results.len(),
                     "current": self.editor.current_find_index,
                     "pending": self.find_pending.is_some(),
+                },
+                "search": {
+                    "hits": self.sidebar.search_hits.len(),
+                    "scanned": self.search_index.last_stats().0,
+                    "cached": self.search_index.last_stats().1,
                 },
                 "debug": {
                     "active": self.debug.active,
