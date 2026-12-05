@@ -231,6 +231,10 @@ pub struct GuiApp {
     pub panel: BottomPanel,
     pub lsp: LspState,
     pub debug: DebugUi,
+    /// WASM 沙箱面板内容（`None` 表示没跑过）。
+    pub wasm_lines: Option<Vec<String>>,
+    pub wasm_value: Option<i32>,
+    pub wasm_logs: Vec<String>,
     pub completion: Option<CompletionState>,
     pub completion_rx: Option<Receiver<Vec<lsp::CompletionItem>>>,
     pub terminal: TerminalState,
@@ -355,6 +359,9 @@ impl GuiApp {
             panel: BottomPanel::new(),
             lsp: LspState::new(),
             debug: DebugUi::new(),
+            wasm_lines: None,
+            wasm_value: None,
+            wasm_logs: Vec::new(),
             completion: None,
             completion_rx: None,
             terminal: TerminalState::new(),
@@ -1336,6 +1343,7 @@ impl GuiApp {
             "调试继续" => self.debug_command("continue", "继续"),
             "调试单步" => self.debug_command("next", "单步"),
             "调试停止" => self.stop_debug(true),
+            "WASM 沙箱" => self.run_wasm_demo(),
             "Git 提交" => {
                 // 只在真实仓库里打开模态：没有 .git 时直接提示，避免提交到用户
                 // 没意识到的目录（E2E 也在临时仓库里跑）。
@@ -3109,6 +3117,40 @@ impl GuiApp {
         if changed {
             self.window.request_redraw();
         }
+    }
+
+    /// WASM 沙箱演示：跑内置 DEMO_WAT（燃料上限、无 WASI、只暴露 mynova.log）。
+    fn run_wasm_demo(&mut self) {
+        let outcome = mynova_wasm::Sandbox::new()
+            .and_then(|sandbox| sandbox.run_wat(mynova_wasm::DEMO_WAT, "demo", &[]));
+        match outcome {
+            Ok(outcome) => {
+                self.wasm_value = Some(outcome.value);
+                self.wasm_logs = outcome.logs.clone();
+                let mut lines = vec![
+                    format!(
+                        "沙箱：Wasmtime（fuel={}，无 WASI，只暴露 mynova.log）",
+                        mynova_wasm::DEFAULT_FUEL
+                    ),
+                    format!("demo() = {}", outcome.value),
+                ];
+                for log in &outcome.logs {
+                    lines.push(format!("log: {log}"));
+                }
+                self.wasm_lines = Some(lines);
+                self.show_status(&format!("WASM 沙箱：demo() = {}", outcome.value));
+            }
+            Err(err) => {
+                self.wasm_value = None;
+                self.wasm_logs.clear();
+                self.wasm_lines = Some(vec![format!("WASM 沙箱失败：{err:#}")]);
+                self.show_status("WASM 沙箱执行失败");
+            }
+        }
+        self.panel.visible = true;
+        self.lsp.show_diagnostics = false;
+        self.terminal.active = false;
+        self.window.request_redraw();
     }
 
     pub fn open_folder(&mut self, path: PathBuf) {
@@ -5954,6 +5996,25 @@ impl GuiApp {
                     bg: self.theme.gutter_bg,
                     title_fg: self.theme.status_fg,
                 })
+            } else if let Some(lines) = &self.wasm_lines {
+                let mut panel_lines = Vec::new();
+                for (index, text) in lines.iter().enumerate() {
+                    let color = if index == 1 {
+                        [200, 200, 160]
+                    } else {
+                        [150, 200, 150]
+                    };
+                    panel_lines.push(PanelLine {
+                        text: format!("  {text}"),
+                        color,
+                    });
+                }
+                Some(PanelView {
+                    title: "WASM 沙箱（fuel 上限 · 无 WASI · 只暴露 mynova.log）".to_string(),
+                    lines: panel_lines,
+                    bg: self.theme.gutter_bg,
+                    title_fg: self.theme.status_fg,
+                })
             } else if self.show_outline {
                 let mut lines: Vec<PanelLine> = self
                     .outline_items
@@ -7000,6 +7061,11 @@ impl GuiApp {
                         })
                         .unwrap_or_default(),
                 },
+                "wasm": {
+                    "value": self.wasm_value,
+                    "logs": &self.wasm_logs,
+                    "visible": self.wasm_lines.is_some(),
+                },
                 "status": frame.status,
             });
             eprintln!("STATE {state}");
@@ -7330,6 +7396,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "调试继续",
     "调试单步",
     "调试停止",
+    "WASM 沙箱",
     "取消方案验收",
     "切换方案状态",
     "保存并格式化",
@@ -7475,6 +7542,7 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("debug continue", "调试继续"),
         ("debug step", "调试单步"),
         ("debug stop", "调试停止"),
+        ("wasm sandbox", "WASM 沙箱"),
         ("cancel acceptance", "取消方案验收"),
         ("cycle scheme", "切换方案状态"),
         ("format and save", "保存并格式化"),

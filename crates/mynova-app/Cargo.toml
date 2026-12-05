@@ -18,3 +18,4 @@ portable-pty = "0.8"
 mynova-core = { path = "../mynova-core" }
 mynova-debug = { path = "../mynova-debug" }
 mynova-gpu = { path = "../mynova-gpu" }
+mynova-wasm = { path = "../mynova-wasm" }

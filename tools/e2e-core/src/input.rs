@@ -11,6 +11,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::SetCursorPos;
 
 use crate::error::{E2eError, Result};
+use crate::window::ensure_foreground;
 
 /// 组合键按下后到松开之间的停顿。winit 在收到 WM_KEYDOWN 时用
 /// GetKeyboardState 读取修饰键状态；如果按下/松开在同一瞬间全部入队，
@@ -283,6 +284,8 @@ pub fn parse_drag(spec: &str) -> Result<(i32, i32, i32, i32)> {
 pub fn drag(hwnd: HWND, spec: &str, modifiers: &str) -> Result<()> {
     let (x1, y1, x2, y2) = parse_drag(spec)?;
     let modifiers = parse_click_modifiers(modifiers)?;
+    // 长时间套件跑下来前台可能被别的窗口抢走：鼠标事件前再拉回一次。
+    ensure_foreground(hwnd)?;
     let mut p1 = POINT { x: x1, y: y1 };
     unsafe { ClientToScreen(hwnd, &mut p1) }.ok()?;
     let mut p2 = POINT { x: x2, y: y2 };
@@ -319,6 +322,7 @@ pub fn drag(hwnd: HWND, spec: &str, modifiers: &str) -> Result<()> {
 }
 
 pub fn click_at(hwnd: HWND, x: i32, y: i32, modifiers: &str) -> Result<()> {
+    ensure_foreground(hwnd)?;
     let modifiers = parse_click_modifiers(modifiers)?;
     for modifier in &modifiers {
         send(&[key_input(*modifier, false)])?;

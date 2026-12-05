@@ -595,3 +595,37 @@ M1–M4 的交付项均已实现并有构建/测试/截图或磁盘证据。后�
 - **E2E**：新增 opt-in 用例 `debug-real`（`OptIn = $true`，默认套件跳过，`-Only debug-real`
   才跑；`debug start` 后等 6s 给真适配器启动）。默认 16 条仍用 mock，保证无依赖时也能跑。
   运行结果：`debug-real` 停在 `debug_demo.py:3`、`value = 42  (int)`，continue 后 terminated。
+
+### 3.30 WASM 沙箱垂直切片（2026-12-05，按 software-dev.md 选角色）
+
+任务：给 `mynova-wasm`（12 行占位）做垂直切片。按 `software-dev.md`「技术栈 → 角色」用
+`agentctl.py tech "Rust wasmtime WebAssembly"` 收窄，采用 **1 主 + 2 辅**：
+
+- 主：**WebAssembly 工程师**（`engineering-webassembly-engineer`）——边界/沙箱/运行时规则；
+- 辅：**Rust 重构专家**（`engineering-rust-refactoring-specialist`）——去掉死依赖、0 warning；
+- 辅：**测试自动化工程师**（`testing-test-automation-engineer`）——E2E 断言 STATE、留证据。
+
+按 WebAssembly 角色的关键规则落地：
+
+- **能力默认拒绝**：不链接 WASI；除 `mynova.log` 外的任何 import 直接报
+  `链接失败：不支持的 import ...`；测试用 `wasi_snapshot_preview1.fd_write` 证明被拒。
+- **有界执行**：`Config::consume_fuel(true)` + 每次运行 `set_fuel(1_000_000)`；
+  死循环模块必须 *可恢复地 trap*（不是把宿主拖死）。
+- **边界最小化**：只支持 i32 参数（≤8 个）、0/1 个 i32 返回值；日志单条上限 4096 B，
+  越界/超长直接丢弃不 panic。
+- GUI：命令面板「WASM 沙箱」跑内置 `DEMO_WAT`（先 `mynova.log("hello from wasm")`，
+  再 `add(40,2)`），底部面板显示结果；`STATE.wasm` 暴露 `value/logs/visible`。
+
+**踩到的坑（重要）**：Wasmtime **24** 的燃料耗尽 trap 在 Windows/MSVC 下会 abort——
+`out_of_gas` libcall 的 longjmp 穿过 `catch_unwind`/SEH，触发 `/GS` 失败
+（`panic_cannot_unwind` → `STATUS_STACK_BUFFER_OVERRUN`，`cargo test` 直接 0xc0000409）。
+上游说明「27 的 fuel trap 用 longjmp，在 MSVC 上 abort；29 重做了 trap handling」，
+所以把 workspace 的 `wasmtime = "24.0"` 升到 **29.0**（Cargo.lock 随之更新）；
+升级后同一测试 `infinite_loop_runs_out_of_fuel` 正常返回可恢复错误。升级还顺带避开
+WASI 资源耗尽一类老 advisories（我们本来就不用 WASI）。
+
+- 单测 7 条：add/日志捕获/死循环燃料耗尽/缺 export/WASI import 被拒/超长日志丢弃/
+  `unreachable` trap 可恢复。
+- E2E：新增 `wasm`（命令面板执行 → 面板可见、`demo()=42`、`log=hello from wasm`）。
+- 计数：`cargo test --workspace` **218 passed / 22 套件 / 0 warning**；E2E 默认 17 条
+  （+opt-in `debug-real`）。

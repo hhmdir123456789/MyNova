@@ -1,6 +1,6 @@
-﻿# MyNova 窗口 E2E 冒烟用例（17 类，含 1 条 opt-in：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（18 类，含 1 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
-# scissor / debug；opt-in：debug-real）。
+# scissor / debug / wasm；opt-in：debug-real）。
 #
 # 依赖（已构建好，脚本不会重新编译主应用）：
 #   target\debug\mynova-app.exe
@@ -475,6 +475,28 @@ function Assert-AltDragCase {
     }
     if ($typed -lt 0) { throw '输入 Z 后三行没有同时替换（期望 aZa/bZb/cZc）' }
     return "Alt+拖拽 3 行矩形选区（STATE #$dragged），输入后 aZa/bZb/cZc（STATE #$typed）"
+}
+
+# WASM 沙箱：命令面板跑内置 demo（fuel 上限、无 WASI），断言 demo()=42 + 日志 + 面板。
+function Assert-WasmCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    if ($states.Count -eq 0) { throw '没有收到 STATE 行（MYNOVA_DEBUG_STATE 没生效？）' }
+    $hit = -1
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $wasm = $states[$i].wasm
+        if ($null -eq $wasm) { continue }
+        if ([int]$wasm.value -ne 42) { continue }
+        if (@($wasm.logs) -notcontains 'hello from wasm') { continue }
+        if (-not $states[$i].panel.visible) { continue }
+        $hit = $i
+        break
+    }
+    if ($hit -lt 0) {
+        $last = $states[-1].wasm
+        throw "WASM 沙箱没有返回 demo()=42 或缺少日志/面板（最后 value=$($last.value), logs=$(@($last.logs) -join '; ')）"
+    }
+    return "WASM 沙箱：demo()=42，log=hello from wasm（STATE #$hit，面板可见）"
 }
 
 # 真实 debugpy 联调（opt-in）：需要 `pip install debugpy`，默认不跑，用 -Only debug-real。
@@ -1103,6 +1125,17 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-DebugCase $ctx }
         Expect = 'F9 断点行 2；debug start 后暂停 debug_demo.py:2 且 value=42；debug continue 后 terminated'
+    },
+    @{
+        # WASM 沙箱垂直切片：命令面板跑内置 demo，断言返回值/日志/面板。
+        Name        = 'wasm'
+        Fixture     = 'debug_demo.py'
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,wasm,SPACE,sandbox,ENTER'; PostMs = 1500; Png = 'wasm.png' }
+        )
+        Check  = { param($ctx) Assert-WasmCase $ctx }
+        Expect = 'WASM 沙箱：demo()=42、log=hello from wasm、面板显示；无 WASI'
     },
     @{
         # 真实 debugpy 联调（opt-in，需 pip install debugpy）：默认套件不跑。
