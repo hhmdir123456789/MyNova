@@ -763,7 +763,7 @@ function Assert-NotebookOutputsCase {
     $states = @($Ctx.States)
     for ($i = 0; $i -lt $states.Count; $i++) {
         $lines = @($states[$i].panel.lines) -join "`n"
-        if ($lines -match 'rich-42' -and $lines -match 'script output' -and $lines -notmatch 'alert\(1\)') {
+        if ($lines -match 'rich-42' -and $lines -match '\[table\] a \| b' -and $lines -match 'script output' -and $lines -notmatch 'alert\(1\)') {
             return "富输出：rich-42 展示、JS 省略（STATE #$i）"
         }
     }

@@ -286,6 +286,9 @@ pub struct GuiApp {
     pub notebook_edit_target: Option<(std::path::PathBuf, usize)>,
     /// sidecar 输出最近读取时间（MCP run 写回后 GUI 载入）。
     pub notebook_sidecar_at: Option<std::time::SystemTime>,
+    /// 本地内核服务（MCP 可连进来复用 GUI 的持久内核）。
+    pub notebook_ipc: Option<std::net::TcpListener>,
+    pub notebook_ipc_port: u16,
     /// SSH 面板内容（`None` 表示没跑过）。
     pub remote_lines: Option<Vec<String>>,
     pub remote_target: String,
@@ -457,6 +460,8 @@ impl GuiApp {
             notebook_poll_at: None,
             notebook_edit_target: None,
             notebook_sidecar_at: None,
+            notebook_ipc: None,
+            notebook_ipc_port: 0,
             remote_lines: None,
             remote_target: String::new(),
             remote_connected: false,
@@ -1598,6 +1603,8 @@ impl GuiApp {
             "Notebook：删除选中 cell" => self.notebook_delete_cell(),
             "Notebook：编辑选中 cell" => self.notebook_edit_cell(),
             "Notebook：查看已有输出" => self.notebook_show_outputs(),
+            "Notebook：打开图片输出" => self.notebook_open_images(),
+            "Notebook：启动本地内核服务" => self.notebook_start_ipc(),
             "Notebook：编辑原始 JSON" => self.edit_notebook_raw(),
             "SSH 演示" => self.run_ssh_demo(),
             "SSH：读取远程文件" => self.read_remote_file(),
@@ -3639,6 +3646,179 @@ impl GuiApp {
         self.refresh_notebook_panel();
         self.panel.visible = true;
         self.show_status("Notebook：已载入文件内已有输出（白名单 MIME）");
+        self.window.request_redraw();
+    }
+
+    /// 启动本地 TCP 服务：MCP 连进来用 GUI 的持久内核跑 cell。
+    fn notebook_start_ipc(&mut self) {
+        if self.notebook_ipc.is_some() {
+            self.show_status(&format!("Notebook 内核服务已在 127.0.0.1:{}", self.notebook_ipc_port));
+            return;
+        }
+        match std::net::TcpListener::bind("127.0.0.1:0") {
+            Ok(listener) => {
+                let _ = listener.set_nonblocking(true);
+                self.notebook_ipc_port = listener
+                    .local_addr()
+                    .map(|addr| addr.port())
+                    .unwrap_or(0);
+                self.notebook_ipc = Some(listener);
+                self.show_status(&format!(
+                    "Notebook 内核服务已启动：127.0.0.1:{}",
+                    self.notebook_ipc_port
+                ));
+            }
+            Err(err) => self.show_status(&format!("启动内核服务失败：{err}")),
+        }
+        self.window.request_redraw();
+    }
+
+    /// 处理本地内核服务的请求（每个连接一行 JSON）。
+    fn poll_notebook_ipc(&mut self) {
+        let Some(listener) = self.notebook_ipc.take() else {
+            self.return_ipc_listener(None);
+            return;
+        };
+        let mut handled = 0;
+        while handled < 4 {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    self.handle_ipc_connection(stream);
+                    handled += 1;
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(_) => break,
+            }
+        }
+        self.return_ipc_listener(Some(listener));
+    }
+
+    fn return_ipc_listener(&mut self, listener: Option<std::net::TcpListener>) {
+        if let Some(listener) = listener {
+            self.notebook_ipc = Some(listener);
+        }
+    }
+
+    fn handle_ipc_connection(&mut self, stream: std::net::TcpStream) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+        let reader = BufReader::new(match stream.try_clone() {
+            Ok(clone) => clone,
+            Err(_) => return,
+        });
+        let mut writer = stream;
+        let mut line = String::new();
+        if reader.take(64 * 1024).read_line(&mut line).is_err() {
+            return;
+        }
+        let reply = match serde_json::from_str::<serde_json::Value>(&line) {
+            Ok(request) => {
+                if request["cmd"].as_str() == Some("run_cell") {
+                    let index = request["index"].as_u64().unwrap_or(0) as usize;
+                    self.run_ipc_cell(index)
+                } else {
+                    serde_json::json!({"ok": false, "error": "unknown cmd"})
+                }
+            }
+            Err(err) => serde_json::json!({"ok": false, "error": format!("bad json: {err}")}),
+        };
+        let _ = writeln!(writer, "{reply}");
+        let _ = writer.flush();
+    }
+
+    fn run_ipc_cell(&mut self, index: usize) -> serde_json::Value {
+        let Some(cell) = self
+            .notebook_cell_list
+            .as_ref()
+            .and_then(|cells| cells.get(index))
+            .cloned()
+        else {
+            return serde_json::json!({"ok": false, "error": "cell index out of range"});
+        };
+        if cell.kind != mynova_notebook::CellKind::Code {
+            return serde_json::json!({"ok": false, "error": "not a code cell"});
+        }
+        if !self.ensure_notebook_kernel() {
+            return serde_json::json!({"ok": false, "error": "kernel unavailable"});
+        }
+        let result = match self.notebook_kernel.as_mut() {
+            Some(kernel) => kernel.execute(&cell.source),
+            None => return serde_json::json!({"ok": false, "error": "kernel unavailable"}),
+        };
+        match result {
+            Ok(output) => {
+                if !output.stdout.trim().is_empty() {
+                    self.notebook_outputs.push(output.stdout.trim().to_string());
+                }
+                if let Some(value) = &output.result {
+                    self.notebook_outputs.push(value.clone());
+                }
+                let error = output
+                    .error
+                    .map(|text| text.lines().last().unwrap_or(&text).to_string());
+                if let Some(err) = &error {
+                    self.notebook_outputs.push(format!("error: {err}"));
+                }
+                self.refresh_notebook_panel();
+                self.show_status(&format!("Notebook：IPC 执行单元 {}", index + 1));
+                self.window.request_redraw();
+                serde_json::json!({
+                    "ok": true,
+                    "index": index,
+                    "stdout": output.stdout,
+                    "result": output.result,
+                    "error": error,
+                })
+            }
+            Err(err) => serde_json::json!({"ok": false, "error": format!("{err:#}")}),
+        }
+    }
+
+    /// 把 ipynb 里的 PNG 输出导出到临时目录并打开第一张（系统查看器）。
+    fn notebook_open_images(&mut self) {
+        let Some(doc) = self.notebook_doc.clone() else {
+            self.show_status("当前 Notebook 没有源文件");
+            return;
+        };
+        let Ok(text) = std::fs::read_to_string(&doc) else {
+            self.show_status("读取 Notebook 失败");
+            return;
+        };
+        let images = mynova_notebook::safe_images(&text);
+        if images.is_empty() {
+            self.show_status("这个 Notebook 没有图片输出");
+            return;
+        }
+        let stem = doc
+            .file_stem()
+            .map(|value| value.to_string_lossy().to_string())
+            .unwrap_or_else(|| "notebook".to_string());
+        let dir = std::env::temp_dir()
+            .join("mynova-notebook-images")
+            .join(stem);
+        let _ = std::fs::create_dir_all(&dir);
+        let mut first = None;
+        for (index, bytes) in images.iter().enumerate() {
+            let path = dir.join(format!("image-{}.png", index + 1));
+            if std::fs::write(&path, bytes).is_ok() && first.is_none() {
+                first = Some(path);
+            }
+        }
+        if let Some(path) = first {
+            #[cfg(target_os = "windows")]
+            let _ = std::process::Command::new("cmd")
+                .args(["/C", "start", "", &path.to_string_lossy()])
+                .spawn();
+            #[cfg(target_os = "macos")]
+            let _ = std::process::Command::new("open").arg(&path).spawn();
+            #[cfg(target_os = "linux")]
+            let _ = std::process::Command::new("xdg-open").arg(&path).spawn();
+            self.show_status(&format!(
+                "Notebook：已导出 {} 张图片到 {}（打开第一张）",
+                images.len(),
+                dir.display()
+            ));
+        }
         self.window.request_redraw();
     }
 
@@ -6735,6 +6915,7 @@ impl GuiApp {
     pub fn render(&mut self) -> Result<()> {
         self.poll_lsp();
         self.poll_notebook_file();
+        self.poll_notebook_ipc();
         if std::env::var_os("MYNOVA_DEBUG_RENDER").is_some() {
             eprintln!(
                 "GUI panel={} term_active={} pty={} diag={}",
@@ -7390,6 +7571,7 @@ impl GuiApp {
                         .as_ref()
                         .map(|cells| cells.len())
                         .unwrap_or(0),
+                    "ipc_port": self.notebook_ipc_port,
                 },
                 "remote": {
                     "target": self.remote_target,
@@ -7766,6 +7948,8 @@ const PALETTE_COMMANDS: &[&str] = &[
     "Notebook：删除选中 cell",
     "Notebook：编辑选中 cell",
     "Notebook：查看已有输出",
+    "Notebook：打开图片输出",
+    "Notebook：启动本地内核服务",
     "Notebook：编辑原始 JSON",
     "SSH 演示",
     "SSH：读取远程文件",
@@ -7947,6 +8131,8 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("notebook remove cell", "Notebook：删除选中 cell"),
         ("notebook edit cell", "Notebook：编辑选中 cell"),
         ("notebook show outputs", "Notebook：查看已有输出"),
+        ("notebook images", "Notebook：打开图片输出"),
+        ("notebook serve", "Notebook：启动本地内核服务"),
         ("notebook edit", "Notebook：编辑原始 JSON"),
         ("ssh demo", "SSH 演示"),
         ("ssh read", "SSH：读取远程文件"),

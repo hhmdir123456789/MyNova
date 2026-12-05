@@ -1298,5 +1298,23 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   `Notebook：查看已有输出` 展示。单测覆盖 rich-42 / image / html / javascript；E2E `notebookoutputs`。
 - **CI**：仍无 remote/gh，第 4 项**无法远端首跑**，只保留本地预检与 `docs/CI.md` 步骤。
 
-计数：`cargo test --workspace` **255 passed / 22 套件 / 0 warning**；E2E 默认 53 条
+计数：`cargo test --workspace` **256 passed / 22 套件 / 0 warning**；E2E 默认 53 条
+（+opt-in 4 条，共 57 条）。
+
+### 3.64 共享内核 IPC、图片查看、表格富输出（2026-12-06）
+
+- **共享内核（GUI ↔ MCP）**：命令 `Notebook：启动本地内核服务` 在 127.0.0.1:0 起 TCP
+  （非阻塞，render 里 poll），每连接一行 JSON：`{"cmd":"run_cell","index":N}` →
+  用 GUI 的持久内核执行，输出进面板，回 `{"ok":true,"stdout":...,"result":...}`。
+  MCP 新工具 `notebook_gui_run_cell {port,index}` 连过去；单测用假 TCP server 验证协议，
+  手工验证 `run_cell index=2` 回 `hello notebook` 且 GUI 状态更新。
+  注意：只绑 127.0.0.1，端口由 GUI 每次随机分配，`STATE.notebook.ipc_port` 可读。
+- **图片输出**：`safe_images()` 白名单 `image/png`、内联 base64 解码、单张上限 8MB；
+  命令 `Notebook：打开图片输出` 导出到 `%TEMP%/mynova-notebook-images/<stem>/` 并用系统
+  查看器打开第一张。**不做 GPU 纹理渲染**（避免引入图片解码依赖）。
+- **表格富输出**：`text/html` 先按 `<tr>/<td>` 解析成 `[table] a | b` 行，行内再去标签；
+  解析失败退回 `[html] ...`。E2E fixture `outputs.ipynb` 含表格，断言 `[table] a | b`。
+- **CI**：仍无 remote/gh，第 4 项无法远端首跑；本地预检已过。
+
+计数：`cargo test --workspace` **256 passed / 22 套件 / 0 warning**；E2E 默认 53 条
 （+opt-in 4 条，共 57 条）。

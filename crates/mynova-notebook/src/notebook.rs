@@ -147,9 +147,16 @@ pub fn safe_outputs(text: &str) -> Vec<String> {
                     } else if let Some(image) = data.get("image/png").and_then(Value::as_str) {
                         lines.push(format!("[image/png: {} bytes]", image.len() * 3 / 4));
                     } else if let Some(html) = value_text(data.get("text/html")) {
-                        let stripped = strip_html(&html);
-                        if !stripped.is_empty() {
-                            lines.push(format!("[html] {}", stripped));
+                        let rows = html_table_rows(&html);
+                        if !rows.is_empty() {
+                            for row in rows {
+                                lines.push(format!("[table] {row}"));
+                            }
+                        } else {
+                            let stripped = strip_html(&html);
+                            if !stripped.is_empty() {
+                                lines.push(format!("[html] {}", stripped));
+                            }
                         }
                     }
                     for key in data.as_object().map(|map| map.keys()).into_iter().flatten() {
@@ -180,6 +187,106 @@ fn value_text(value: Option<&Value>) -> Option<String> {
 }
 
 /// 极简 HTML 去标签（不做实体解码之外的任何解释，避免富输出执行）。
+/// 把简单 `<table>` 转成对齐行文本（`a | b`）；不是表格返回空。
+fn html_table_rows(html: &str) -> Vec<String> {
+    let lower = html.to_lowercase();
+    if !lower.contains("<table") {
+        return Vec::new();
+    }
+    let mut rows = Vec::new();
+    let mut rest = html;
+    while let Some(tr_start) = rest.to_lowercase().find("<tr") {
+        let after = &rest[tr_start..];
+        let Some(tr_end) = after.to_lowercase().find("</tr>") else {
+            break;
+        };
+        let row_html = &after[..tr_end];
+        let mut cells = Vec::new();
+        let mut cell_rest = row_html;
+        loop {
+            let lower_cell = cell_rest.to_lowercase();
+            let Some(cell_start) = lower_cell.find("<td").or_else(|| lower_cell.find("<th")) else {
+                break;
+            };
+            let after_cell = &cell_rest[cell_start..];
+            let Some(open_end) = after_cell.find('>') else { break };
+            let content = &after_cell[open_end + 1..];
+            let lower_content = content.to_lowercase();
+            let close = lower_content.find("</td>").or_else(|| lower_content.find("</th>"));
+            let Some(close) = close else { break };
+            cells.push(strip_html(&content[..close]));
+            cell_rest = &content[close + 5..];
+        }
+        if !cells.is_empty() {
+            rows.push(cells.join(" | "));
+        }
+        rest = &after[tr_end + 5..];
+    }
+    rows
+}
+
+/// 从 ipynb 提取白名单 PNG（base64 解码，单张上限 8MB）。
+pub fn safe_images(text: &str) -> Vec<Vec<u8>> {
+    let Ok(root) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    let mut images = Vec::new();
+    let Some(cells) = root.get("cells").and_then(Value::as_array) else {
+        return images;
+    };
+    for cell in cells {
+        let Some(outputs) = cell.get("outputs").and_then(Value::as_array) else {
+            continue;
+        };
+        for output in outputs {
+            let Some(data) = output.get("data") else { continue };
+            if let Some(raw) = data.get("image/png").and_then(Value::as_str) {
+                if let Some(bytes) = base64_decode(raw) {
+                    if bytes.len() <= 8 * 1024 * 1024 {
+                        images.push(bytes);
+                    }
+                }
+            }
+        }
+    }
+    images
+}
+
+fn base64_decode(input: &str) -> Option<Vec<u8>> {
+    let mut values = Vec::new();
+    for byte in input.bytes() {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            b'\n' | b'\r' | b' ' | b'\t' => continue,
+            _ => return None,
+        };
+        values.push(value);
+    }
+    if values.len() % 4 == 1 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(values.len() * 3 / 4);
+    for chunk in values.chunks(4) {
+        let mut buffer = 0u32;
+        for (index, value) in chunk.iter().enumerate() {
+            buffer |= (*value as u32) << (18 - index * 6);
+        }
+        out.push((buffer >> 16) as u8);
+        if chunk.len() > 2 {
+            out.push((buffer >> 8) as u8);
+        }
+        if chunk.len() > 3 {
+            out.push(buffer as u8);
+        }
+    }
+    Some(out)
+}
+
 fn strip_html(html: &str) -> String {
     let mut out = String::new();
     let mut in_tag = false;
@@ -224,7 +331,8 @@ mod tests {
         let lines = safe_outputs(text);
         assert!(lines.iter().any(|line| line == "42"));
         assert!(lines.iter().any(|line| line.starts_with("[image/png:")));
-        assert!(lines.iter().any(|line| line.starts_with("[html] x")));
+        assert!(lines.iter().any(|line| line == "[table] x"));
+        assert_eq!(safe_images(text), vec![vec![0u8, 0, 0]]);
         assert!(lines.iter().any(|line| line.contains("script output")));
         assert!(!lines.iter().any(|line| line.contains("alert(1)")));
     }

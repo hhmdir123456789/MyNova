@@ -197,6 +197,24 @@ fn notebook_run(path: &Path, limit: Option<usize>) -> anyhow::Result<String> {
     }))?)
 }
 
+fn notebook_gui_run_cell(port: u16, index: usize) -> anyhow::Result<String> {
+    use std::io::{BufRead, BufReader, Write};
+    if port == 0 {
+        anyhow::bail!("需要 port（MyNova 的 Notebook：启动本地内核服务）");
+    }
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))
+        .map_err(|err| anyhow::anyhow!("连接 127.0.0.1:{port} 失败：{err}"))?;
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(15)));
+    writeln!(stream, "{}", json!({"cmd": "run_cell", "index": index}))?;
+    stream.flush()?;
+    let mut reply = String::new();
+    BufReader::new(stream).read_line(&mut reply)?;
+    if reply.trim().is_empty() {
+        anyhow::bail!("GUI 没有返回结果");
+    }
+    Ok(reply.trim().to_string())
+}
+
 fn notebook_outputs(path: &Path) -> anyhow::Result<String> {
     let sidecar = mynova_notebook::sidecar_path(path);
     if !sidecar.exists() {
@@ -323,6 +341,18 @@ fn tool_definitions() -> Value {
                 },
                 "required": ["path"]
             }
+        },
+        {
+            "name": "notebook_gui_run_cell",
+            "description": "Run a cell in the MyNova GUI's persistent kernel (true shared session). Start it with the Notebook：启动本地内核服务 command; connect only to 127.0.0.1.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "port": { "type": "integer" },
+                    "index": { "type": "integer" }
+                },
+                "required": ["port", "index"]
+            }
         }
     ])
 }
@@ -364,6 +394,10 @@ fn call_tool(params: &Value) -> Value {
         ),
         "notebook_run_all" => notebook_run(&notebook_tool_path(Path::new(root), args), None),
         "notebook_outputs" => notebook_outputs(&notebook_tool_path(Path::new(root), args)),
+        "notebook_gui_run_cell" => notebook_gui_run_cell(
+            args["port"].as_u64().unwrap_or(0) as u16,
+            args["index"].as_u64().unwrap_or(0) as usize,
+        ),
         other => Err(anyhow::anyhow!("unknown tool: {other}")),
     };
     match result {
@@ -669,9 +703,10 @@ mod tests {
         assert_eq!(response["result"]["serverInfo"]["name"], "mynova-mcp");
         let list = handle(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 9);
+        assert_eq!(tools.len(), 10);
         assert!(tools.iter().any(|tool| tool["name"] == "task_run"));
         assert!(tools.iter().any(|tool| tool["name"] == "notebook_cells"));
+        assert!(tools.iter().any(|tool| tool["name"] == "notebook_gui_run_cell"));
     }
 
     #[test]
@@ -718,6 +753,29 @@ mod tests {
         let outputs = call_notebook(&root, "notebook_outputs", json!({}));
         assert_eq!(outputs["result"]["isError"], true);
         cleanup(&root);
+    }
+
+    #[test]
+    fn notebook_gui_run_cell_talks_to_local_server() {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(stream.try_clone().unwrap())
+                .read_line(&mut line)
+                .unwrap();
+            assert!(line.contains("run_cell"));
+            writeln!(stream, "{{\"ok\":true,\"result\":\"7\"}}").unwrap();
+        });
+        let response = handle(&json!({
+            "jsonrpc": "2.0", "id": 11, "method": "tools/call",
+            "params": {"name": "notebook_gui_run_cell", "arguments": {"port": port, "index": 0}}
+        }))
+        .unwrap();
+        assert!(response_text(&response).contains("\"ok\":true"));
+        server.join().unwrap();
     }
 
     #[test]
