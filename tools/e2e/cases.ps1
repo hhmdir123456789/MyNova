@@ -1,6 +1,6 @@
-﻿# MyNova 窗口 E2E 冒烟用例（15 类：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（16 类：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
-# scissor）。
+# scissor / debug）。
 #
 # 依赖（已构建好，脚本不会重新编译主应用）：
 #   target\debug\mynova-app.exe
@@ -508,6 +508,39 @@ function Assert-ScissorCase {
     $inks = @($Ctx.E2eLines | Where-Object { $_ -match 'region ink=([0-9.]+)' } |
         ForEach-Object { $matches[1] })
     return "scissor 生效：clip=$clip/$width，body=$bodyStart..$bodyEnd；区域 ink=$($inks -join ' / ')"
+}
+
+# 调试（DAP）：F9 在第 2 行打断点 → 命令面板 debug start（mock 适配器）→ 停在
+# debug_demo.py:2 且变量 value=42 → debug continue → 适配器 terminated。
+function Assert-DebugCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    if ($states.Count -eq 0) { throw '没有收到 STATE 行（MYNOVA_DEBUG_STATE 没生效？）' }
+    $breakpointAt = -1
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        if (@($states[$i].debug.breakpoints) -contains 2) { $breakpointAt = $i; break }
+    }
+    if ($breakpointAt -lt 0) { throw 'F9 后 STATE.debug.breakpoints 里没有第 2 行' }
+    $stoppedAt = -1
+    for ($i = $breakpointAt; $i -lt $states.Count; $i++) {
+        $debug = $states[$i].debug
+        if (-not $debug.active) { continue }
+        if ("$($debug.stopped_at)" -notmatch 'debug_demo\.py:2$') { continue }
+        if (@($debug.variables) -contains 'value = 42  (int)') {
+            $stoppedAt = $i
+            break
+        }
+    }
+    if ($stoppedAt -lt 0) {
+        $last = $states[-1].debug
+        throw "调试没有停在第 2 行或变量不对（最后 status=$($last.status), stopped_at=$($last.stopped_at)）"
+    }
+    $endedAt = -1
+    for ($i = $stoppedAt + 1; $i -lt $states.Count; $i++) {
+        if (-not $states[$i].debug.active) { $endedAt = $i; break }
+    }
+    if ($endedAt -lt 0) { throw 'debug continue 后没有收到 terminated（debug.active 仍为 true）' }
+    return "断点行 2（STATE #$breakpointAt）；暂停 debug_demo.py:2 且 value=42（STATE #$stoppedAt）；继续后结束（STATE #$endedAt）"
 }
 
 # ── 单条用例执行 ───────────────────────────────────────────────
@@ -1029,6 +1062,20 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-ScissorCase $ctx }
         Expect = 'SCISSOR 行证明正文段设了 scissor；正文列有字、面板空白、面板/状态栏不被裁'
+    },
+    @{
+        # 调试垂直切片：F9 断点 → debug start（mock DAP）→ 暂停并显示变量 → continue 结束。
+        Name        = 'debug'
+        Fixture     = 'debug_demo.py'
+        Env         = @{ MYNOVA_DAP = ("python " + (Join-Path $Root 'tools\mock_dap.py')) }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,DOWN,F9'; PostMs = 500; Png = 'debug-breakpoint.png' },
+            @{ Keys = 'CTRL+SHIFT+P,debug,SPACE,start,ENTER'; PostMs = 2000; Png = 'debug.png' },
+            @{ Keys = 'CTRL+SHIFT+P,debug,SPACE,continue,ENTER'; PostMs = 1200; Png = 'debug-continued.png' }
+        )
+        Check  = { param($ctx) Assert-DebugCase $ctx }
+        Expect = 'F9 断点行 2；debug start 后暂停 debug_demo.py:2 且 value=42；debug continue 后 terminated'
     }
 )
 

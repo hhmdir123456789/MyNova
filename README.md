@@ -31,6 +31,7 @@
 | LSP 诊断（F8 面板，错误/警告分级） | ✅ | `docs/editor-lsp.png` |
 | LSP 定义跳转（F12） | ✅ | `docs/editor-lsp-definition.png` |
 | LSP 补全弹层（Ctrl+Space，↑↓ 选择、Enter/Tab 插入） | ✅ | `docs/editor-completion.png` |
+| **DAP 调试垂直切片**（F9 断点、`debug start/continue/step/stop`、底部调试面板：状态/调用栈/变量/输出） | ✅ 协议+UI | `docs/e2e/debug.png`；mock 适配器 `tools/mock_dap.py` |
 | 终端命令面板（F6 聚焦，Enter 执行 shell 命令，Esc 退出） | ✅ | `docs/editor-terminal.png` |
 | **PTY 终端**（持久 shell，`cd`/环境变量跨命令保留） | ✅ | `docs/editor-pty.png` |
 | 鼠标编辑（点击定位、拖拽选择、滚轮滚动） | ✅ | `docs/editor-mouse-select.png`、`docs/editor-mouse-scroll.png` |
@@ -58,7 +59,7 @@
 | **设置模态键盘**（↑↓/Tab 选择、Enter/Space 执行、Esc 关闭，模态期间按键不进正文） | ✅ | `docs/e2e/settingskeys-*.png` |
 | **Git 提交**（命令面板「Git 提交」→ 模态输入信息 → 状态栏 `⎇ 分支 ±N` 刷新） | ✅ | `docs/e2e/git.png`；E2E 在 `%TEMP%` 临时仓库里提交并断言 `git log` |
 | **多光标输入 / 一步撤销**（「添加光标向下」、**Alt+点击** 或 **Alt+拖拽列选**；所有光标同时插入，Ctrl+Z 一次还原） | ✅ | `docs/e2e/multicursor-typed.png`、`docs/e2e/altclick-typed.png`、`docs/e2e/altdrag-typed.png` |
-| LSP / DAP / 终端 / Notebook / SSH / WASM | ❌ 仅占位 | 对应 crate 是 3–6 行类型骨架 |
+| Notebook / SSH / WASM / 独立 LSP·终端 crate | ❌ 占位 | 对应 crate 仍是 11–36 行骨架；LSP/终端真实实现在 `mynova-app` |
 
 ## 快速开始
 
@@ -68,7 +69,7 @@
 cargo build --release --bin mynova-app
 cargo run --release --bin mynova-app -- README.md
 cargo run --release --bin mynova-app -- path/to/project   # 打开文件夹
-cargo test --workspace        # 201 passed（2026-12-05）
+cargo test --workspace        # 211 passed（2026-12-05）
 ```
 
 字体：优先用系统 `simhei.ttf` / `msyh.ttc` / `consola.ttf`；都不存在时启动会报错退出。
@@ -110,6 +111,7 @@ powershell -ExecutionPolicy Bypass -File scripts\import-wsl-alpine.ps1
 | Ctrl+Shift+F | 项目搜索（侧栏输入，Enter 打开命中） |
 | F5 | 运行当前 Python 文件（输出到底部面板） |
 | F8 | LSP 诊断面板（当前文件） |
+| F9 | 切换当前行断点（调试会话中同步给 DAP 适配器） |
 | F12 | LSP 跳转到定义 |
 | Ctrl+Space | LSP 补全弹层（↑↓ 选择，Enter/Tab 插入，Esc 关闭） |
 | F6 | 终端面板聚焦 / 退出（PTY shell，Enter 执行命令） |
@@ -124,7 +126,7 @@ powershell -ExecutionPolicy Bypass -File scripts\import-wsl-alpine.ps1
 
 ## 端到端验证记录（2026-12-04）
 
-- `cargo test --workspace` → **201 passed, 0 failed**（2026-12-05），0 warning
+- `cargo test --workspace` → **211 passed, 0 failed**（2026-12-05），0 warning
 - 启动窗口后键入 `abc`，Ctrl+S → 磁盘文件出现 `abc`
 - 键入 `abc`，Ctrl+Z，Ctrl+S → 磁盘文件回到原文，没有 `abc`
 - 打开 120 行文件，连按 3 次 PageDown → 窗口显示 `LINE 051`–`LINE 076`
@@ -346,4 +348,4 @@ target\debug\mynova-mcp.exe
 - 菜单项右侧显示快捷键；禁用项灰显，点击/悬停显示原因。
 - 多光标：状态栏显示 N 光标；Esc 清除额外光标；Tab/Shift+Tab、Enter、粘贴均支持全部光标（一步撤销）。
 - 新增 重新加载文件（别名 eload file）：按磁盘重读，保留编码/换行，可撤销。
-- 测试基线：201 passed，0 warnings（2026-12-05）。
+- 测试基线：211 passed，0 warnings（2026-12-05）。

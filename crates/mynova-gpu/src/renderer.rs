@@ -335,6 +335,8 @@ pub struct Frame {
     pub fold_starts: Vec<usize>,
     /// 已折叠块的起始行号（1-based），标记显示 `+`；否则显示 `-`。
     pub folded_starts: Vec<usize>,
+    /// 当前文件的断点行号（1-based）：行号槽整行淡红底。
+    pub breakpoints: Vec<usize>,
 }
 
 pub struct Renderer {
@@ -1157,6 +1159,18 @@ impl Renderer {
                     width - gutter_x - gutter_w,
                     line_h,
                     self.color(frame.line_highlight, 0.6),
+                    &mut vertices,
+                );
+            }
+
+            // 断点行：行号槽整行淡红底（画在行号下面，不挡数字）。
+            if frame.breakpoints.contains(&line.number) {
+                self.push_rect(
+                    gutter_x,
+                    y_top,
+                    gutter_w,
+                    line_h,
+                    self.color([200, 70, 70], 0.45),
                     &mut vertices,
                 );
             }

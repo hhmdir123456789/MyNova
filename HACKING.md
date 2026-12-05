@@ -538,3 +538,41 @@ M1–M4 的交付项均已实现并有构建/测试/截图或磁盘证据。后�
   正文整段照常画；`panel` 用例覆盖这条路径。全量 15/15 E2E、201 测试。
 - 注意：`Region` 坐标仍是**客户区**；`SCISSOR` 日志里的 `width/height` 也是客户区
   尺寸（1900×1000 窗口下为 1882×953），不是截图尺寸。
+
+### 3.28 DAP 垂直切片：断点 / 调试面板 / mock 适配器（2026-12-05）
+
+`mynova-debug` 从 14 行占位变成完整客户端，`mynova-app` 接上最小可用 UI。
+
+- **协议层**（`crates/mynova-debug`）：
+  - `dap_client.rs`：`write_message` / `read_message` 做 `Content-Length` 分帧；
+    `DapClient::spawn` 起子进程并开读线程，消息经 channel 回传；
+    `request()` 阻塞等 `request_seq` 匹配的 response（带超时，期间 event 入队），
+    `poll_event()` 非阻塞取事件；`disconnect()` 发 disconnect + 杀子进程。
+  - `breakpoints.rs`：按文件保存 `BTreeSet<usize>`（1-based），`toggle/lines_for/
+    is_set/clear_file/total`。
+  - `variables.rs`：`DebugFrame{id,name,path,line}`、`parse_stack_frames`、
+    `parse_variables`、`format_variable`、`first_scope_reference`。
+  - 单测 10 条：分帧往返/多帧/截断、断点增删/独立文件、变量与调用栈解析。
+- **GUI 接线**（`gui.rs`）：
+  - `DebugUi { client, breakpoints, active, status, frames, variables, output }`；
+  - `F9` → `toggle_breakpoint()`（行号槽由 `Frame.breakpoints` 画淡红底）；
+  - 命令 `调试开始/继续/单步/停止`（别名 `debug start/continue/step/stop`）；
+  - `start_debug()`：候选 `MYNOVA_DAP`（"program args"）→ 否则 `python -m debugpy.adapter`；
+    依次 `initialize → setBreakpoints → launch → configurationDone`；
+  - `poll_debug_events()`：`stopped` 拉 `stackTrace → scopes(第一个) → variables`，
+    `continued/terminated/output` 更新状态；`stop_debug()` 收尾；
+  - 底部面板新增「调试（DAP）」分支（状态/帧/变量/输出），`STATE.debug` 暴露
+    `active/status/stopped_at/frames/variables/breakpoints`。
+- **轮询陷阱**：调试会话活着时在 `about_to_wait` 里**只**设 `WaitUntil(160ms)` 并主动
+  `poll_debug_events()`，不要再无条件 `request_redraw()`——否则每个事件循环都重绘，
+  实测 226 条 STATE/会话、CPU 空转；改成主动 poll 后同样会话只有 45 条。
+- **E2E**：`tools/mock_dap.py` 是协议级假适配器（不跑 Python）：
+  initialize → initialized、setBreakpoints 验回、configurationDone 后 `stopped` 在第一个
+  断点行；stackTrace 返回 `compute` 帧、variables 返回 `value=42`；continue 后 `terminated`。
+  用例 `debug`：F9 第 2 行 → `debug start` → 断言 `stopped_at=debug_demo.py:2` 且
+  `variables=["value = 42  (int)"]` → `debug continue` → `active=false`。
+- **test 计数**：`cargo test --workspace` **211 passed / 22 套件 / 0 warning**
+  （+10 mynova-debug）；E2E 16 条。
+- **未验证 / 限制**：真实 `debugpy` 还没联调（只验了协议与 UI 接线）；线程列表、
+  单步后高亮当前行、条件断点/日志断点都没做；`DapClient::request` 是同步阻塞，
+  适配器卡住时 UI 最多卡 2–5s（沿用 LSP 的做法）。

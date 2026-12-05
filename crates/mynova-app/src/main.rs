@@ -213,6 +213,15 @@ impl ApplicationHandler for MyApp {
         let Some(app) = self.app.as_mut() else {
             return;
         };
+        // 调试会话：只用 WaitUntil 周期唤醒并主动 poll，**不能**每轮 request_redraw，
+        // 否则事件循环会以帧率空转（实测一秒刷 40+ 帧 STATE）。
+        let debug_waiting = app.debug_waiting();
+        if debug_waiting {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                std::time::Instant::now() + std::time::Duration::from_millis(160),
+            ));
+            app.poll_debug_events();
+        }
         if app.panel_running()
             || app.lsp_awaiting()
             || app.lsp_starting()
@@ -224,7 +233,7 @@ impl ApplicationHandler for MyApp {
                 std::time::Instant::now() + std::time::Duration::from_millis(160),
             ));
             app.window.request_redraw();
-        } else {
+        } else if !debug_waiting {
             event_loop.set_control_flow(ControlFlow::Wait);
         }
     }

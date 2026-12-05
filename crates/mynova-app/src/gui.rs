@@ -1,4 +1,4 @@
-//! GUI 应用主模块 —— 编辑器窗口与按键处理
+﻿//! GUI 应用主模块 —— 编辑器窗口与按键处理
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -187,6 +187,31 @@ pub struct PaletteState {
     pub selected: usize,
 }
 
+/// 调试会话的 UI 状态（DAP）。
+pub struct DebugUi {
+    pub client: Option<mynova_debug::DapClient>,
+    pub breakpoints: mynova_debug::Breakpoints,
+    pub active: bool,
+    pub status: String,
+    pub frames: Vec<mynova_debug::DebugFrame>,
+    pub variables: Vec<String>,
+    pub output: Vec<String>,
+}
+
+impl DebugUi {
+    fn new() -> Self {
+        Self {
+            client: None,
+            breakpoints: mynova_debug::Breakpoints::new(),
+            active: false,
+            status: "调试未启动".to_string(),
+            frames: Vec::new(),
+            variables: Vec::new(),
+            output: Vec::new(),
+        }
+    }
+}
+
 pub struct GuiApp {
     pub window: Arc<Window>,
     pub renderer: Renderer,
@@ -205,6 +230,7 @@ pub struct GuiApp {
     pub sidebar: Sidebar,
     pub panel: BottomPanel,
     pub lsp: LspState,
+    pub debug: DebugUi,
     pub completion: Option<CompletionState>,
     pub completion_rx: Option<Receiver<Vec<lsp::CompletionItem>>>,
     pub terminal: TerminalState,
@@ -328,6 +354,7 @@ impl GuiApp {
             sidebar: Sidebar::new(),
             panel: BottomPanel::new(),
             lsp: LspState::new(),
+            debug: DebugUi::new(),
             completion: None,
             completion_rx: None,
             terminal: TerminalState::new(),
@@ -1305,6 +1332,10 @@ impl GuiApp {
             "运行方案验收" => self.run_scheme_acceptance(),
             "重新加载文件" => self.reload_from_disk(),
             "折叠/展开当前块" => self.toggle_fold_at_cursor(),
+            "调试开始" => self.start_debug(),
+            "调试继续" => self.debug_command("continue", "继续"),
+            "调试单步" => self.debug_command("next", "单步"),
+            "调试停止" => self.stop_debug(true),
             "Git 提交" => {
                 // 只在真实仓库里打开模态：没有 .git 时直接提示，避免提交到用户
                 // 没意识到的目录（E2E 也在临时仓库里跑）。
@@ -2823,6 +2854,252 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    // ── 调试（DAP）──────────────────────────────────────────────
+
+    /// F9：切换光标所在行的断点；调试中同步给适配器。
+    fn toggle_breakpoint(&mut self) {
+        let Some(path) = self.editor.file_path.clone() else {
+            self.show_status("当前文件没有路径，无法设置断点");
+            return;
+        };
+        let line = self.editor.cursor.line + 1;
+        let added = self.debug.breakpoints.toggle(&path, line);
+        if self.debug.client.is_some() {
+            let lines = self.debug.breakpoints.lines_for(&path);
+            if let Some(client) = self.debug.client.as_mut() {
+                let args = serde_json::json!({
+                    "source": { "path": path.to_string_lossy() },
+                    "breakpoints": lines
+                        .iter()
+                        .map(|line| serde_json::json!({ "line": line }))
+                        .collect::<Vec<_>>(),
+                });
+                let _ = client.request(
+                    "setBreakpoints",
+                    args,
+                    std::time::Duration::from_millis(800),
+                );
+            }
+        }
+        if added {
+            self.show_status(&format!("已设置断点：第 {line} 行"));
+        } else {
+            self.show_status(&format!("已移除断点：第 {line} 行"));
+        }
+        self.window.request_redraw();
+    }
+
+    /// 启动调试会话：initialize → setBreakpoints → launch → configurationDone。
+    fn start_debug(&mut self) {
+        let Some(path) = self.editor.file_path.clone() else {
+            self.show_status("当前文件没有路径，无法调试");
+            return;
+        };
+        self.stop_debug(false);
+        let root = path
+            .parent()
+            .map(|parent| parent.to_path_buf())
+            .unwrap_or_else(|| std::path::PathBuf::from("."));
+        let mut last_error = String::from("没有可用的调试适配器（可用 MYNOVA_DAP 指定）");
+        for (program, args) in debug_adapter_candidates() {
+            let mut client = match mynova_debug::DapClient::spawn(&program, &args, &root) {
+                Ok(client) => client,
+                Err(err) => {
+                    last_error = format!("{program}: {err}");
+                    continue;
+                }
+            };
+            let initialize = client.request(
+                "initialize",
+                serde_json::json!({
+                    "clientID": "mynova",
+                    "adapterID": "python",
+                    "linesStartAt1": true,
+                    "columnsStartAt1": true,
+                    "pathFormat": "path",
+                }),
+                std::time::Duration::from_secs(5),
+            );
+            if let Err(err) = initialize {
+                last_error = format!("{program}: {err}");
+                continue;
+            }
+            let lines = self.debug.breakpoints.lines_for(&path);
+            let breakpoints = serde_json::json!({
+                "source": { "path": path.to_string_lossy() },
+                "breakpoints": lines
+                    .iter()
+                    .map(|line| serde_json::json!({ "line": line }))
+                    .collect::<Vec<_>>(),
+            });
+            let _ = client.request(
+                "setBreakpoints",
+                breakpoints,
+                std::time::Duration::from_secs(3),
+            );
+            let launch = client.request(
+                "launch",
+                serde_json::json!({
+                    "program": path.to_string_lossy(),
+                    "cwd": root.to_string_lossy(),
+                    "stopOnEntry": false,
+                }),
+                std::time::Duration::from_secs(5),
+            );
+            if let Err(err) = launch {
+                last_error = format!("{program}: launch 失败: {err}");
+                continue;
+            }
+            let _ = client.request(
+                "configurationDone",
+                serde_json::json!({}),
+                std::time::Duration::from_secs(3),
+            );
+            self.debug.client = Some(client);
+            self.debug.active = true;
+            self.debug.frames.clear();
+            self.debug.variables.clear();
+            self.debug.status = format!("调试中：{}", self.editor.file_name);
+            self.panel.visible = true;
+            self.lsp.show_diagnostics = false;
+            self.terminal.active = false;
+            self.show_status("调试已启动（F9 断点；命令面板 debug continue/step/stop）");
+            self.window.request_redraw();
+            return;
+        }
+        self.show_status(&last_error);
+        self.window.request_redraw();
+    }
+
+    fn debug_command(&mut self, command: &str, label: &str) {
+        let Some(client) = self.debug.client.as_mut() else {
+            self.show_status("调试未启动");
+            return;
+        };
+        let result = client.request(
+            command,
+            serde_json::json!({}),
+            std::time::Duration::from_secs(3),
+        );
+        self.debug.status = match result {
+            Ok(_) => format!("已发送：{label}"),
+            Err(err) => format!("{label}失败：{err}"),
+        };
+        self.window.request_redraw();
+    }
+
+    fn stop_debug(&mut self, notify: bool) {
+        if let Some(mut client) = self.debug.client.take() {
+            client.disconnect();
+        }
+        let was_active = self.debug.active;
+        self.debug.active = false;
+        self.debug.frames.clear();
+        self.debug.variables.clear();
+        self.debug.status = "调试已停止".to_string();
+        if notify && was_active {
+            self.show_status("调试已停止");
+        }
+        self.window.request_redraw();
+    }
+
+    /// 每帧轮询 DAP 事件：stopped → 拉 stackTrace/scopes/variables；terminated → 收尾。
+    pub fn poll_debug_events(&mut self) {
+        let Some(mut client) = self.debug.client.take() else {
+            return;
+        };
+        let mut terminated = false;
+        let mut changed = false;
+        while let Some(event) = client.poll_event() {
+            changed = true;
+            let name = event
+                .get("event")
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            let body = event.get("body").cloned().unwrap_or(serde_json::Value::Null);
+            match name {
+                "stopped" => {
+                    let reason = body
+                        .get("reason")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("stop")
+                        .to_string();
+                    let thread_id = body
+                        .get("threadId")
+                        .and_then(|value| value.as_i64())
+                        .unwrap_or(1);
+                    match client.request(
+                        "stackTrace",
+                        serde_json::json!({ "threadId": thread_id }),
+                        std::time::Duration::from_secs(2),
+                    ) {
+                        Ok(stack) => {
+                            let frames = mynova_debug::parse_stack_frames(&stack);
+                            self.debug.status = match frames.first() {
+                                Some(top) => format!("暂停：{}（{reason}）", top.location()),
+                                None => format!("暂停（{reason}）"),
+                            };
+                            if let Some(top) = frames.first() {
+                                let frame_id = top.id;
+                                let mut variables = Vec::new();
+                                let scopes = client.request(
+                                    "scopes",
+                                    serde_json::json!({ "frameId": frame_id }),
+                                    std::time::Duration::from_secs(2),
+                                );
+                                if let Ok(scopes) = scopes {
+                                    if let Some(reference) =
+                                        mynova_debug::first_scope_reference(&scopes)
+                                    {
+                                        if let Ok(vars) = client.request(
+                                            "variables",
+                                            serde_json::json!({
+                                                "variablesReference": reference
+                                            }),
+                                            std::time::Duration::from_secs(2),
+                                        ) {
+                                            variables = mynova_debug::format_variables(
+                                                &mynova_debug::parse_variables(&vars),
+                                            );
+                                        }
+                                    }
+                                }
+                                self.debug.variables = variables;
+                            }
+                            self.debug.frames = frames;
+                        }
+                        Err(err) => self.debug.status = format!("stackTrace 失败：{err}"),
+                    }
+                }
+                "continued" => {
+                    self.debug.status = "已继续".to_string();
+                    self.debug.frames.clear();
+                    self.debug.variables.clear();
+                }
+                "output" => {
+                    if let Some(text) = body.get("output").and_then(|value| value.as_str()) {
+                        self.debug.output.push(text.trim_end().to_string());
+                        if self.debug.output.len() > 200 {
+                            self.debug.output.remove(0);
+                        }
+                    }
+                }
+                "terminated" | "exited" => terminated = true,
+                _ => {}
+            }
+        }
+        if terminated {
+            self.stop_debug(false);
+            self.debug.status = "调试结束".to_string();
+        } else {
+            self.debug.client = Some(client);
+        }
+        // 没有事件就不重绘：否则每帧 request_redraw 会形成忙循环（实测一秒刷 200+ 条 STATE）。
+        if changed {
+            self.window.request_redraw();
+        }
+    }
+
     pub fn open_folder(&mut self, path: PathBuf) {
         self.refresh_git_at(&path);
         self.sidebar.root = Some(path);
@@ -3222,6 +3499,11 @@ impl GuiApp {
     /// 大文件查找防抖是否仍在等待；供事件循环使用 WaitUntil 唤醒。
     pub fn find_pending(&self) -> bool {
         self.find_pending.is_some()
+    }
+
+    /// 调试会话是否还活着：活着就要定期轮询 DAP 事件（否则 stopped/terminated 收不到）。
+    pub fn debug_waiting(&self) -> bool {
+        self.debug.client.is_some()
     }
 
     fn poll_find(&mut self) {
@@ -4898,6 +5180,10 @@ impl GuiApp {
                     self.toggle_diagnostics();
                     true
                 }
+                NamedKey::F9 => {
+                    self.toggle_breakpoint();
+                    true
+                }
                 NamedKey::F2 => self.start_rename(),
                 NamedKey::F6 => {
                     self.toggle_terminal();
@@ -5023,6 +5309,7 @@ impl GuiApp {
     fn poll_lsp(&mut self) {
         self.poll_find();
         self.poll_backup();
+        self.poll_debug_events();
         if let Some(receiver) = self.acceptance_rx.take() {
             let mut finished = None;
             loop {
@@ -5626,7 +5913,37 @@ impl GuiApp {
             }
         }
         let panel_view = if self.panel.visible {
-            if self.show_outline {
+            if self.debug.active {
+                let mut lines: Vec<PanelLine> = Vec::new();
+                lines.push(PanelLine {
+                    text: format!("状态：{}", self.debug.status),
+                    color: self.theme.fg,
+                });
+                for frame in self.debug.frames.iter().take(6) {
+                    lines.push(PanelLine {
+                        text: format!("  {}  {}", frame.location(), frame.name),
+                        color: [120, 170, 230],
+                    });
+                }
+                for variable in self.debug.variables.iter().take(8) {
+                    lines.push(PanelLine {
+                        text: format!("  {variable}"),
+                        color: [200, 200, 160],
+                    });
+                }
+                for line in self.debug.output.iter().rev().take(6) {
+                    lines.push(PanelLine {
+                        text: format!("  {line}"),
+                        color: [160, 160, 160],
+                    });
+                }
+                Some(PanelView {
+                    title: "调试（DAP）  F9 断点 · debug continue/step/stop".to_string(),
+                    lines,
+                    bg: self.theme.gutter_bg,
+                    title_fg: self.theme.status_fg,
+                })
+            } else if self.show_outline {
                 let mut lines: Vec<PanelLine> = self
                     .outline_items
                     .iter()
@@ -6513,6 +6830,12 @@ impl GuiApp {
                 .filter(|range| self.folded.contains(&range.start_line))
                 .map(|range| range.start_line + 1)
                 .collect(),
+            breakpoints: self
+                .editor
+                .file_path
+                .as_ref()
+                .map(|path| self.debug.breakpoints.lines_for(path))
+                .unwrap_or_default(),
             right_rail: Some(RightRailView {
                 items: vec![
                     "◧".to_string(),
@@ -6637,6 +6960,19 @@ impl GuiApp {
                     "total": self.editor.find_results.len(),
                     "current": self.editor.current_find_index,
                     "pending": self.find_pending.is_some(),
+                },
+                "debug": {
+                    "active": self.debug.active,
+                    "status": self.debug.status,
+                    "stopped_at": self.debug.frames.first().map(|frame| frame.location()),
+                    "frames": self.debug.frames.len(),
+                    "variables": &self.debug.variables,
+                    "breakpoints": self
+                        .editor
+                        .file_path
+                        .as_ref()
+                        .map(|path| self.debug.breakpoints.lines_for(path))
+                        .unwrap_or_default(),
                 },
                 "panel": {
                     "visible": frame.panel.is_some(),
@@ -6979,6 +7315,10 @@ const PALETTE_COMMANDS: &[&str] = &[
     "切换右侧面板",
     "Git 提交",
     "折叠/展开当前块",
+    "调试开始",
+    "调试继续",
+    "调试单步",
+    "调试停止",
     "取消方案验收",
     "切换方案状态",
     "保存并格式化",
@@ -7120,6 +7460,10 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("toggle right panel", "切换右侧面板"),
         ("git commit", "Git 提交"),
         ("fold toggle", "折叠/展开当前块"),
+        ("debug start", "调试开始"),
+        ("debug continue", "调试继续"),
+        ("debug step", "调试单步"),
+        ("debug stop", "调试停止"),
         ("cancel acceptance", "取消方案验收"),
         ("cycle scheme", "切换方案状态"),
         ("format and save", "保存并格式化"),
@@ -7142,6 +7486,20 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         }
     }
     names
+}
+
+/// 调试适配器候选：优先 `MYNOVA_DAP`（"program arg1 arg2"），否则 `python -m debugpy.adapter`。
+fn debug_adapter_candidates() -> Vec<(String, Vec<String>)> {
+    if let Ok(value) = std::env::var("MYNOVA_DAP") {
+        let mut parts = value.split_whitespace();
+        if let Some(program) = parts.next() {
+            return vec![(program.to_string(), parts.map(str::to_string).collect())];
+        }
+    }
+    vec![(
+        "python".to_string(),
+        vec!["-m".to_string(), "debugpy.adapter".to_string()],
+    )]
 }
 
 /// 侧栏拖宽范围。
