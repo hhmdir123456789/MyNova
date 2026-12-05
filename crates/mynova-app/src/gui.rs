@@ -266,6 +266,8 @@ pub struct GuiApp {
     pub remote_stdout: String,
     pub completion: Option<CompletionState>,
     pub completion_rx: Option<Receiver<Vec<lsp::CompletionItem>>>,
+    /// 自动补全的防抖截止时间（输入 2+ 个标识符字符后 250ms 触发）。
+    pub completion_deadline: Option<std::time::Instant>,
     pub terminal: TerminalState,
     pub mouse_anchor: Option<usize>,
     pub mouse_dragging: bool,
@@ -403,6 +405,7 @@ impl GuiApp {
             remote_stdout: String::new(),
             completion: None,
             completion_rx: None,
+            completion_deadline: None,
             terminal: TerminalState::new(),
             mouse_anchor: None,
             mouse_dragging: false,
@@ -5250,6 +5253,23 @@ impl GuiApp {
         }
         match completion_action {
             1 => {
+                if let Some(state) = &self.completion {
+                    if let Some(item) = state.items.get(state.selected) {
+                        let detail = if !item.detail.is_empty() {
+                            item.detail.clone()
+                        } else {
+                            item.documentation
+                                .lines()
+                                .next()
+                                .unwrap_or("")
+                                .to_string()
+                        };
+                        let label = item.label.clone();
+                        if !detail.is_empty() {
+                            self.show_status(&format!("{label}  {detail}"));
+                        }
+                    }
+                }
                 self.window.request_redraw();
                 return true;
             }
@@ -5260,11 +5280,13 @@ impl GuiApp {
             }
             3 => {
                 self.completion = None;
+                self.completion_deadline = None;
                 self.window.request_redraw();
                 return true;
             }
             4 => {
                 self.completion = None;
+                self.completion_deadline = None;
             }
             _ => {}
         }
@@ -5626,6 +5648,9 @@ impl GuiApp {
                     // 输入 `.` 时自动请求成员补全（前缀过滤在结果回来时做）。
                     if text == "." && self.lsp.client.is_some() && self.editor.file_path.is_some() {
                         self.trigger_completion();
+                    } else {
+                        // 普通标识符输入：2+ 字符后 250ms 防抖触发一次。
+                        self.schedule_completion();
                     }
                     true
                 } else {
@@ -5708,6 +5733,17 @@ impl GuiApp {
         self.poll_find();
         self.poll_backup();
         self.poll_debug_events();
+        if let Some(deadline) = self.completion_deadline {
+            if std::time::Instant::now() >= deadline {
+                self.completion_deadline = None;
+                if self.completion.is_none()
+                    && self.completion_rx.is_none()
+                    && self.lsp.client.is_some()
+                {
+                    self.trigger_completion();
+                }
+            }
+        }
         if let Some(receiver) = self.acceptance_rx.take() {
             let mut finished = None;
             loop {
@@ -5852,6 +5888,31 @@ impl GuiApp {
         identifier_prefix(&self.editor)
     }
 
+    /// 输入标识符后 250ms 防抖触发补全（前缀至少 2 个字符）。
+    fn schedule_completion(&mut self) {
+        if self.lsp.client.is_none()
+            || self.editor.file_path.is_none()
+            || self.completion.is_some()
+            || self.completion_rx.is_some()
+        {
+            self.completion_deadline = None;
+            return;
+        }
+        if self.completion_prefix().chars().count() < 2 {
+            self.completion_deadline = None;
+            return;
+        }
+        self.completion_deadline = Some(
+            std::time::Instant::now() + std::time::Duration::from_millis(250),
+        );
+        self.window.request_redraw();
+    }
+
+    /// 自动补全是否在防抖等待（事件循环用 WaitUntil 唤醒）。
+    pub fn completion_auto_pending(&self) -> bool {
+        self.completion_deadline.is_some()
+    }
+
     pub fn trigger_completion(&mut self) {
         let Some(client) = self.lsp.client.clone() else {
             self.show_status("LSP 不可用：安装 pyright 或设置 MYNOVA_LSP");
@@ -5874,6 +5935,7 @@ impl GuiApp {
     }
 
     fn accept_completion(&mut self) {
+        self.completion_deadline = None;
         let Some(state) = self.completion.take() else {
             return;
         };
@@ -6891,7 +6953,18 @@ impl GuiApp {
         };
         let completion_view = match (&self.completion, completion_pos) {
             (Some(state), Some((x, y))) => Some(CompletionView {
-                items: state.items.iter().map(|item| item.label.clone()).collect(),
+                items: state
+                    .items
+                    .iter()
+                    .map(|item| {
+                        if item.detail.is_empty() {
+                            item.label.clone()
+                        } else {
+                            let detail: String = item.detail.chars().take(40).collect();
+                            format!("{}  {}", item.label, detail)
+                        }
+                    })
+                    .collect(),
                 selected: state.selected,
                 x,
                 y,

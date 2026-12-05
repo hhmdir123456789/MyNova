@@ -227,6 +227,7 @@ impl ApplicationHandler for MyApp {
             || app.lsp_awaiting()
             || app.lsp_starting()
             || app.completion_pending()
+            || app.completion_auto_pending()
             || app.terminal_running()
             || app.find_pending()
         {

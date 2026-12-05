@@ -883,3 +883,18 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **237 passed / 22 套件 / 0 warning**；E2E 默认 28 条
 （+opt-in 2 条，共 30 条）。
+
+### 3.41 补全增强：detail/文档 + 250ms 防抖自动触发（2026-12-05）
+
+- **协议字段**：`lsp::CompletionItem` 增加 `detail` 与 `documentation`（支持字符串和
+  MarkupContent 的 `value`）；`parse_completion` 解析，单测覆盖两种文档形态。
+- **弹层**：每行显示 `label  detail`（detail 截 40 字符）；↑↓ 选择时状态栏显示
+  detail（没有则文档首行），Enter/Tab 插入。
+- **自动触发**：`completion_deadline` + `schedule_completion()`：输入标识符字符后，
+  若前缀 ≥2 且没有已开/在途补全，250ms 后触发；输入 `.` 仍然立即触发；
+  `about_to_wait` 把 `completion_auto_pending()` 纳入唤醒条件；Esc/接受/继续打字
+  都会清掉 deadline。不做每键触发，避免打 LSP 和干扰普通输入。
+- **仍未做**：snippet/参数占位、markdown 文档渲染、按类型排序/去重。
+
+计数：`cargo test --workspace` **237 passed / 22 套件 / 0 warning**；E2E 默认 28 条
+（Fast 10/10 通过）。

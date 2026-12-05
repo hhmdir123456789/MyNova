@@ -31,6 +31,10 @@ pub struct Diagnostic {
 pub struct CompletionItem {
     pub label: String,
     pub insert_text: String,
+    /// LSP `detail`（函数签名/类型），可能为空。
+    pub detail: String,
+    /// LSP `documentation`（字符串或 MarkupContent），可能为空。
+    pub documentation: String,
 }
 
 pub struct LspClient {
@@ -561,9 +565,17 @@ fn parse_completion(result: &Value) -> Vec<CompletionItem> {
                 .or_else(|| item["insertText"].as_str())
                 .map(|text| text.to_string())
                 .unwrap_or_else(|| label.clone());
+            let detail = item["detail"].as_str().unwrap_or("").to_string();
+            let documentation = match &item["documentation"] {
+                Value::String(text) => text.clone(),
+                Value::Object(object) => object["value"].as_str().unwrap_or("").to_string(),
+                _ => String::new(),
+            };
             Some(CompletionItem {
                 label,
                 insert_text,
+                detail,
+                documentation,
             })
         })
         .collect()
@@ -648,20 +660,24 @@ mod tests {
 
     #[test]
     fn completion_parses_array_and_item_list() {        let array = json!([
-            {"label": "print", "insertText": "print()"},
+            {"label": "print", "insertText": "print()", "detail": "builtins.print", "documentation": "打印"},
             {"label": "range"}
         ]);
         let items = parse_completion(&array);
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].insert_text, "print()");
+        assert_eq!(items[0].detail, "builtins.print");
+        assert_eq!(items[0].documentation, "打印");
         assert_eq!(items[1].insert_text, "range");
+        assert!(items[1].detail.is_empty());
 
         let list = json!({"isIncomplete": false, "items": [
-            {"label": "Point", "textEdit": {"newText": "Point"}}
+            {"label": "Point", "textEdit": {"newText": "Point"}, "documentation": {"kind": "markdown", "value": "一个点"}}
         ]});
         let items = parse_completion(&list);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].label, "Point");
+        assert_eq!(items[0].documentation, "一个点");
     }
 
     #[test]

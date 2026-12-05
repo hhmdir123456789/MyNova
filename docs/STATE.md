@@ -52,6 +52,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   E2E 用 `tools/mock_dap.py`（协议级假适配器）验证：F9 第 2 行 → 暂停
   `debug_demo.py:2` 且 `value=42` → continue 后 terminated。
 - **Notebook 垂直切片**（2026-12-05 第六轮，按 `software-dev.md` 选角色：数据工程师为主、Rust 重构专家/测试自动化工程师为辅）：`mynova-notebook` 从 12 行占位变成 nbformat 4 文档模型（`Notebook::parse/to_json`，schema 契约 + 错误带 cell 下标）+ 持久 Python 内核（`tools/notebook_kernel.py`，行 JSON 协议、5s 超时、`Drop` 杀进程）；命令面板「Notebook 演示」跑内置 3 单元 demo，面板显示 `x = 21` 与 `stdout: hello notebook → 42`；`STATE.notebook` 暴露 `cells/outputs/visible`。6 条单测。
+- **补全增强**（2026-12-05 第十六轮）：`CompletionItem` 解析 `detail`/`documentation`（字符串/MarkupContent）；弹层显示 `label + detail`，↑↓ 时状态栏显示 detail/文档首行；输入 `.` 立即触发、标识符 ≥2 字符后 250ms 防抖触发（`completion_auto_pending` 唤醒事件循环）。仍无 snippet/参数占位。
 - **B：Content 面板点击 + 补全过滤 + 文档纠偏**（2026-12-05 第十五轮）：内容面板行点击 → 大纲跳转/搜索命中打开（E2E `contentclick`）；补全按光标前标识符过滤，输入 `.` 自动触发一次（`identifier_prefix` 单测）；确认外部修改「覆盖/重载」模态**早已存在**，只修正 README。E2E 默认 28 条、全量一次通过。
 - **流程提效 A**（2026-12-05 第十四轮）：`cases.ps1 -Fast`（10 条/137 秒）替代日常全量；新增 `tools/e2e/summarize.ps1` 自动生成 `docs/e2e/RESULTS.md`（重试去重）；`docs/e2e/README.md` 不再手写结果表；截图只在行为变化时提交；CI 修掉非法 job `if`、去掉 `continue-on-error`、E2E 日志 Tee + 摘要 + artifact。
 - **P0-1 侧栏/标签 + P0-2 Content 工具窗**（2026-12-05 第十三轮）：
@@ -86,7 +87,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   `DapClient::send_request` 不等待）；telemetry output 过滤；scopes 用真实 frame id。
   E2E 新增 opt-in 用例 `debug-real`（默认跳过，`-Only debug-real`）：停在
   `debug_demo.py:3` 且 `value=42`。
-- E2E：默认 **28/28 PASS（退出码 0，一次通过，2026-12-05 13:17）**，
+- E2E：默认 **28/28 PASS（退出码 0，2026-12-05 13:31；settingskeys 重试 1 次）**，
   opt-in **2/2 PASS**（`debug-real` 真实 debugpy、`ssh` 系统 OpenSSH 连本地 asyncssh fixture）：
   startup/menu/settings/find/terminal/panel + folding + git（模态分两步）+ multicursor
   + settingskeys + altclick + foldclick（含像素断言）+ gitdiff（git diff 面板）
