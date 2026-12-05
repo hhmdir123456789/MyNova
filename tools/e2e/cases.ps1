@@ -1,4 +1,4 @@
-﻿# MyNova 窗口 E2E 冒烟用例（55 类，含 4 条 opt-in：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（57 类，含 4 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
 # scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline / treeops / contentpanel / contentclick / tabclose / tabdrag / about / runs / debugcond / debugattach / sidebarmenu / debugthreads / debugcondclear / runsdelete / shortcuts / runsdetail / runsexport / schemeexport；opt-in：debug-real / ssh）。
 #
@@ -739,6 +739,35 @@ function Assert-SshReadCase {
         }
     }
     throw "没有读取远程文件（最后 status=$($states[-1].status)）"
+}
+
+# cell 内联编辑：F2 把 cell 放进编辑器，Ctrl+S 写回。
+function Assert-NotebookCellEditCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    $doc = $env:MYNOVA_NOTEBOOK
+    $text = Get-Content -LiteralPath $doc -Raw -Encoding UTF8
+    if ($text -match 'value = 42') { throw '编辑后源文件仍是旧内容' }
+    if ($text -notmatch '99') { throw '源文件没有编辑后的 99' }
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        if ("$($states[$i].status)" -match 'cell 已写回源文件') {
+            return "cell 内联编辑：F2 + Ctrl+S 写回（STATE #$i）"
+        }
+    }
+    throw "没有看到写回状态（最后 status=$($states[-1].status)）"
+}
+
+# 富输出白名单：只显示 text/plain，JS 输出被省略。
+function Assert-NotebookOutputsCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $lines = @($states[$i].panel.lines) -join "`n"
+        if ($lines -match 'rich-42' -and $lines -match 'script output' -and $lines -notmatch 'alert\(1\)') {
+            return "富输出：rich-42 展示、JS 省略（STATE #$i）"
+        }
+    }
+    throw "没有看到白名单富输出（最后 lines=$(@($states[-1].panel.lines) -join '|')）"
 }
 
 # Notebook cell 增删：临时副本上删两个 cell、再加一个，验证写回源文件。
@@ -1914,6 +1943,44 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-NotebookEditCase $ctx }
         Expect = 'Notebook cell 增删并写回'
+    },
+    @{
+        # cell 内联编辑：F2 进编辑器，Ctrl+A 替换，Ctrl+S 写回。
+        Name        = 'notebookcelledit'
+        Prepare     = {
+            $ErrorActionPreference = 'Continue'
+            $dir = Join-Path $env:TEMP ("mynova-notebook-celledit-" + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            Copy-Item -LiteralPath (Join-Path $FixtureDir 'cells.py') -Destination (Join-Path $dir 'cells.py') -Force
+            $script:notebookCellEditDir = $dir
+            return (Join-Path $dir 'cells.py')
+        }
+        Cleanup     = {
+            if ($script:notebookCellEditDir -and (Test-Path -LiteralPath $script:notebookCellEditDir)) {
+                Remove-Item -LiteralPath $script:notebookCellEditDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+        Env         = @{ MYNOVA_NOTEBOOK = { Join-Path $script:notebookCellEditDir 'cells.py' } }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,notebook,SPACE,open,ENTER'; PostMs = 2500 },
+            @{ Keys = 'F2,CTRL+A,9,9,CTRL+S'; PostMs = 1200; Png = 'notebookcelledit.png' }
+        )
+        Check  = { param($ctx) Assert-NotebookCellEditCase $ctx }
+        Expect = 'Notebook cell 内联编辑并写回'
+    },
+    @{
+        # 富输出白名单：文件里已有 text/plain + JS 输出。
+        Name        = 'notebookoutputs'
+        Fixture     = 'debug_demo.py'
+        Env         = @{ MYNOVA_NOTEBOOK = (Join-Path $FixtureDir 'outputs.ipynb') }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,notebook,SPACE,open,ENTER'; PostMs = 2000 },
+            @{ Keys = 'CTRL+SHIFT+P,notebook,SPACE,show,SPACE,outputs,ENTER'; PostMs = 800; Png = 'notebookoutputs.png' }
+        )
+        Check  = { param($ctx) Assert-NotebookOutputsCase $ctx }
+        Expect = 'Notebook 富输出白名单'
     },
     @{
         # SSH 垂直切片（opt-in，需要 asyncssh 起本地 fixture 服务端）：

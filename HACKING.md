@@ -1283,3 +1283,20 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **254 passed / 22 套件 / 0 warning**；E2E 默认 51 条
 （+opt-in 4 条，共 55 条）。
+
+### 3.63 cell 内联编辑、MCP→GUI sidecar、富输出白名单（2026-12-06）
+
+- **cell 内联编辑**：`F2` 或 `Notebook：编辑选中 cell` 把 cell 源码放进新标签（`file_path=None`，
+  标题 `cell N 编辑`），`Ctrl+S` 拦截：写回 `notebook_cell_list` → 按格式写源文件 → 清 modified
+  并 `update_title()`（否则标题一直带 `*`，E2E 标题守卫会抓）。E2E `notebookcelledit`：
+  临时副本 F2 → Ctrl+A → 输入 99 → Ctrl+S，断言源文件含 99、状态“cell 已写回源文件”。
+- **MCP→GUI 互通**：MCP 的 `notebook_run_*` 现在把输出写 sidecar，返回 `{cells, sidecar}`；
+  GUI `poll_notebook_sidecar()` 每 500ms 看 sidecar mtime，变化就把 outputs 载入面板并提示。
+  手工验证：外部写 `outputs.json`（**无 BOM**）后 GUI 显示 `from-mcp-77`。
+- **富输出白名单**：`mynova_notebook::safe_outputs()` 只取 `text/plain` / `text/markdown` /
+  图片占位符 / 去标签后的 `text/html`（不执行 HTML/JS），JS MIME 输出 `[omitted: script output]`；
+  `Notebook：查看已有输出` 展示。单测覆盖 rich-42 / image / html / javascript；E2E `notebookoutputs`。
+- **CI**：仍无 remote/gh，第 4 项**无法远端首跑**，只保留本地预检与 `docs/CI.md` 步骤。
+
+计数：`cargo test --workspace` **255 passed / 22 套件 / 0 warning**；E2E 默认 53 条
+（+opt-in 4 条，共 57 条）。

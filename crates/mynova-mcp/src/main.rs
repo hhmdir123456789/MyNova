@@ -157,6 +157,7 @@ fn notebook_run(path: &Path, limit: Option<usize>) -> anyhow::Result<String> {
         .unwrap_or_else(|_| Path::new("tools/notebook_kernel.py").to_path_buf());
     let mut kernel = mynova_notebook::Kernel::start(&python, &script)?;
     let mut results = Vec::new();
+    let mut texts: Vec<String> = Vec::new();
     for (index, cell) in cells.iter().enumerate() {
         if cell.kind != mynova_notebook::CellKind::Code {
             continue;
@@ -167,14 +168,33 @@ fn notebook_run(path: &Path, limit: Option<usize>) -> anyhow::Result<String> {
             }
         }
         let output = kernel.execute(&cell.source)?;
+        if !output.stdout.trim().is_empty() {
+            texts.push(output.stdout.trim().to_string());
+        }
+        if let Some(value) = &output.result {
+            texts.push(value.clone());
+        }
+        let error = output
+            .error
+            .map(|text| text.lines().last().unwrap_or(&text).to_string());
+        if let Some(err) = &error {
+            texts.push(format!("error: {err}"));
+        }
         results.push(json!({
             "index": index,
             "stdout": output.stdout,
             "result": output.result,
-            "error": output.error.map(|text| text.lines().last().unwrap_or(&text).to_string()),
+            "error": error,
         }));
     }
-    Ok(serde_json::to_string_pretty(&results)?)
+    // 写 sidecar：GUI 轮询到后会直接显示 MCP 的执行结果。
+    let sidecar = mynova_notebook::write_sidecar(path, &texts)
+        .map(|path| path.to_string_lossy().to_string())
+        .unwrap_or_default();
+    Ok(serde_json::to_string_pretty(&json!({
+        "cells": results,
+        "sidecar": sidecar,
+    }))?)
 }
 
 fn notebook_outputs(path: &Path) -> anyhow::Result<String> {
@@ -723,6 +743,9 @@ mod tests {
         let response = call_notebook(&root, "notebook_run_all", json!({}));
         let text = response_text(&response);
         assert!(text.contains("mcp-ok") && text.contains("42"), "{text}");
+        let sidecar = mynova_notebook::sidecar_path(&file);
+        assert!(sidecar.exists(), "sidecar 未写：{}", sidecar.display());
+        assert!(std::fs::read_to_string(&sidecar).unwrap().contains("mcp-ok"));
         cleanup(&root);
     }
 

@@ -282,6 +282,10 @@ pub struct GuiApp {
     pub notebook_doc_modified: Option<std::time::SystemTime>,
     /// 上次轮询时间（节流）。
     pub notebook_poll_at: Option<std::time::Instant>,
+    /// 正在编辑器里编辑的 cell：`(源文件, cell 下标)`。
+    pub notebook_edit_target: Option<(std::path::PathBuf, usize)>,
+    /// sidecar 输出最近读取时间（MCP run 写回后 GUI 载入）。
+    pub notebook_sidecar_at: Option<std::time::SystemTime>,
     /// SSH 面板内容（`None` 表示没跑过）。
     pub remote_lines: Option<Vec<String>>,
     pub remote_target: String,
@@ -451,6 +455,8 @@ impl GuiApp {
             notebook_kernel: None,
             notebook_doc_modified: None,
             notebook_poll_at: None,
+            notebook_edit_target: None,
+            notebook_sidecar_at: None,
             remote_lines: None,
             remote_target: String::new(),
             remote_connected: false,
@@ -1590,6 +1596,8 @@ impl GuiApp {
             "Notebook：保存回源文件" => self.notebook_save_back(),
             "Notebook：新增代码 cell" => self.notebook_add_cell(),
             "Notebook：删除选中 cell" => self.notebook_delete_cell(),
+            "Notebook：编辑选中 cell" => self.notebook_edit_cell(),
+            "Notebook：查看已有输出" => self.notebook_show_outputs(),
             "Notebook：编辑原始 JSON" => self.edit_notebook_raw(),
             "SSH 演示" => self.run_ssh_demo(),
             "SSH：读取远程文件" => self.read_remote_file(),
@@ -3450,26 +3458,57 @@ impl GuiApp {
         }
         self.notebook_poll_at = Some(now);
         let modified = self.notebook_doc_mtime();
-        if modified.is_none() || modified == self.notebook_doc_modified {
+        if modified.is_some() && modified != self.notebook_doc_modified {
+            self.notebook_doc_modified = modified;
+            if let Ok(text) = std::fs::read_to_string(&doc) {
+                if self.notebook_source.as_deref() != Some(text.as_str()) {
+                    self.notebook_source = Some(text.clone());
+                    self.notebook_cell_list = self.parse_notebook_cells(&text);
+                    let count = self
+                        .notebook_cell_list
+                        .as_ref()
+                        .map(|cells| cells.len())
+                        .unwrap_or(0);
+                    self.notebook_selected = self.notebook_selected.min(count.saturating_sub(1));
+                    self.refresh_notebook_panel();
+                    self.show_status("Notebook：检测到文件变化，已重新加载");
+                }
+            }
+        }
+        self.poll_notebook_sidecar(&doc);
+    }
+
+    /// MCP/外部 run 写出的 sidecar 变化时，把输出载入面板。
+    fn poll_notebook_sidecar(&mut self, doc: &std::path::Path) {
+        let sidecar = mynova_notebook::sidecar_path(doc);
+        let at = std::fs::metadata(&sidecar)
+            .ok()
+            .and_then(|meta| meta.modified().ok());
+        if at.is_none() || at == self.notebook_sidecar_at {
             return;
         }
-        self.notebook_doc_modified = modified;
-        let Ok(text) = std::fs::read_to_string(&doc) else {
+        self.notebook_sidecar_at = at;
+        let Ok(text) = std::fs::read_to_string(&sidecar) else {
             return;
         };
-        if self.notebook_source.as_deref() == Some(text.as_str()) {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return;
+        };
+        let outputs: Vec<String> = value["outputs"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if outputs.is_empty() || outputs == self.notebook_outputs {
             return;
         }
-        self.notebook_source = Some(text.clone());
-        self.notebook_cell_list = self.parse_notebook_cells(&text);
-        let count = self
-            .notebook_cell_list
-            .as_ref()
-            .map(|cells| cells.len())
-            .unwrap_or(0);
-        self.notebook_selected = self.notebook_selected.min(count.saturating_sub(1));
+        self.notebook_outputs = outputs;
         self.refresh_notebook_panel();
-        self.show_status("Notebook：检测到文件变化，已重新加载");
+        self.show_status("Notebook：已载入外部/MCP 输出");
     }
 
     /// 把当前 cells 按源格式写回 `notebook_doc`。
@@ -3549,6 +3588,57 @@ impl GuiApp {
         if self.persist_notebook_cells() {
             self.show_status("Notebook：已删除选中 cell");
         }
+        self.window.request_redraw();
+    }
+
+    /// 把选中 cell 放到编辑器里编辑；Ctrl+S 写回 Notebook。
+    fn notebook_edit_cell(&mut self) {
+        let Some(cells) = self.notebook_cell_list.clone() else {
+            self.show_status("先打开一个 Notebook");
+            return;
+        };
+        let Some(cell) = cells.get(self.notebook_selected) else {
+            return;
+        };
+        let Some(doc) = self.notebook_doc.clone() else {
+            self.show_status("演示 Notebook 没有源文件，无法编辑 cell");
+            return;
+        };
+        let index = self.notebook_selected;
+        let source = cell.source.clone();
+        self.new_file();
+        self.editor.set_text(&source);
+        self.editor.file_name = format!("cell {} 编辑", index + 1);
+        self.editor.file_path = None;
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.name = self.editor.file_name.clone();
+        }
+        self.is_modified = false;
+        self.saved_text = Some(source);
+        self.notebook_edit_target = Some((doc, index));
+        self.show_status("编辑 cell 后按 Ctrl+S 写回 Notebook");
+        self.window.request_redraw();
+    }
+
+    /// 读取 ipynb 已有输出并只展示白名单 MIME（图片为占位符，不执行 HTML/JS）。
+    fn notebook_show_outputs(&mut self) {
+        let Some(doc) = self.notebook_doc.clone() else {
+            self.show_status("当前 Notebook 没有源文件");
+            return;
+        };
+        let Ok(text) = std::fs::read_to_string(&doc) else {
+            self.show_status("读取 Notebook 失败");
+            return;
+        };
+        let outputs = mynova_notebook::safe_outputs(&text);
+        if outputs.is_empty() {
+            self.show_status("这个 Notebook 没有可安全展示的输出");
+            return;
+        }
+        self.notebook_outputs = outputs;
+        self.refresh_notebook_panel();
+        self.panel.visible = true;
+        self.show_status("Notebook：已载入文件内已有输出（白名单 MIME）");
         self.window.request_redraw();
     }
 
@@ -4012,6 +4102,26 @@ impl GuiApp {
     }
 
     pub fn save_file(&mut self) -> Result<()> {
+        if let Some((_doc, index)) = self.notebook_edit_target.clone() {
+            let text = self.editor.rope.as_str().to_string();
+            if let Some(cells) = self.notebook_cell_list.as_mut() {
+                if let Some(cell) = cells.get_mut(index) {
+                    cell.source = text;
+                }
+            }
+            if self.persist_notebook_cells() {
+                self.notebook_edit_target = None;
+                self.is_modified = false;
+                self.saved_text = Some(self.editor.rope.to_string());
+                self.update_title();
+                self.notebook_outputs.clear();
+                self.refresh_notebook_panel();
+                self.show_status("Notebook：cell 已写回源文件");
+                self.window.request_redraw();
+                return Ok(());
+            }
+            return Ok(());
+        }
         if self.format_on_save && self.is_python() {
             let text = self.editor.rope.as_str().to_string();
             if let Some((_, formatted)) = format_text(&text) {
@@ -4720,6 +4830,10 @@ impl GuiApp {
                 }
                 Key::Named(NamedKey::Enter) => {
                     self.run_notebook_cell();
+                    return true;
+                }
+                Key::Named(NamedKey::F2) => {
+                    self.notebook_edit_cell();
                     return true;
                 }
                 Key::Named(NamedKey::Escape) => {
@@ -7650,6 +7764,8 @@ const PALETTE_COMMANDS: &[&str] = &[
     "Notebook：保存回源文件",
     "Notebook：新增代码 cell",
     "Notebook：删除选中 cell",
+    "Notebook：编辑选中 cell",
+    "Notebook：查看已有输出",
     "Notebook：编辑原始 JSON",
     "SSH 演示",
     "SSH：读取远程文件",
@@ -7829,6 +7945,8 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("notebook delete cell", "Notebook：删除选中 cell"),
         // e2e 里 `delete` 会被当成 DELETE 键，给测试留一个纯文本别名。
         ("notebook remove cell", "Notebook：删除选中 cell"),
+        ("notebook edit cell", "Notebook：编辑选中 cell"),
+        ("notebook show outputs", "Notebook：查看已有输出"),
         ("notebook edit", "Notebook：编辑原始 JSON"),
         ("ssh demo", "SSH 演示"),
         ("ssh read", "SSH：读取远程文件"),

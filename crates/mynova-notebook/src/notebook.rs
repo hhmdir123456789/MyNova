@@ -113,9 +113,121 @@ pub const DEMO_NOTEBOOK: &str = r##"{
   ]
 }"##;
 
+/// 从 `.ipynb` 提取可安全展示的输出文本（白名单 MIME；图片只给占位符，不执行 HTML/JS）。
+pub fn safe_outputs(text: &str) -> Vec<String> {
+    let Ok(root) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    let mut lines = Vec::new();
+    let Some(cells) = root.get("cells").and_then(Value::as_array) else {
+        return lines;
+    };
+    for cell in cells {
+        let Some(outputs) = cell.get("outputs").and_then(Value::as_array) else {
+            continue;
+        };
+        for output in outputs {
+            match output.get("output_type").and_then(Value::as_str) {
+                Some("stream") => {
+                    if let Some(text) = value_text(output.get("text")) {
+                        lines.push(text.trim_end().to_string());
+                    }
+                }
+                Some("error") => {
+                    let ename = output.get("ename").and_then(Value::as_str).unwrap_or("Error");
+                    let evalue = output.get("evalue").and_then(Value::as_str).unwrap_or("");
+                    lines.push(format!("error: {ename}: {evalue}"));
+                }
+                Some("execute_result") | Some("display_data") => {
+                    let Some(data) = output.get("data") else { continue };
+                    if let Some(text) = value_text(data.get("text/plain")) {
+                        lines.push(text.trim_end().to_string());
+                    } else if let Some(text) = value_text(data.get("text/markdown")) {
+                        lines.push(text.trim_end().to_string());
+                    } else if let Some(image) = data.get("image/png").and_then(Value::as_str) {
+                        lines.push(format!("[image/png: {} bytes]", image.len() * 3 / 4));
+                    } else if let Some(html) = value_text(data.get("text/html")) {
+                        let stripped = strip_html(&html);
+                        if !stripped.is_empty() {
+                            lines.push(format!("[html] {}", stripped));
+                        }
+                    }
+                    for key in data.as_object().map(|map| map.keys()).into_iter().flatten() {
+                        if key.contains("javascript") {
+                            lines.push("[omitted: script output]".to_string());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    lines
+}
+
+fn value_text(value: Option<&Value>) -> Option<String> {
+    match value? {
+        Value::String(text) => Some(text.clone()),
+        Value::Array(items) => Some(
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(""),
+        ),
+        _ => None,
+    }
+}
+
+/// 极简 HTML 去标签（不做实体解码之外的任何解释，避免富输出执行）。
+fn strip_html(html: &str) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    for ch in html.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => {
+                in_tag = false;
+                out.push(' ');
+            }
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn safe_outputs_whitelist_and_strips_scripts() {
+        let text = r#"{
+            "nbformat": 4, "nbformat_minor": 5, "metadata": {},
+            "cells": [{
+                "cell_type": "code", "metadata": {}, "source": "",
+                "outputs": [
+                    {"output_type": "execute_result", "data": {"text/plain": "42"}},
+                    {"output_type": "display_data", "data": {"image/png": "AAAA"}},
+                    {"output_type": "display_data", "data": {"text/html": "<table><tr><td>x</td></tr></table>"}},
+                    {"output_type": "display_data", "data": {"application/javascript": "alert(1)"}}
+                ]
+            }]
+        }"#;
+        let lines = safe_outputs(text);
+        assert!(lines.iter().any(|line| line == "42"));
+        assert!(lines.iter().any(|line| line.starts_with("[image/png:")));
+        assert!(lines.iter().any(|line| line.starts_with("[html] x")));
+        assert!(lines.iter().any(|line| line.contains("script output")));
+        assert!(!lines.iter().any(|line| line.contains("alert(1)")));
+    }
 
     #[test]
     fn drops_outputs_and_rich_types_on_import() {
