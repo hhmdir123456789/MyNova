@@ -1031,3 +1031,25 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **243 passed / 22 套件 / 0 warning**；E2E 默认 41 条
 （+opt-in 2 条，共 43 条）。
+
+### 3.49 E2E 组合键稳定性、占位符选中、CI 远端信息（2026-12-05）
+
+- **组合键抖动（未完全解决）**：完整跑里 `folding`（Alt+V）、`git`、若干 Ctrl+Shift+P 偶发
+  “按键进正文”。试过把 e2e-core 的 `MODIFIER_HOLD_MS` 35→60、`KEY_HOLD_MS` 35→50、
+  `STEP_MS` 20→30，**没有改善**，已回退到 35/35/20。
+- **真正的两个环境修复**：
+  1. E2E 现在用 `MYNOVA_SETTINGS` 指向每轮唯一的临时文件——之前共享
+     `%APPDATA%\MyNova\settings.json`，`recent` 文件/文件夹、窗口高度、`format_on_save`
+     会串进下一轮，造成顺序相关的怪失败。
+  2. 重试前先杀掉上一轮记录的应用 PID、`Wait-Process` 等它退出；旧 `*.app.log` 被占用时
+     改用带随机后缀的日志名，避免 "file in use" 中断整轮。
+  这两条之后全量 41/41 通过（8 条重试，见 RESULTS）。
+- **占位符选中**：接受 snippet 后光标放到第一个占位符**起点**（selection=整个占位符），
+  Tab 跳转同样把光标放在范围起点。
+- **CI 远端信息**：`ci_check.ps1` 增加 INFO：无 `git remote`、无 `gh` 时明确打印
+  “首跑无法在本地触发/查询”，不伪装成通过。
+- **attach 仍阻塞**：`debugpy --connect` 要求目标主动连 server，adapter 又只有 `--port`
+  server 模式；要打通得给 `DapClient` 加 TCP transport，当前只支持 stdio，继续列为未完成。
+
+计数：`cargo test --workspace` **243 passed / 22 套件 / 0 warning**；E2E 默认 41 条
+（+opt-in 2 条，共 43 条）。

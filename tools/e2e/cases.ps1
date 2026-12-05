@@ -101,6 +101,10 @@ $env:MYNOVA_DEBUG_STATE = '1'
 $e2eBackupDir = Join-Path $env:TEMP ("mynova-e2e-backup-" + [System.IO.Path]::GetRandomFileName())
 New-Item -ItemType Directory -Force -Path $e2eBackupDir | Out-Null
 $env:MYNOVA_BACKUP_DIR = $e2eBackupDir
+# 隔离用户设置/会话：否则上一次运行留下的 recent 文件/文件夹、窗口高度、
+# format_on_save 会串进下一轮（实测会造成恢复标签/窗口尺寸不同、用例顺序相关失败）。
+$e2eSettings = Join-Path $env:TEMP ("mynova-e2e-settings-" + [System.IO.Path]::GetRandomFileName() + ".json")
+$env:MYNOVA_SETTINGS = $e2eSettings
 
 # ── 桌面互斥锁 ──────────────────────────────────────────────────
 
@@ -1000,8 +1004,22 @@ function Invoke-MyNovaCaseOnce {
     $appLog = Join-Path $OutDir "$name.app.log"
     $appOut = Join-Path $OutDir "$name.app.stdout.log"
     $e2eLog = Join-Path $OutDir "$name.log"
+    # 上一次尝试的 app 可能还占着日志文件：先杀本轮记录的旧 PID，再尽力删；删不掉就换文件名。
+    foreach ($oldPid in @($script:casePids)) {
+        if ($oldPid -and (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) {
+            Stop-Process -Id $oldPid -Force -ErrorAction SilentlyContinue
+        }
+    }
+    $script:casePids = @()
     foreach ($path in (@($appLog, $appOut, $e2eLog) + $pngs)) {
-        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+        if (Test-Path -LiteralPath $path) {
+            try {
+                Remove-Item -LiteralPath $path -Force -ErrorAction Stop
+            } catch {
+                if ($path -eq $appLog) { $appLog = Join-Path $OutDir ("$name." + (Get-Random) + ".app.log") }
+                if ($path -eq $appOut) { $appOut = Join-Path $OutDir ("$name." + (Get-Random) + ".app.stdout.log") }
+            }
+        }
     }
 
     $result = [pscustomobject]@{
@@ -1077,6 +1095,7 @@ function Invoke-MyNovaCaseOnce {
         $proc = Start-Process -FilePath $AppExe -ArgumentList ('"' + $startTarget + '"') `
             -WorkingDirectory $Root -PassThru `
             -RedirectStandardOutput $appOut -RedirectStandardError $appLog
+        $script:casePids += $proc.Id
         Write-Host "   启动 mynova-app pid=$($proc.Id)"
         $stepIndex = 0
         foreach ($step in $steps) {
@@ -1224,7 +1243,8 @@ function Invoke-MyNovaCaseOnce {
         }
         if ($proc) {
             Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-            Start-Sleep -Milliseconds 400
+            Wait-Process -Id $proc.Id -Timeout 3 -ErrorAction SilentlyContinue
+            Start-Sleep -Milliseconds 200
         }
         if ($Case['Cleanup']) { & $Case['Cleanup'] }
         if ($script:caseCopyDir -and (Test-Path -LiteralPath $script:caseCopyDir)) {

@@ -6491,7 +6491,7 @@ impl GuiApp {
             .collect();
         self.snippet_index = 0;
         if let Some((range_start, range_end)) = self.snippet_nav.first().copied() {
-            self.editor.move_cursor_to(range_end);
+            self.editor.move_cursor_to(range_start);
             self.editor.selection.start = range_start;
             self.editor.selection.end = range_end;
         } else {

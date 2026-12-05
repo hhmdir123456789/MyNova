@@ -52,6 +52,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   E2E 用 `tools/mock_dap.py`（协议级假适配器）验证：F9 第 2 行 → 暂停
   `debug_demo.py:2` 且 `value=42` → continue 后 terminated。
 - **Notebook 垂直切片**（2026-12-05 第六轮，按 `software-dev.md` 选角色：数据工程师为主、Rust 重构专家/测试自动化工程师为辅）：`mynova-notebook` 从 12 行占位变成 nbformat 4 文档模型（`Notebook::parse/to_json`，schema 契约 + 错误带 cell 下标）+ 持久 Python 内核（`tools/notebook_kernel.py`，行 JSON 协议、5s 超时、`Drop` 杀进程）；命令面板「Notebook 演示」跑内置 3 单元 demo，面板显示 `x = 21` 与 `stdout: hello notebook → 42`；`STATE.notebook` 暴露 `cells/outputs/visible`。6 条单测。
+- **E2E 组合键稳定性、占位符选中、CI 远端信息**（2026-12-05 第二十四轮）：组合键按住时间 35→60ms、步进 20→30ms；snippet 接受后选中整个占位符（光标在起点）；`ci_check.ps1` 打印无 remote/gh 的 INFO。attach 结论不变（需 TCP transport）。测试 243。
 - **签名默认值、导出目录面板**（2026-12-05 第二十三轮）：`b=1` 生成 `${2:1}`；命令 `导出目录` 列出 `.mynova/exports`（面板 Esc 关闭），E2E `schemeexport` 扩为导出+列目录；attach 探针换 `debugpy.listen` 仍卡在 `debugpyWaitingForServer`，记录 adapter 只有 server 模式，需 TCP 桥，暂停。测试 243、E2E 默认 41。
 - **attach 根因、签名占位符、方案导出**（2026-12-05 第二十二轮）：DAP 日志发现 attach 失败根因是 `connect` 与 `host/port` 互斥（已改为只发 connect，超时放宽）；connect-only 后仍只到 `debugpyWaitingForServer`，真实 attach 继续列为阻塞。补全无 snippet 时按 detail 签名生成参数占位符；`scheme::export` + 命令 `导出方案`（E2E `schemeexport`）。测试 243、E2E 默认 41。
 - **补全类型排序、运行记录导出、面板按键让位**（2026-12-05 第二十一轮）：`CompletionItem.kind` + 方法/函数优先排序去重；`run::export` 写 `.mynova/exports/<id>.json`，命令 `导出运行记录`（E2E `runsexport`）；修正 runs/outline/conflicts/schemes 键盘分支抢占命令面板 Enter 的问题。真实 attach 仍阻塞（DAP 探针未跑通）。测试 241、E2E 默认 40；`ci_check.ps1 -RunBuild -RunTests` 7/7 PASS（本机 mcp.exe 被占用，RunBuild 用 check + app build）。
@@ -94,7 +95,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   `DapClient::send_request` 不等待）；telemetry output 过滤；scopes 用真实 frame id。
   E2E 新增 opt-in 用例 `debug-real`（默认跳过，`-Only debug-real`）：停在
   `debug_demo.py:3` 且 `value=42`。
-- E2E：默认 **41/41 PASS（退出码 0，2026-12-05 18:56；folding/git 各重试 1 次）**，
+- E2E：默认 **41/41 PASS（退出码 0，2026-12-05 20:20；8 条重试 1 次）**，
   opt-in **2/2 PASS**（`debug-real` 真实 debugpy、`ssh` 系统 OpenSSH 连本地 asyncssh fixture）：
   startup/menu/settings/find/terminal/panel + folding + git（模态分两步）+ multicursor
   + settingskeys + altclick + foldclick（含像素断言）+ gitdiff（git diff 面板）

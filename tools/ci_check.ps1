@@ -27,6 +27,15 @@ function Check([string]$name, [scriptblock]$body) {
 }
 
 Write-Host '== CI 预检 =='
+$remote = git -C $root remote -v 2>$null
+if (-not $remote) {
+    Write-Host '  [INFO] 没有 git remote：GitHub Actions 首跑无法在本地触发，本预检只覆盖本地部分'
+} else {
+    Write-Host ('  [INFO] remote: ' + (($remote | Select-Object -First 1)))
+}
+if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+    Write-Host '  [INFO] 没有 gh CLI：即使有 remote 也无法查询 Actions 运行结果'
+}
 
 Check 'ci.yml 可解析且 job 结构正确' {
     python -c @"
