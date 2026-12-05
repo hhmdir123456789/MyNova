@@ -52,6 +52,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   E2E 用 `tools/mock_dap.py`（协议级假适配器）验证：F9 第 2 行 → 暂停
   `debug_demo.py:2` 且 `value=42` → continue 后 terminated。
 - **Notebook 垂直切片**（2026-12-05 第六轮，按 `software-dev.md` 选角色：数据工程师为主、Rust 重构专家/测试自动化工程师为辅）：`mynova-notebook` 从 12 行占位变成 nbformat 4 文档模型（`Notebook::parse/to_json`，schema 契约 + 错误带 cell 下标）+ 持久 Python 内核（`tools/notebook_kernel.py`，行 JSON 协议、5s 超时、`Drop` 杀进程）；命令面板「Notebook 演示」跑内置 3 单元 demo，面板显示 `x = 21` 与 `stdout: hello notebook → 42`；`STATE.notebook` 暴露 `cells/outputs/visible`。6 条单测。
+- **attach TCP transport spike**（2026-12-05 第二十六轮）：`DapClient::connect_tcp` + 泛型 reader；`MYNOVA_DAP_TCP` 接入 attach；新增 `tools/mock_dap_tcp.py`，E2E `debugattachtcp` 断言暂停 `tcp.py:1` 一次通过。真实 debugpy debugServer 仍只到 `debugpyWaitingForServer`，语义未解。
 - **文档纠偏 + 项目搜索选项**（2026-12-05 第二十五轮）：README 更正终端/PTY、重命名/格式化、attach 状态，删掉过时“终端命令面板”；`toggle_terminal` 失败提示同步；项目搜索默认忽略大小写，新增 `区分大小写`/`全词匹配` 命令与 `STATE.search` 字段（测试 244）。
 - **E2E 组合键稳定性、占位符选中、CI 远端信息**（2026-12-05 第二十四轮）：组合键按住时间 35→60ms、步进 20→30ms；snippet 接受后选中整个占位符（光标在起点）；`ci_check.ps1` 打印无 remote/gh 的 INFO。attach 结论不变（需 TCP transport）。测试 243。
 - **签名默认值、导出目录面板**（2026-12-05 第二十三轮）：`b=1` 生成 `${2:1}`；命令 `导出目录` 列出 `.mynova/exports`（面板 Esc 关闭），E2E `schemeexport` 扩为导出+列目录；attach 探针换 `debugpy.listen` 仍卡在 `debugpyWaitingForServer`，记录 adapter 只有 server 模式，需 TCP 桥，暂停。测试 243、E2E 默认 41。
@@ -96,12 +97,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   `DapClient::send_request` 不等待）；telemetry output 过滤；scopes 用真实 frame id。
   E2E 新增 opt-in 用例 `debug-real`（默认跳过，`-Only debug-real`）：停在
   `debug_demo.py:3` 且 `value=42`。
-- E2E：默认 **41/41 PASS（退出码 0，2026-12-05 20:51；一次通过，无重试）**，
+- E2E：默认 **42/42 PASS（退出码 0，2026-12-05 21:41；一次通过，无重试）**，
   opt-in **2/2 PASS**（`debug-real` 真实 debugpy、`ssh` 系统 OpenSSH 连本地 asyncssh fixture）：
   startup/menu/settings/find/terminal/panel + folding + git（模态分两步）+ multicursor
   + settingskeys + altclick + foldclick（含像素断言）+ gitdiff（git diff 面板）
   + altdrag（3 行矩形选区 + 三行同改）+ scissor（正文段 scissor + 4 段区域 ink）
-  + debug（断点+条件断点+线程切换）+ wasm + notebook + ime + projectsearch + schemes + hunks + merge + longline + treeops + contentpanel + contentclick + tabclose + tabdrag + about + runs + debugattach + sidebarmenu + debugthreads + debugcondclear + runsdelete + shortcuts + runsdetail + runsexport + schemeexport；截图与 `*.app.log` 在 `docs/e2e/`。
+  + debug（断点+条件断点+线程切换）+ wasm + notebook + ime + projectsearch + schemes + hunks + merge + longline + treeops + contentpanel + contentclick + tabclose + tabdrag + about + runs + debugattach + sidebarmenu + debugthreads + debugcondclear + runsdelete + shortcuts + runsdetail + runsexport + schemeexport + debugattachtcp；截图与 `*.app.log` 在 `docs/e2e/`。
 - 崩溃恢复 E2E：`recovery.ps1` **3/3 PASS（2026-12-05 07:41，退出码 0）**——
   自动备份（`.bak` 68 B + meta 1 个）/ 恢复副本（标题带 `*`）/ 清空备份（4→0）。
 - 测试：**237 passed**（22 套件；LSP 7 + 终端 15 条随迁移归到对应 crate，
@@ -109,9 +110,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
 
 ## 下一步（按顺序，别扩展）
 
-1. **attach TCP transport（独立 spike）**：`DapClient` 只支持 stdio；给 debugpy
-   debugServer（`python -m debugpy.adapter --port`）加 TCP transport，先用手写 TCP DAP
-   mock 测通，再接真实 debugpy。
+1. **attach 真实语义**：TCP transport 已完成并用 mock 验证；`debugpy.adapter --port`
+   仍发 `debugpyWaitingForServer`，需要读 debugpy 源码/日志或改“目标反向连 adapter”的方向。
 2. **项目搜索剩余项**：结果上下文前后行、正则、命中数上限可配（已加大小写/全词开关）。
 3. **E2E 抖动**：上次全量 41/41 但有 8 条重试；在 e2e-core 做每步强制前台 + 组合键失败重发，
    目标 0 重试。

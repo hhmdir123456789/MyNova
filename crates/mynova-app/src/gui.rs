@@ -3389,11 +3389,43 @@ impl GuiApp {
         self.stop_debug(false);
         let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let mut last_error = String::from("没有可用的调试适配器（可用 MYNOVA_DAP 指定）");
-        for (program, args) in debug_adapter_candidates() {
-            let mut client = match mynova_debug::DapClient::spawn(&program, &args, &root) {
+        // `MYNOVA_DAP_TCP=host:port` 时直接用 TCP 连已监听的 DAP 端点（debugServer 模式）；
+        // 否则按候选命令 spawn 子进程。见 HACKING 3.50 的 transport spike。
+        enum AttachSource {
+            Tcp { host: String, port: u16 },
+            Spawn { program: String, args: Vec<String> },
+        }
+        let tcp = std::env::var("MYNOVA_DAP_TCP").ok().and_then(|value| {
+            let (host, port) = value.split_once(':')?;
+            Some((host.to_string(), port.parse::<u16>().ok()?))
+        });
+        let sources: Vec<AttachSource> = if let Some((host, port)) = tcp {
+            vec![AttachSource::Tcp { host, port }]
+        } else {
+            debug_adapter_candidates()
+                .into_iter()
+                .map(|(program, args)| AttachSource::Spawn { program, args })
+                .collect()
+        };
+        for source in sources {
+            let label;
+            let client_result;
+            match source {
+                AttachSource::Tcp { host, port } => {
+                    label = format!("tcp {host}:{port}");
+                    client_result = mynova_debug::DapClient::connect_tcp(&host, port)
+                        .map_err(|err| err.to_string());
+                }
+                AttachSource::Spawn { program, args } => {
+                    label = program.clone();
+                    client_result = mynova_debug::DapClient::spawn(&program, &args, &root)
+                        .map_err(|err| err.to_string());
+                }
+            }
+            let mut client = match client_result {
                 Ok(client) => client,
                 Err(err) => {
-                    last_error = format!("{program}: {err}");
+                    last_error = format!("{label}: {err}");
                     continue;
                 }
             };
@@ -3409,7 +3441,7 @@ impl GuiApp {
                 std::time::Duration::from_secs(5),
             );
             if let Err(err) = initialize {
-                last_error = format!("{program}: {err}");
+                last_error = format!("{label}: {err}");
                 continue;
             }
             // attach 前把当前文件断点（含条件）缓存，attach 成功后再发给适配器。
@@ -3429,9 +3461,9 @@ impl GuiApp {
             if let Err(err) = client.request(
                 "attach",
                 attach_args,
-                std::time::Duration::from_secs(5),
+                std::time::Duration::from_secs(20),
             ) {
-                last_error = format!("{program}: attach 失败: {err}");
+                last_error = format!("{label}: attach 失败: {err}");
                 continue;
             }
             if let Some(breakpoints) = pending_breakpoints {

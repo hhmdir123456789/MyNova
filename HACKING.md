@@ -1071,3 +1071,23 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **244 passed / 22 套件 / 0 warning**；E2E 默认 41 条
 （+opt-in 2 条，共 43 条）。
+
+### 3.51 attach TCP transport（spike 产物，2026-12-05）
+
+- **DapClient 双传输**：`stdin` 改成 `Option<Box<dyn Write + Send>>`、`child` 改成
+  `Option<Child>`；新增 `DapClient::connect_tcp(host, port)`（TcpStream + `spawn_reader`
+  泛型化），stdio 路径行为不变。单测用本机 TcpListener 起一个假 DAP 端点，验证
+  `initialize` 请求/响应能过 TCP。
+- **GUI 接入**：`start_debug_attach` 支持 `MYNOVA_DAP_TCP=host:port` 直接连 DAP 端点
+  （否则仍按 `MYNOVA_DAP`/debugpy.adapter  spawn），attach 超时 20s。
+- **E2E 验证**：新增 `tools/mock_dap_tcp.py`（TCP DAP mock：initialize/attach/
+  setBreakpoints/configurationDone/threads/stackTrace/scopes/variables/continue），
+  用例 `debugattachtcp`：`MYNOVA_DAP_TCP=127.0.0.1:5682` + F9 + `debug attach`，
+  断言暂停在 `tcp.py:1` —— **一次通过**，TCP 传输全链路可用。
+- **真实 debugpy 仍不通**：`python -m debugpy.adapter --port 5683` 连上后同样只发
+  `debugpyWaitingForServer`（internal port），说明 debugServer 模式还在等目标/内部握手，
+  attach 语义不是“连上 DAP 端口就能停”。下一步要读 debugpy 源码/日志，或改用
+  `debugpy --connect` 让目标连 adapter（方向反过来）。
+
+计数：`cargo test --workspace` **245 passed / 22 套件 / 0 warning**；E2E 默认 42 条
+（+opt-in 2 条，共 44 条）。

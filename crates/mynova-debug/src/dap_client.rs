@@ -6,8 +6,9 @@
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
+use std::net::TcpStream;
 use std::path::Path;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -15,8 +16,8 @@ use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
 pub struct DapClient {
-    child: Child,
-    stdin: Option<ChildStdin>,
+    child: Option<Child>,
+    stdin: Option<Box<dyn Write + Send>>,
     rx: Receiver<Value>,
     events: VecDeque<Value>,
     next_id: i64,
@@ -36,10 +37,28 @@ impl DapClient {
         let stdin = child.stdin.take().context("调试适配器没有 stdin")?;
         let stdout = child.stdout.take().context("调试适配器没有 stdout")?;
         let (sender, rx) = mpsc::channel();
-        spawn_reader(stdout, sender);
+        spawn_reader(BufReader::new(stdout), sender);
         Ok(Self {
-            child,
-            stdin: Some(stdin),
+            child: Some(child),
+            stdin: Some(Box::new(stdin)),
+            rx,
+            events: VecDeque::new(),
+            next_id: 1,
+        })
+    }
+
+    /// 通过 TCP 连一个已经监听的 DAP 端点（debugpy debugServer 模式）。
+    /// 注意：传输层单独可测；attach 语义仍待 spike（见 HACKING 3.47/3.48）。
+    pub fn connect_tcp(host: &str, port: u16) -> Result<Self> {
+        let stream = TcpStream::connect((host, port))
+            .with_context(|| format!("连接 DAP TCP 端点失败 {host}:{port}"))?;
+        stream.set_nodelay(true).ok();
+        let writer = stream.try_clone().context("复制 DAP TCP 连接失败")?;
+        let (sender, rx) = mpsc::channel();
+        spawn_reader(BufReader::new(stream), sender);
+        Ok(Self {
+            child: None,
+            stdin: Some(Box::new(writer)),
             rx,
             events: VecDeque::new(),
             next_id: 1,
@@ -120,21 +139,24 @@ impl DapClient {
             );
         }
         self.stdin = None;
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
 impl Drop for DapClient {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
-fn spawn_reader(stdout: ChildStdout, sender: mpsc::Sender<Value>) {
+fn spawn_reader<R: BufRead + Send + 'static>(mut reader: R, sender: mpsc::Sender<Value>) {
     std::thread::spawn(move || {
-        let mut reader = BufReader::new(stdout);
         while let Ok(Some(message)) = read_message(&mut reader) {
             if std::env::var_os("MYNOVA_DEBUG_DAP").is_some() {
                 eprintln!("DAP < {message}");
@@ -195,6 +217,40 @@ mod tests {
         let (header, body) = text.split_once("\r\n\r\n").unwrap();
         assert_eq!(header, format!("Content-Length: {}", body.len()));
         assert!(body.contains("\"type\":\"request\""));
+    }
+
+    #[test]
+    fn connect_tcp_speaks_dap_over_socket() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let request = read_message(&mut reader).unwrap().unwrap();
+            assert_eq!(request["command"], "initialize");
+            let request_seq = request["seq"].as_i64().unwrap();
+            let mut writer = stream;
+            write_message(
+                &mut writer,
+                &json!({
+                    "seq": 1,
+                    "type": "response",
+                    "request_seq": request_seq,
+                    "success": true,
+                    "command": "initialize",
+                    "body": { "ok": true },
+                }),
+            )
+            .unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+        });
+
+        let mut client = DapClient::connect_tcp("127.0.0.1", port).unwrap();
+        let body = client
+            .request("initialize", json!({}), Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(body["ok"], true);
+        server.join().unwrap();
     }
 
     #[test]

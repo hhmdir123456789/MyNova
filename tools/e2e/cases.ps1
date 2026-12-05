@@ -1,4 +1,4 @@
-﻿# MyNova 窗口 E2E 冒烟用例（43 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（44 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
 # scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline / treeops / contentpanel / contentclick / tabclose / tabdrag / about / runs / debugcond / debugattach / sidebarmenu / debugthreads / debugcondclear / runsdelete / shortcuts / runsdetail / runsexport / schemeexport；opt-in：debug-real / ssh）。
 #
@@ -633,6 +633,44 @@ function Assert-RunsExportCase {
         if ("$($states[$i].status)" -match '已导出运行记录') { return "已导出运行记录（STATE #$i）" }
     }
     throw "没有看到导出提示（最后 status=$($states[-1].status)）"
+}
+
+# TCP DAP mock：验证 MYNOVA_DAP_TCP 传输（debugpy debugServer 模式的替身）。
+function New-DapTcpServer {
+    $ErrorActionPreference = 'Continue'
+    $script:dapTcpPid = $null
+    $log = Join-Path $env:TEMP ("mynova-dap-tcp-" + [guid]::NewGuid().ToString('N') + ".log")
+    $proc = Start-Process -FilePath 'python' -ArgumentList @('tools\mock_dap_tcp.py', '5682') `
+        -WorkingDirectory $Root -PassThru -WindowStyle Hidden `
+        -RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
+    $script:dapTcpPid = $proc.Id
+    for ($i = 0; $i -lt 40; $i++) {
+        if (Get-NetTCPConnection -State Listen -LocalPort 5682 -ErrorAction SilentlyContinue) {
+            return (Join-Path $FixtureDir 'debug_demo.py')
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    throw "mock TCP DAP 没有监听 5682（日志：$log）"
+}
+
+function Remove-DapTcpServer {
+    if ($script:dapTcpPid) {
+        taskkill /PID $script:dapTcpPid /T /F 2>$null | Out-Null
+        $script:dapTcpPid = $null
+    }
+}
+
+# TCP attach：状态应 active 且停在 mock 的 tcp.py:1。
+function Assert-AttachTcpCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $debug = $states[$i].debug
+        if ($debug.active -and "$($debug.stopped_at)" -match 'tcp\.py:1$') {
+            return "TCP attach：暂停在 $($debug.stopped_at)（STATE #$i）"
+        }
+    }
+    throw "TCP attach 没有暂停（最后 status=$($states[-1].debug.status)，active=$($states[-1].debug.active)）"
 }
 
 # 运行记录删除：临时副本里删除唯一一条记录，标题应变成「运行记录 (0)」。
@@ -1854,6 +1892,24 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-AttachCase $ctx }
         Expect = '调试附加：暂停 mock.py:1'
+    },
+    @{
+        # TCP transport：MYNOVA_DAP_TCP 连 mock DAP server，验证 connect_tcp 全链路。
+        Name        = 'debugattachtcp'
+        Fixture     = 'debug_demo.py'
+        Prepare     = { New-DapTcpServer }
+        Cleanup     = { Remove-DapTcpServer }
+        Env         = @{
+            MYNOVA_DAP_TCP    = '127.0.0.1:5682'
+            MYNOVA_DAP_ATTACH = '1'
+        }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,F9'; PostMs = 400 },
+            @{ Keys = 'CTRL+SHIFT+P,debug,SPACE,attach,ENTER'; PostMs = 2500; Png = 'debugattach-tcp.png' }
+        )
+        Check  = { param($ctx) Assert-AttachTcpCase $ctx }
+        Expect = 'TCP attach：暂停 tcp.py:1'
     },
     @{
         # 调试线程切换：debug start 后 ↓ 选 Worker、Enter 切换。

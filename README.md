@@ -34,7 +34,7 @@
 | **WASM 沙箱**（命令面板「WASM 沙箱」：Wasmtime 29 + 燃料上限 + 无 WASI，只暴露 mynova.log） | ✅ | `docs/e2e/wasm.png` |
 | **Notebook**（命令面板「Notebook 演示」：解析 nbformat 4 + 持久 Python 内核执行代码单元） | ✅ | `docs/e2e/notebook.png` |
 | **SSH 远程**（命令面板「SSH 演示」：复用系统 OpenSSH 客户端执行远端命令） | ✅ | `docs/e2e/ssh.png` |
-| **DAP 调试**（F9 断点、条件断点/清除、线程列表切换、调用栈/变量、`attach` 命令、`debug start/continue/step/stop`、底部调试面板） | ✅ launch 路径真实 debugpy；attach 仅 mock | `docs/e2e/debug-real.png`（debugpy 1.8.22）；mock 适配器 `tools/mock_dap.py` 用于默认套件 |
+| **DAP 调试**（F9 断点、条件断点/清除、线程列表切换、调用栈/变量、`attach` 命令 + `MYNOVA_DAP_TCP` TCP transport、`debug start/continue/step/stop`、底部调试面板） | ✅ launch 路径真实 debugpy；attach 仅 mock | `docs/e2e/debug-real.png`（debugpy 1.8.22）；mock 适配器 `tools/mock_dap.py` 用于默认套件 |
 | **PTY 终端**（F6 聚焦/退出；持久 shell，`cd`/环境变量跨命令保留） | ✅ | `docs/editor-pty.png` |
 | 鼠标编辑（点击定位、拖拽选择、滚轮滚动） | ✅ | `docs/editor-mouse-select.png`、`docs/editor-mouse-scroll.png` |
 | 双击选词 / 三击选行 / 右键菜单（复制/剪切/粘贴/全选） | ✅ | `docs/editor-triple-click.png`、`docs/editor-context-menu.png` |
@@ -71,7 +71,7 @@
 cargo build --release --bin mynova-app
 cargo run --release --bin mynova-app -- README.md
 cargo run --release --bin mynova-app -- path/to/project   # 打开文件夹
-cargo test --workspace        # 244 passed（2026-12-05）
+cargo test --workspace        # 245 passed（2026-12-05）
 ```
 
 字体：优先用系统 `simhei.ttf` / `msyh.ttc` / `consola.ttf`；都不存在时启动会报错退出。
@@ -128,7 +128,7 @@ powershell -ExecutionPolicy Bypass -File scripts\import-wsl-alpine.ps1
 
 ## 端到端验证记录（2026-12-04）
 
-- `cargo test --workspace` → **244 passed, 0 failed**（2026-12-05），0 warning
+- `cargo test --workspace` → **245 passed, 0 failed**（2026-12-05），0 warning
 - 启动窗口后键入 `abc`，Ctrl+S → 磁盘文件出现 `abc`
 - 键入 `abc`，Ctrl+Z，Ctrl+S → 磁盘文件回到原文，没有 `abc`
 - 打开 120 行文件，连按 3 次 PageDown → 窗口显示 `LINE 051`–`LINE 076`
@@ -221,9 +221,10 @@ crates/
   250ms 自动触发；snippet 会展开 `${n:label}`/`${n|a,b|}`，Tab 依次跳到
   下一个占位符（到最后一个后结束）；服务器只给 `name()` 时按 detail 签名生成参数占位符（有默认值时占位符文本就是默认值）
 - 调试线程面板支持 ↑↓ 选择、Enter 切换线程；运行记录支持 Delete 删除单条、`导出运行记录` 写到 `.mynova/exports/`；方案面板支持 `导出方案`；`导出目录` 列出 `.mynova/exports`
-- 调试 `attach` 命令已接入（`MYNOVA_DAP_ATTACH=<pid 或 host:port>`），但真实 debugpy 链路
-  **尚未跑通**：adapter 只到 `debugpyWaitingForServer`、收不到 stopped；当前只有 launch 路径
-  用真实 debugpy 验证过
+- 调试 `attach` 命令已接入（`MYNOVA_DAP_ATTACH=<pid 或 host:port>`），
+  TCP transport（`MYNOVA_DAP_TCP=host:port`）已用一个 TCP DAP mock 全链路验证；
+  但真实 debugpy 链路**仍未跑通**（adapter 只到 `debugpyWaitingForServer`），
+  当前只有 launch 路径用真实 debugpy 验证过
 - 代码操作只有 `重命名符号`（LSP workspace edit）和 `格式化文档`（black/ruff）；没有
   quick fix / code action、hover、签名帮助，也没有跨文件诊断列表
 - 默认不会自带 LSP 服务端：需自行安装 `pyright` / `pylsp`，或用 `MYNOVA_LSP="命令 参数"`
@@ -359,4 +360,4 @@ target\debug\mynova-mcp.exe
 - 菜单项右侧显示快捷键；禁用项灰显，点击/悬停显示原因。
 - 多光标：状态栏显示 N 光标；Esc 清除额外光标；Tab/Shift+Tab、Enter、粘贴均支持全部光标（一步撤销）。
 - 新增 重新加载文件（别名 eload file）：按磁盘重读，保留编码/换行，可撤销。
-- 测试基线：244 passed，0 warnings（2026-12-05）。
+- 测试基线：245 passed，0 warnings（2026-12-05）。
