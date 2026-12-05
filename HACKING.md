@@ -629,3 +629,36 @@ WASI 资源耗尽一类老 advisories（我们本来就不用 WASI）。
 - E2E：新增 `wasm`（命令面板执行 → 面板可见、`demo()=42`、`log=hello from wasm`）。
 - 计数：`cargo test --workspace` **218 passed / 22 套件 / 0 warning**；E2E 默认 17 条
   （+opt-in `debug-real`）。
+
+### 3.31 Notebook 垂直切片（2026-12-05，按 software-dev.md 选角色）
+
+任务：`mynova-notebook`（12 行占位）做垂直切片。注意：`software-dev.md` 的
+`agentctl route "Notebook ..."` 关键词匹配跑偏（返回 CEO），按 SKILL 的「灵活调用」
+改用 `search`/`tech` 人工收窄，取 **数据工程师（主）+ Rust 重构专家 + 测试自动化工程师（辅）**。
+
+按数据工程角色的规则落地：
+
+- **schema 契约**：只接受 `nbformat == 4`；`cells` 必须是数组；`cell_type` 白名单
+  （code/markdown/raw），错误必须带 cell 下标；`source` 同时支持字符串和行数组
+  （Jupyter 两种写法都有）。绝不静默丢单元。
+- **幂等**：每次「Notebook 演示」都新起一个内核、跑完即杀，不共享上一次的命名空间；
+  同一输入得到同一输出（`x = 21` → `x * 2` → `42`）。
+- **输出可核对**：执行结果进 `STATE.notebook {cells, outputs, visible}`，
+  代码单元内 stdout 与最后一个表达式的 `repr` 分开记录。
+
+实现：
+
+- `notebook.rs`：`Notebook::parse` / `code_cells` / `to_json` 往返；`DEMO_NOTEBOOK`
+  （markdown + `x = 21` + `print(...) / x * 2`）。4 条单测（含错误下标、版本、往返）。
+- `kernel.rs`：持久 `python tools/notebook_kernel.py` 子进程，行 JSON 协议
+  （`protocol=1`：请求 `{code}`，响应 `{stdout,result,error}`）；单元共享同一个
+  `_globals`，`ast` 区分最后表达式并用 `repr` 返回；5s 超时；`Drop` 杀进程。
+  2 条单测（持久状态 42、异常后内核仍可用）。
+- GUI：命令面板「Notebook 演示」→ 面板显示 `单元 N：… → 42`，状态栏提示。
+- E2E：新增 `notebook`（`STATE.notebook.cells=3`、输出含 42/hello notebook、面板可见）。
+
+坑：Rust 原始字符串 `r#"..."#` 装 JSON 时，JSON 里的 `"#`（`source: "# 标题"`）会提前
+终止字符串，必须用 `r##"..."##`。
+
+计数：`cargo test --workspace` **224 passed / 22 套件 / 0 warning**；E2E 默认 18 条
+（+opt-in `debug-real`）。

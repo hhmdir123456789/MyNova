@@ -235,6 +235,10 @@ pub struct GuiApp {
     pub wasm_lines: Option<Vec<String>>,
     pub wasm_value: Option<i32>,
     pub wasm_logs: Vec<String>,
+    /// Notebook 面板内容（`None` 表示没跑过）。
+    pub notebook_lines: Option<Vec<String>>,
+    pub notebook_cells: usize,
+    pub notebook_outputs: Vec<String>,
     pub completion: Option<CompletionState>,
     pub completion_rx: Option<Receiver<Vec<lsp::CompletionItem>>>,
     pub terminal: TerminalState,
@@ -362,6 +366,9 @@ impl GuiApp {
             wasm_lines: None,
             wasm_value: None,
             wasm_logs: Vec::new(),
+            notebook_lines: None,
+            notebook_cells: 0,
+            notebook_outputs: Vec::new(),
             completion: None,
             completion_rx: None,
             terminal: TerminalState::new(),
@@ -1344,6 +1351,7 @@ impl GuiApp {
             "调试单步" => self.debug_command("next", "单步"),
             "调试停止" => self.stop_debug(true),
             "WASM 沙箱" => self.run_wasm_demo(),
+            "Notebook 演示" => self.run_notebook_demo(),
             "Git 提交" => {
                 // 只在真实仓库里打开模态：没有 .git 时直接提示，避免提交到用户
                 // 没意识到的目录（E2E 也在临时仓库里跑）。
@@ -3145,6 +3153,61 @@ impl GuiApp {
                 self.wasm_logs.clear();
                 self.wasm_lines = Some(vec![format!("WASM 沙箱失败：{err:#}")]);
                 self.show_status("WASM 沙箱执行失败");
+            }
+        }
+        self.panel.visible = true;
+        self.lsp.show_diagnostics = false;
+        self.terminal.active = false;
+        self.window.request_redraw();
+    }
+
+    /// Notebook 演示：解析内置 nbformat 4 文档，逐个代码单元交给 Python 内核执行。
+    fn run_notebook_demo(&mut self) {
+        let mut lines: Vec<String> = Vec::new();
+        let mut outputs: Vec<String> = Vec::new();
+        let mut cells = 0usize;
+        let result = (|| -> anyhow::Result<()> {
+            let notebook = mynova_notebook::Notebook::parse(mynova_notebook::DEMO_NOTEBOOK)?;
+            cells = notebook.cells.len();
+            let python = std::env::var("MYNOVA_PYTHON").unwrap_or_else(|_| "python".to_string());
+            let script = std::env::var("MYNOVA_NOTEBOOK_KERNEL")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|_| std::path::PathBuf::from("tools/notebook_kernel.py"));
+            let mut kernel = mynova_notebook::Kernel::start(&python, &script)?;
+            for (index, cell) in notebook.code_cells().enumerate() {
+                let summary = cell.source.lines().next().unwrap_or("").trim().to_string();
+                let output = kernel.execute(&cell.source)?;
+                if let Some(error) = output.error {
+                    let first = error.lines().last().unwrap_or(&error).to_string();
+                    lines.push(format!("单元 {}：{summary}  ❌ {first}", index + 1));
+                    outputs.push(format!("error: {first}"));
+                } else {
+                    let mut line = format!("单元 {}：{summary}", index + 1);
+                    if !output.stdout.trim().is_empty() {
+                        line.push_str(&format!("  stdout: {}", output.stdout.trim()));
+                        outputs.push(output.stdout.trim().to_string());
+                    }
+                    if let Some(value) = output.result {
+                        line.push_str(&format!("  → {value}"));
+                        outputs.push(value);
+                    }
+                    lines.push(line);
+                }
+            }
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                self.notebook_cells = cells;
+                self.notebook_outputs = outputs;
+                self.notebook_lines = Some(lines);
+                self.show_status("Notebook：代码单元执行完成");
+            }
+            Err(err) => {
+                self.notebook_cells = 0;
+                self.notebook_outputs.clear();
+                self.notebook_lines = Some(vec![format!("Notebook 执行失败：{err:#}")]);
+                self.show_status("Notebook 执行失败");
             }
         }
         self.panel.visible = true;
@@ -6015,6 +6078,20 @@ impl GuiApp {
                     bg: self.theme.gutter_bg,
                     title_fg: self.theme.status_fg,
                 })
+            } else if let Some(lines) = &self.notebook_lines {
+                let mut panel_lines = Vec::new();
+                for text in lines {
+                    panel_lines.push(PanelLine {
+                        text: format!("  {text}"),
+                        color: [170, 200, 230],
+                    });
+                }
+                Some(PanelView {
+                    title: "Notebook（nbformat 4 · Python 内核）".to_string(),
+                    lines: panel_lines,
+                    bg: self.theme.gutter_bg,
+                    title_fg: self.theme.status_fg,
+                })
             } else if self.show_outline {
                 let mut lines: Vec<PanelLine> = self
                     .outline_items
@@ -7066,6 +7143,11 @@ impl GuiApp {
                     "logs": &self.wasm_logs,
                     "visible": self.wasm_lines.is_some(),
                 },
+                "notebook": {
+                    "cells": self.notebook_cells,
+                    "outputs": &self.notebook_outputs,
+                    "visible": self.notebook_lines.is_some(),
+                },
                 "status": frame.status,
             });
             eprintln!("STATE {state}");
@@ -7397,6 +7479,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "调试单步",
     "调试停止",
     "WASM 沙箱",
+    "Notebook 演示",
     "取消方案验收",
     "切换方案状态",
     "保存并格式化",
@@ -7543,6 +7626,7 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("debug step", "调试单步"),
         ("debug stop", "调试停止"),
         ("wasm sandbox", "WASM 沙箱"),
+        ("notebook demo", "Notebook 演示"),
         ("cancel acceptance", "取消方案验收"),
         ("cycle scheme", "切换方案状态"),
         ("format and save", "保存并格式化"),

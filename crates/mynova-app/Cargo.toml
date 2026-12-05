@@ -19,3 +19,4 @@ mynova-core = { path = "../mynova-core" }
 mynova-debug = { path = "../mynova-debug" }
 mynova-gpu = { path = "../mynova-gpu" }
 mynova-wasm = { path = "../mynova-wasm" }
+mynova-notebook = { path = "../mynova-notebook" }

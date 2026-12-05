@@ -1,6 +1,6 @@
-﻿# MyNova 窗口 E2E 冒烟用例（18 类，含 1 条 opt-in：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（19 类，含 1 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
-# scissor / debug / wasm；opt-in：debug-real）。
+# scissor / debug / wasm / notebook；opt-in：debug-real）。
 #
 # 依赖（已构建好，脚本不会重新编译主应用）：
 #   target\debug\mynova-app.exe
@@ -475,6 +475,30 @@ function Assert-AltDragCase {
     }
     if ($typed -lt 0) { throw '输入 Z 后三行没有同时替换（期望 aZa/bZb/cZc）' }
     return "Alt+拖拽 3 行矩形选区（STATE #$dragged），输入后 aZa/bZb/cZc（STATE #$typed）"
+}
+
+# Notebook：解析 nbformat 4 + Python 内核逐个执行代码单元，断言 3 单元/42/hello notebook。
+function Assert-NotebookCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    if ($states.Count -eq 0) { throw '没有收到 STATE 行（MYNOVA_DEBUG_STATE 没生效？）' }
+    $hit = -1
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $notebook = $states[$i].notebook
+        if ($null -eq $notebook) { continue }
+        if ([int]$notebook.cells -ne 3) { continue }
+        $outputs = @($notebook.outputs)
+        if ($outputs -notcontains '42') { continue }
+        if (-not ($outputs | Where-Object { $_ -match 'hello notebook' })) { continue }
+        if (-not $states[$i].panel.visible) { continue }
+        $hit = $i
+        break
+    }
+    if ($hit -lt 0) {
+        $last = $states[-1].notebook | ConvertTo-Json -Compress
+        throw "Notebook 演示没有 3 个单元或缺少 42/hello notebook（最后：$last）"
+    }
+    return "Notebook：3 单元、输出 42 + hello notebook（STATE #$hit，面板可见）"
 }
 
 # WASM 沙箱：命令面板跑内置 demo（fuel 上限、无 WASI），断言 demo()=42 + 日志 + 面板。
@@ -1136,6 +1160,17 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-WasmCase $ctx }
         Expect = 'WASM 沙箱：demo()=42、log=hello from wasm、面板显示；无 WASI'
+    },
+    @{
+        # Notebook 垂直切片：解析 nbformat 4 + Python 内核执行代码单元。
+        Name        = 'notebook'
+        Fixture     = 'debug_demo.py'
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,notebook,SPACE,demo,ENTER'; PostMs = 2500; Png = 'notebook.png' }
+        )
+        Check  = { param($ctx) Assert-NotebookCase $ctx }
+        Expect = 'Notebook 演示：3 个单元、代码单元输出 42 与 hello notebook、面板显示'
     },
     @{
         # 真实 debugpy 联调（opt-in，需 pip install debugpy）：默认套件不跑。

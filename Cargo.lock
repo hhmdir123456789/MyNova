@@ -1580,6 +1580,7 @@ dependencies = [
  "mynova-core",
  "mynova-debug",
  "mynova-gpu",
+ "mynova-notebook",
  "mynova-wasm",
  "pollster 1.0.1",
  "portable-pty",
@@ -1655,8 +1656,6 @@ version = "0.6.0"
 dependencies = [
  "anyhow",
  "serde_json",
- "tokio",
- "tracing",
 ]
 
 [[package]]
