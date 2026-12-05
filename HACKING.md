@@ -1216,3 +1216,19 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **250 passed / 22 套件 / 0 warning**；E2E 默认 48 条
 （+opt-in 4 条，共 52 条）。
+
+### 3.59 Notebook 输出 sidecar（2026-12-06）
+
+- **`mynova-notebook::sidecar`**：`sidecar_path(doc)` →
+  `<doc_dir>/.mynova/notebook/<stem>/outputs.json`；`write_sidecar(doc, outputs)` 写
+  `{source, outputs}` JSON。单测覆盖路径与内容。
+- GUI：`notebook_doc` 记录最近打开的源文件；执行成功后自动写 sidecar，状态栏显示路径；
+  内置 demo 不写（无源文件）。`STATE.notebook` 增加 `doc` / `sidecar`。
+- E2E：`notebooksidecar`（Prepare 把 demo.ipynb 复制到临时目录，Env 用 **scriptblock**
+  求值——cases.ps1 新增 Env 支持 scriptblock），断言 sidecar 含 `42`/`hello notebook`。
+  为避免把 `.mynova` 写进 fixtures，cases.ps1 默认 `MYNOVA_NOTEBOOK_SIDECAR=0`，
+  sidecar 用例显式设 `1`。
+- 仍未做：保存回原文件、cell UI、MCP cell API。
+
+计数：`cargo test --workspace` **251 passed / 22 套件 / 0 warning**；E2E 默认 49 条
+（+opt-in 4 条，共 53 条）。

@@ -2,8 +2,10 @@
 
 pub mod cells;
 pub mod kernel;
+pub mod sidecar;
 pub mod notebook;
 
 pub use kernel::{CellOutput, Kernel, DEFAULT_TIMEOUT, PROTOCOL_VERSION};
 pub use cells::{parse_percent, serialize_percent};
+pub use sidecar::{sidecar_path, write_sidecar};
 pub use notebook::{Cell, CellKind, Notebook, DEMO_NOTEBOOK, SUPPORTED_NBFORMAT};

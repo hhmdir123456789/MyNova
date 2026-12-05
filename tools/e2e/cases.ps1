@@ -1,4 +1,4 @@
-﻿# MyNova 窗口 E2E 冒烟用例（52 类，含 4 条 opt-in：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（53 类，含 4 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
 # scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline / treeops / contentpanel / contentclick / tabclose / tabdrag / about / runs / debugcond / debugattach / sidebarmenu / debugthreads / debugcondclear / runsdelete / shortcuts / runsdetail / runsexport / schemeexport；opt-in：debug-real / ssh）。
 #
@@ -105,6 +105,8 @@ $env:MYNOVA_BACKUP_DIR = $e2eBackupDir
 # format_on_save 会串进下一轮（实测会造成恢复标签/窗口尺寸不同、用例顺序相关失败）。
 $e2eSettings = Join-Path $env:TEMP ("mynova-e2e-settings-" + [System.IO.Path]::GetRandomFileName() + ".json")
 $env:MYNOVA_SETTINGS = $e2eSettings
+# 默认不写 Notebook sidecar（避免把 .mynova 写进 fixtures）；notebooksidecar 用例单独打开。
+$env:MYNOVA_NOTEBOOK_SIDECAR = '0'
 
 # ── 桌面互斥锁 ──────────────────────────────────────────────────
 
@@ -739,6 +741,21 @@ function Assert-SshReadCase {
     throw "没有读取远程文件（最后 status=$($states[-1].status)）"
 }
 
+# Notebook sidecar：输出写到 .mynova/notebook/<stem>/outputs.json。
+function Assert-NotebookSidecarCase {
+    param($Ctx)
+    $doc = $env:MYNOVA_NOTEBOOK
+    if (-not $doc) { throw 'MYNOVA_NOTEBOOK 未设置' }
+    $dir = Split-Path -Parent $doc
+    $side = Join-Path $dir '.mynova\notebook\demo\outputs.json'
+    if (-not (Test-Path -LiteralPath $side)) { throw "sidecar 不存在：$side" }
+    $text = Get-Content -LiteralPath $side -Raw -Encoding UTF8
+    if ($text -notmatch '42' -or $text -notmatch 'hello notebook') {
+        throw "sidecar 内容不对：$text"
+    }
+    return "Notebook sidecar：$side"
+}
+
 # Notebook 另存 .py：输出文件含 # %% 与 cell 内容。
 function Assert-NotebookSavePyCase {
     param($Ctx)
@@ -1215,7 +1232,9 @@ function Invoke-MyNovaCaseOnce {
         if ($Case['Env']) {
             foreach ($key in @($Case['Env'].Keys)) {
                 $envBackup[$key] = [Environment]::GetEnvironmentVariable($key)
-                [Environment]::SetEnvironmentVariable($key, [string]$Case['Env'][$key])
+                $value = $Case['Env'][$key]
+                if ($value -is [scriptblock]) { $value = & $value }
+                [Environment]::SetEnvironmentVariable($key, [string]$value)
             }
         }
 
@@ -1794,6 +1813,33 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-NotebookExportCase $ctx }
         Expect = 'Notebook：导出 .ipynb（nbformat 4、3 cells）'
+    },
+    @{
+        # Notebook sidecar：临时副本打开，执行后输出写 .mynova/notebook/demo/outputs.json。
+        Name        = 'notebooksidecar'
+        Prepare     = {
+            $ErrorActionPreference = 'Continue'
+            $dir = Join-Path $env:TEMP ("mynova-notebook-sidecar-" + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            Copy-Item -LiteralPath (Join-Path $FixtureDir 'demo.ipynb') -Destination (Join-Path $dir 'demo.ipynb') -Force
+            $script:notebookSidecarDir = $dir
+            return (Join-Path $dir 'demo.ipynb')
+        }
+        Cleanup     = {
+            if ($script:notebookSidecarDir -and (Test-Path -LiteralPath $script:notebookSidecarDir)) {
+                Remove-Item -LiteralPath $script:notebookSidecarDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+        Env         = @{
+            MYNOVA_NOTEBOOK         = { Join-Path $script:notebookSidecarDir 'demo.ipynb' }
+            MYNOVA_NOTEBOOK_SIDECAR = '1'
+        }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,notebook,SPACE,open,ENTER'; PostMs = 3000; Png = 'notebooksidecar.png' }
+        )
+        Check  = { param($ctx) Assert-NotebookSidecarCase $ctx }
+        Expect = 'Notebook：sidecar outputs.json 含 42/hello notebook'
     },
     @{
         # SSH 垂直切片（opt-in，需要 asyncssh 起本地 fixture 服务端）：

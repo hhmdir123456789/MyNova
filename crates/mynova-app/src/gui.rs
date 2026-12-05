@@ -270,6 +270,8 @@ pub struct GuiApp {
     pub notebook_outputs: Vec<String>,
     /// 最近一次 Notebook 源文本（用于另存为 .py / 导出 .ipynb）。
     pub notebook_source: Option<String>,
+    /// 最近一次打开的 Notebook 源文件路径（用于输出 sidecar）。
+    pub notebook_doc: Option<std::path::PathBuf>,
     /// SSH 面板内容（`None` 表示没跑过）。
     pub remote_lines: Option<Vec<String>>,
     pub remote_target: String,
@@ -433,6 +435,7 @@ impl GuiApp {
             notebook_cells: 0,
             notebook_outputs: Vec::new(),
             notebook_source: None,
+            notebook_doc: None,
             remote_lines: None,
             remote_target: String::new(),
             remote_connected: false,
@@ -3305,8 +3308,12 @@ impl GuiApp {
     }
 
     fn run_notebook_open(&mut self) {
-        let source = match std::env::var("MYNOVA_NOTEBOOK") {
-            Ok(path) if !path.trim().is_empty() => match std::fs::read_to_string(path) {
+        let env_notebook = std::env::var("MYNOVA_NOTEBOOK")
+            .ok()
+            .filter(|value| !value.trim().is_empty());
+        let mut chosen: Option<std::path::PathBuf> = None;
+        let source = match &env_notebook {
+            Some(path) => match std::fs::read_to_string(path) {
                 Ok(text) => text,
                 Err(err) => {
                     self.notebook_lines = Some(vec![format!("Notebook 读取失败：{err}")]);
@@ -3316,12 +3323,15 @@ impl GuiApp {
                     return;
                 }
             },
-            _ => match rfd::FileDialog::new()
-                .add_filter("Jupyter Notebook", &["ipynb"])
+            None => match rfd::FileDialog::new()
+                .add_filter("Jupyter Notebook", &["ipynb", "py"])
                 .pick_file()
             {
-                Some(path) => match std::fs::read_to_string(path) {
-                    Ok(text) => text,
+                Some(path) => match std::fs::read_to_string(&path) {
+                    Ok(text) => {
+                        chosen = Some(path);
+                        text
+                    }
                     Err(err) => {
                         self.notebook_lines = Some(vec![format!("Notebook 读取失败：{err}")]);
                         self.show_status("Notebook 读取失败");
@@ -3333,10 +3343,12 @@ impl GuiApp {
                 None => return,
             },
         };
+        self.notebook_doc = chosen.or_else(|| env_notebook.map(std::path::PathBuf::from));
         self.run_notebook_source(&source);
     }
 
     fn run_notebook_demo(&mut self) {
+        self.notebook_doc = None;
         self.run_notebook_source(mynova_notebook::DEMO_NOTEBOOK);
     }
 
@@ -3387,7 +3399,26 @@ impl GuiApp {
                 self.notebook_cells = cells;
                 self.notebook_outputs = outputs;
                 self.notebook_lines = Some(lines);
-                self.show_status("Notebook：代码单元执行完成");
+                let sidecar_enabled = std::env::var("MYNOVA_NOTEBOOK_SIDECAR")
+                    .map(|value| value != "0")
+                    .unwrap_or(true);
+                if let Some(doc) = self.notebook_doc.clone() {
+                    if !sidecar_enabled {
+                        self.show_status("Notebook：代码单元执行完成（sidecar 已关闭）");
+                    } else {
+                        match mynova_notebook::write_sidecar(&doc, &self.notebook_outputs) {
+                            Ok(path) => self.show_status(&format!(
+                                "Notebook：执行完成，输出 sidecar：{}",
+                                path.display()
+                            )),
+                            Err(err) => self.show_status(&format!(
+                                "Notebook：执行完成（sidecar 写入失败：{err}）"
+                            )),
+                        }
+                    }
+                } else {
+                    self.show_status("Notebook：代码单元执行完成");
+                }
             }
             Err(err) => {
                 self.notebook_cells = 0;
@@ -6943,6 +6974,15 @@ impl GuiApp {
                     "cells": self.notebook_cells,
                     "outputs": &self.notebook_outputs,
                     "visible": self.notebook_lines.is_some(),
+                    "doc": self
+                        .notebook_doc
+                        .as_ref()
+                        .map(|doc| doc.to_string_lossy().to_string()),
+                    "sidecar": self.notebook_doc.as_ref().map(|doc| {
+                        mynova_notebook::sidecar_path(doc)
+                            .to_string_lossy()
+                            .to_string()
+                    }),
                 },
                 "remote": {
                     "target": self.remote_target,
