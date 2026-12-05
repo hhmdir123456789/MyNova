@@ -118,6 +118,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn drops_outputs_and_rich_types_on_import() {
+        let text = r#"{
+            "nbformat": 4, "nbformat_minor": 5, "metadata": {},
+            "cells": [{
+                "cell_type": "code", "metadata": {}, "source": "1 + 1", "execution_count": 1,
+                "outputs": [
+                    {"output_type": "display_data", "data": {"application/javascript": "alert(1)", "text/html": "<script>x</script>"}},
+                    {"output_type": "weird-unknown", "payload": "x"}
+                ]
+            }]
+        }"#;
+        let notebook = Notebook::parse(text).unwrap();
+        assert_eq!(notebook.cells.len(), 1);
+        let exported = notebook.to_json().unwrap();
+        assert!(!exported.contains("application/javascript"));
+        assert!(!exported.contains("<script>"));
+        assert!(!exported.contains("weird-unknown"));
+    }
+
+    #[test]
     fn to_json_roundtrips_parsed_cells() {
         let notebook = Notebook::parse(DEMO_NOTEBOOK).unwrap();
         let text = notebook.to_json().unwrap();

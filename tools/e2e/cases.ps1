@@ -1,4 +1,4 @@
-﻿# MyNova 窗口 E2E 冒烟用例（54 类，含 4 条 opt-in：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（55 类，含 4 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
 # scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline / treeops / contentpanel / contentclick / tabclose / tabdrag / about / runs / debugcond / debugattach / sidebarmenu / debugthreads / debugcondclear / runsdelete / shortcuts / runsdetail / runsexport / schemeexport；opt-in：debug-real / ssh）。
 #
@@ -739,6 +739,26 @@ function Assert-SshReadCase {
         }
     }
     throw "没有读取远程文件（最后 status=$($states[-1].status)）"
+}
+
+# Notebook cell 增删：临时副本上删两个 cell、再加一个，验证写回源文件。
+function Assert-NotebookEditCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    $doc = $env:MYNOVA_NOTEBOOK
+    if (-not $doc) { throw 'MYNOVA_NOTEBOOK 未设置' }
+    $text = Get-Content -LiteralPath $doc -Raw -Encoding UTF8
+    if ($text -match 'value = 42') { throw '删除后源文件仍含 value = 42' }
+    if ($text -notmatch 'print\(') { throw '源文件丢了 print cell' }
+    $marks = ([regex]::Matches($text, '# %%')).Count
+    if ($marks -ne 2) { throw "源文件 cell 标记数=$marks" }
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $notebook = $states[$i].notebook
+        if ([int]$notebook.count -eq 2 -and [int]$notebook.selected -eq 1) {
+            return "cell 增删：count=2、selected=1（STATE #$i）"
+        }
+    }
+    throw "没有看到增删后的 count/selected（最后 count=$($states[-1].notebook.count) selected=$($states[-1].notebook.selected)）"
 }
 
 # Notebook cell UI：↓ 选择第 3 个 cell，Enter 单 cell 执行。
@@ -1867,6 +1887,33 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-NotebookCellCase $ctx }
         Expect = 'Notebook cell UI：选中第 3 cell 并执行'
+    },
+    @{
+        # cell 增删 + 写回：临时副本上删 2 个、加 1 个。
+        Name        = 'notebookedit'
+        Prepare     = {
+            $ErrorActionPreference = 'Continue'
+            $dir = Join-Path $env:TEMP ("mynova-notebook-edit-" + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            Copy-Item -LiteralPath (Join-Path $FixtureDir 'cells.py') -Destination (Join-Path $dir 'cells.py') -Force
+            $script:notebookEditDir = $dir
+            return (Join-Path $dir 'cells.py')
+        }
+        Cleanup     = {
+            if ($script:notebookEditDir -and (Test-Path -LiteralPath $script:notebookEditDir)) {
+                Remove-Item -LiteralPath $script:notebookEditDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+        Env         = @{ MYNOVA_NOTEBOOK = { Join-Path $script:notebookEditDir 'cells.py' } }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,notebook,SPACE,open,ENTER'; PostMs = 2500 },
+            @{ Keys = 'CTRL+SHIFT+P,notebook,SPACE,remove,SPACE,cell,ENTER'; PostMs = 700 },
+            @{ Keys = 'CTRL+SHIFT+P,notebook,SPACE,remove,SPACE,cell,ENTER'; PostMs = 700 },
+            @{ Keys = 'CTRL+SHIFT+P,notebook,SPACE,add,SPACE,cell,ENTER'; PostMs = 700; Png = 'notebookedit.png' }
+        )
+        Check  = { param($ctx) Assert-NotebookEditCase $ctx }
+        Expect = 'Notebook cell 增删并写回'
     },
     @{
         # SSH 垂直切片（opt-in，需要 asyncssh 起本地 fixture 服务端）：

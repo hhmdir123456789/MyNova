@@ -230,6 +230,7 @@ impl ApplicationHandler for MyApp {
             || app.completion_auto_pending()
             || app.terminal_running()
             || app.find_pending()
+            || app.notebook_watching()
         {
             event_loop.set_control_flow(ControlFlow::WaitUntil(
                 std::time::Instant::now() + std::time::Duration::from_millis(160),

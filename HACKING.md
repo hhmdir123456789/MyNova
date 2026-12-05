@@ -1262,3 +1262,24 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **253 passed / 22 套件 / 0 warning**；E2E 默认 50 条
 （+opt-in 4 条，共 54 条）。
+
+### 3.62 cell 增删/写回、外部修改自动重载、安全用例、CI 本地预检（2026-12-06）
+
+- **cell 增删 + 写回**：新命令 `Notebook：保存回源文件` / `新增代码 cell` / `删除选中 cell`；
+  `persist_notebook_cells()` 按扩展名序列化（`.py` percent、`.ipynb` nbformat）并写源文件；
+  删除后 clamp 选中。E2E `notebookedit`（临时副本删 2 加 1，断言 count/selected/文件内容）。
+  坑：e2e 的 `delete` token 会被解析成 DELETE 键，所以另加别名 `notebook remove cell`。
+- **MCP/GUI 状态互通（轮询）**：`poll_notebook_file()` 每 500ms 看源文件 mtime，
+  变化则重读、重解析、刷新面板并提示“检测到文件变化，已重新加载”；`main.rs` 在
+  notebook 打开时保持 160ms 周期唤醒。手工验证：外部 append 一个 cell 后 GUI 自动变成
+  4 个 cell。**不共享内核会话**。
+- **安全**：新增单测 `drops_outputs_and_rich_types_on_import`——导入含
+  `application/javascript` / `<script>` / 未知 output 的 ipynb，解析只保留 cell 文本，
+  `to_json` 输出不含这些富输出（当前渲染本来就只渲染文本）。
+- **CI**：本机无 remote/gh，无法跑 GitHub Actions 首跑；已跑本地等价预检
+  `ci_check.ps1 -RunBuild`：5 项静态 + `cargo check --workspace` + `cargo build -p mynova-app`
+  全 PASS。`docs/CI.md` 已写明远端首跑步骤。
+- 仍未做：cell 源码内联编辑（现在只能改文件/另存 JSON）、MCP 与 GUI 共享内核。
+
+计数：`cargo test --workspace` **254 passed / 22 套件 / 0 warning**；E2E 默认 51 条
+（+opt-in 4 条，共 55 条）。
