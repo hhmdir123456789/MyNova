@@ -4,6 +4,5 @@ version = "0.6.0"
 edition = "2021"
 
 [dependencies]
-# 暂时不使用终端库，仅占位
-tokio = { workspace = true }
-tracing = { workspace = true }
+portable-pty = "0.8"
+anyhow = { workspace = true }

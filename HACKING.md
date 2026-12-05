@@ -695,3 +695,36 @@ E2E 的 `Prepare` 跑 Python 会往 stderr 打 asyncssh 的 cryptography 弃用�
 
 计数：`cargo test --workspace` **231 passed / 22 套件 / 0 warning**；E2E 默认 18 条
 （+opt-in `debug-real` / `ssh`）。
+
+### 3.33 LSP / 终端迁到 crate 层（2026-12-05）
+
+任务：`mynova-lsp`（5 行占位）、`mynova-terminal`（3 行占位）与 `mynova-app` 里的真实实现
+并存。按 software-dev.md 取 **Rust 重构专家（主）+ 代码审查员 + 最小变更工程师（辅）**。
+
+做法（保持行为不变的最小改动）：
+
+- `app/src/lsp.rs`（24 KB）→ `crates/mynova-lsp/src/lsp.rs`，`lib.rs` 只剩
+  `pub mod lsp; pub use lsp::*;`；删掉占位的 `client.rs` / `guardian.rs`。
+- `app/src/pty.rs` + `ansi.rs` → `crates/mynova-terminal/src/{pty,ansi}.rs`；
+  `lib.rs` 导出 `Screen` / `PtyTerminal` / `PTY_ROWS` / `PTY_COLS`；删掉占位 `pty.rs`。
+- `app/src/main.rs` 不再 `mod ansi/lsp/pty`，改成：
+  ```rust
+  pub use mynova_lsp as lsp;
+  pub use mynova_terminal::{ansi, pty};
+  ```
+  这样 `gui.rs` 里几十处 `crate::lsp::RenameEdit`、`crate::pty::PTY_ROWS`
+  **一行都不用改**。注意要 re-export 整个**模块**（`pty`），只 re-export 类型不够。
+- 依赖重排：`mynova-app` 去掉 `portable-pty`；`mynova-terminal` 加
+  `portable-pty` + `anyhow`；`mynova-lsp` 只留 `serde_json` + `anyhow`（原来
+  `tokio`/`jsonrpc-lite`/`tracing` 是占位期抄来的死依赖，删掉）。
+- 测试跟着代码走：lsp 7 条、ansi/pty 15 条从 app 套件挪到两个 crate；总数仍是
+  **231 / 22 套件**，`cargo test -p mynova-lsp`、`-p mynova-terminal` 可单独跑。
+- 验证：`cargo check -p mynova-lsp -p mynova-terminal -p mynova-app` 0 warning；
+  E2E 18/18 全过（`terminal` 用例证明 PTY 还活着，`settings`/`menu` 等截图里的
+  LSP 诊断文本也还在）。
+
+坑：`pty.rs` 里的 `use crate::ansi::Screen;` 在 app 里指 `app::ansi`，搬到
+`mynova-terminal` 后 `crate` 变成 `mynova_terminal`，路径恰好仍成立——但别改名模块，
+否则 pty/ansi 的交叉引用和测试里的 `crate::ansi::*` 都要跟着改。
+
+计数：`cargo test --workspace` **231 passed / 22 套件 / 0 warning**；E2E 默认 18 条。

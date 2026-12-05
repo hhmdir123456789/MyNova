@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "mynova-app"
 version.workspace = true
 edition.workspace = true
@@ -14,10 +14,11 @@ rfd.workspace = true
 pollster.workspace = true
 serde_json.workspace = true
 encoding_rs = "0.8"
-portable-pty = "0.8"
 mynova-core = { path = "../mynova-core" }
 mynova-debug = { path = "../mynova-debug" }
 mynova-gpu = { path = "../mynova-gpu" }
 mynova-wasm = { path = "../mynova-wasm" }
 mynova-notebook = { path = "../mynova-notebook" }
 mynova-remote = { path = "../mynova-remote" }
+mynova-lsp = { path = "../mynova-lsp" }
+mynova-terminal = { path = "../mynova-terminal" }

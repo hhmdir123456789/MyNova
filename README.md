@@ -17,7 +17,7 @@
 | wgpu 绘制窗口与文字 | ✅ | 截图；每帧生成顶点 |
 | 行号栏、光标准星、选区高亮、当前行高亮、状态栏 | ✅ | `docs/editor-dark.png`、`docs/editor-selection.png` |
 | Python 语法高亮（关键字/字符串/注释/数字/内置/装饰器） | ✅ 行级 | `docs/editor-syntax.png`；`syntax.rs` 11 个测试 |
-| 查找栏（输入即搜、全部命中高亮、Enter/Shift+Enter 跳转；大文件防抖到期自动重绘） | ✅ | `docs/e2e/find.png`（E2E 全程无点击，`STATE.find.total=43`） |
+| 查找栏（输入即搜、全部命中高亮、Enter/Shift+Enter 跳转；大文件防抖到期自动重绘） | ✅ | `docs/e2e/find.png`（E2E 全程无点击，`STATE.find.total=42`） |
 | 编码/换行保留（UTF-8/BOM/UTF-16/GBK，LF/CRLF） | ✅ | `fileio` 单测 + GBK 落盘字节一致 |
 | 原子保存 + 外部修改拒绝 + 大文件/二进制拦截 | ✅ | `fileio` 单测 |
 | 关闭未保存提示（保存并退出/不保存/取消） | ✅ | `docs/editor-close-prompt.png` |
@@ -62,7 +62,7 @@
 | **设置模态键盘**（↑↓/Tab 选择、Enter/Space 执行、Esc 关闭，模态期间按键不进正文） | ✅ | `docs/e2e/settingskeys-*.png` |
 | **Git 提交**（命令面板「Git 提交」→ 模态输入信息 → 状态栏 `⎇ 分支 ±N` 刷新） | ✅ | `docs/e2e/git.png`；E2E 在 `%TEMP%` 临时仓库里提交并断言 `git log` |
 | **多光标输入 / 一步撤销**（「添加光标向下」、**Alt+点击** 或 **Alt+拖拽列选**；所有光标同时插入，Ctrl+Z 一次还原） | ✅ | `docs/e2e/multicursor-typed.png`、`docs/e2e/altclick-typed.png`、`docs/e2e/altdrag-typed.png` |
-| Notebook / SSH / WASM / 独立 LSP·终端 crate | ❌ 占位 | 对应 crate 仍是 11–36 行骨架；LSP/终端真实实现在 `mynova-app` |
+| 全部 crate 都有实现（LSP / 终端 / DAP / Notebook / WASM / SSH） | ✅ | 各 crate 单测 + `docs/e2e/` 截图；见 HACKING 3.27–3.33 |
 
 ## 快速开始
 
@@ -189,12 +189,12 @@ crates/
 ├── mynova-gpu/       # wgpu surface / 管线 / 字形图集 / 文本顶点 —— 有实现
 ├── mynova-app/       # 事件循环 + 多标签 + 文件树/搜索（explorer.rs）+ 运行面板（runner.rs）+ 词法着色
 ├── mynova-editor/    # core::Editor 的薄封装 —— 有测试
-├── mynova-lsp/       # 占位
-├── mynova-debug/     # 占位
-├── mynova-notebook/  # 占位
-├── mynova-remote/    # 占位（SSH 未实现，connect() 直接返回错误）
-├── mynova-wasm/      # 占位
-└── mynova-terminal/  # 占位
+├── mynova-lsp/       # LSP 客户端（JSON-RPC over stdio、诊断/跳转/重命名）
+├── mynova-debug/     # DAP 客户端（分帧/断点/调用栈/变量）
+├── mynova-notebook/  # nbformat 4 解析 + 持久 Python 内核
+├── mynova-remote/    # SSH（复用系统 OpenSSH 客户端）
+├── mynova-wasm/      # WASM 沙箱（Wasmtime 29、燃料上限、无 WASI）
+└── mynova-terminal/  # PTY + ANSI 屏幕模型
 ```
 
 索引约定：`mynova-core` 里所有"位置"都是**字符下标**（`Rope`、`Cursor.pos`、

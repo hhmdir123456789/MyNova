@@ -1,19 +1,20 @@
 //! MyNova 应用入口
 
-mod ansi;
 mod backup;
 mod explorer;
 mod fileio;
 #[allow(dead_code)] // 进程层已测试；UI 接入在下一批
 mod git;
 mod gui;
-mod lsp;
-mod pty;
 mod runner;
 mod run;
 mod scheme;
 mod settings;
 mod syntax;
+
+// LSP / 终端已迁到独立 crate；用 crate 根别名保持 `crate::lsp::*` / `crate::pty::*` 路径不变。
+pub use mynova_lsp as lsp;
+pub use mynova_terminal::{ansi, pty};
 
 use std::sync::Arc;
 

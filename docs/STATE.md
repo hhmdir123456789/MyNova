@@ -52,6 +52,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   E2E 用 `tools/mock_dap.py`（协议级假适配器）验证：F9 第 2 行 → 暂停
   `debug_demo.py:2` 且 `value=42` → continue 后 terminated。
 - **Notebook 垂直切片**（2026-12-05 第六轮，按 `software-dev.md` 选角色：数据工程师为主、Rust 重构专家/测试自动化工程师为辅）：`mynova-notebook` 从 12 行占位变成 nbformat 4 文档模型（`Notebook::parse/to_json`，schema 契约 + 错误带 cell 下标）+ 持久 Python 内核（`tools/notebook_kernel.py`，行 JSON 协议、5s 超时、`Drop` 杀进程）；命令面板「Notebook 演示」跑内置 3 单元 demo，面板显示 `x = 21` 与 `stdout: hello notebook → 42`；`STATE.notebook` 暴露 `cells/outputs/visible`。6 条单测。
+- **LSP / 终端迁到 crate 层**（2026-12-05 第八轮，按 `software-dev.md` 选角色：Rust 重构专家为主、代码审查员/最小变更工程师为辅）：`app/src/lsp.rs` → `mynova-lsp`（7 条单测），`pty.rs`+`ansi.rs` → `mynova-terminal`（15 条单测）；app 用 `pub use mynova_lsp as lsp;` / `pub use mynova_terminal::{ansi, pty};` 保持 `crate::lsp::*`、`crate::pty::*` 路径不变，删掉占位 `client.rs`/`guardian.rs`、删 `portable-pty` 死依赖。行为不变，E2E 18/18 仍全过。
 - **SSH 垂直切片**（2026-12-05 第七轮，按 `software-dev.md` 选角色：网络工程师为主、安全工程师/测试自动化工程师为辅）：`mynova-remote` 从 36 行占位变成 `SshTarget`（`user@host[:port]` 解析）+ `SshSession`（复用系统 OpenSSH：BatchMode、ConnectTimeout=5、accept-new 主机密钥、命令作为单个参数，不拼 shell；`MYNOVA_SSH` 可换可执行文件）；命令面板「SSH 演示」读 `MYNOVA_SSH_TARGET`/`MYNOVA_SSH_KEY`，`STATE.remote` 暴露 `target/connected/stdout`。7 条单测（目标/参数/假 ssh/缺程序报错）。
 - **WASM 沙箱垂直切片**（2026-12-05 第五轮，按 `software-dev.md` 选角色：WebAssembly
   工程师为主、Rust 重构专家/测试自动化工程师为辅）：`mynova-wasm` 从 12 行占位变成
@@ -67,7 +68,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   `DapClient::send_request` 不等待）；telemetry output 过滤；scopes 用真实 frame id。
   E2E 新增 opt-in 用例 `debug-real`（默认跳过，`-Only debug-real`）：停在
   `debug_demo.py:3` 且 `value=42`。
-- E2E：默认 **18/18 PASS（退出码 0，一次通过，2026-12-05 10:13–10:17）**，
+- E2E：默认 **18/18 PASS（退出码 0，一次通过，2026-12-05 10:24–10:28）**，
   opt-in **2/2 PASS**（`debug-real` 真实 debugpy、`ssh` 系统 OpenSSH 连本地 asyncssh fixture）：
   startup/menu/settings/find/terminal/panel + folding + git（模态分两步）+ multicursor
   + settingskeys + altclick + foldclick（含像素断言）+ gitdiff（git diff 面板）
@@ -75,23 +76,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   + debug（mock 断点 + DAP 面板）+ wasm（沙箱 demo）+ notebook（nbformat + 内核）；截图与 `*.app.log` 在 `docs/e2e/`。
 - 崩溃恢复 E2E：`recovery.ps1` **3/3 PASS（2026-12-05 07:41，退出码 0）**——
   自动备份（`.bak` 68 B + meta 1 个）/ 恢复副本（标题带 `*`）/ 清空备份（4→0）。
-- 测试：**231 passed**（+10 mynova-debug、+7 mynova-wasm、+6 mynova-notebook、+7 mynova-remote），22 套件，
+- 测试：**231 passed**（22 套件；LSP 7 + 终端 15 条随迁移归到对应 crate，总数不变），
   0 failed，0 warning；`tools/e2e-core` 13、`tools/e2e` CLI 3。
 
 ## 下一步（按顺序，别扩展）
 
-1. 三个占位 crate（Notebook / WASM / SSH）都已有垂直切片；下一步把
-   `app/src/lsp.rs`、`pty.rs`+`ansi.rs` 迁到 `mynova-lsp` / `mynova-terminal` crate 层，
-   保持测试全绿。
-2. 已知简化：12 IME 预编辑只显示在状态栏；23 不恢复窗口位置；19 搜索无索引
+1. 已知简化：12 IME 预编辑只显示在状态栏；23 不恢复窗口位置；19 搜索无索引
    （大文件全文扫描 + 防抖）。
-3. 侧栏/菜单还没 E2E 的画面：逐块对比、三路合并、方案面板；补截图用例即可。
-4. 改了备份/恢复后重跑 `recovery.ps1`；改了窗口/按键/鼠标路径重跑 `cases.ps1`
+2. 侧栏/菜单还没 E2E 的画面：逐块对比、三路合并、方案面板；补截图用例即可。
+3. 改了备份/恢复后重跑 `recovery.ps1`；改了窗口/按键/鼠标路径重跑 `cases.ps1`
    （默认 18 条；`debug-real` 改了调试器路径时另跑 `-Only debug-real`，
    `ssh` 改了远端传输时另跑 `-Only ssh`）。
-5. 性能：scissor 后顶点数不再被正文右裁剪截断，长行（>1 万字符）需要测一次
+4. 性能：scissor 后顶点数不再被正文右裁剪截断，长行（>1 万字符）需要测一次
    顶点缓冲上限；必要时恢复"超出可视区即跳过"的更早阈值。
-6. 调试增强：线程列表、单步后高亮当前行、条件/日志断点、`attach` 模式。
+5. 调试增强：线程列表、单步后高亮当前行、条件/日志断点、`attach` 模式。
 
 ## 已知坑
 
