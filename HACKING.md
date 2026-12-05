@@ -1164,7 +1164,7 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   解析并执行全部代码单元。E2E `notebookopen` 用 fixture `demo.ipynb`，断言 3 单元 +
   输出 42/hello notebook。
 - **gui.rs 继续拆分**：`gui_panels.rs` 收纳 `panel_view`（底部面板）、`terminal_view`、
-  `sidebar_view`；gui.rs 从 ~332KB 降到 **299.7KB**，低于 300KB 目标。
+  `sidebar_view`、`build_status`（状态栏组装）；gui.rs 从 ~332KB 降到 **299.5KB**，低于 300KB 目标。
 - 计数：E2E 现在 47 条（44 默认 + 3 opt-in：debug-real / debugattachreal / ssh）。
 
 计数：`cargo test --workspace` **245 passed / 22 套件 / 0 warning**；E2E 默认 44 条

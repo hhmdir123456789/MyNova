@@ -750,3 +750,64 @@ impl GuiApp {
             }
     }
 }
+
+impl GuiApp {
+    fn build_status(&self) -> String {
+        let language = if self.is_python() { "Python" } else { "Plain Text" };
+            let modified = if self.is_modified { "*" } else { "" };
+            let hint = if self.status_message.is_empty() {
+                String::new()
+            } else {
+                format!("    {}", self.status_message)
+            };
+            let cursors = if self.editor.extra_cursors().is_empty() {
+                String::new()
+            } else {
+                format!("    {} 光标", self.editor.extra_cursors().len() + 1)
+            };
+            let task = if self.acceptance_running {
+                "    ⟳ 验收运行中…".to_string()
+            } else if self.lsp_starting() {
+                "    ⟳ LSP 启动中…".to_string()
+            } else {
+                String::new()
+            };
+            let git = self
+                .git_summary
+                .as_deref()
+                .map(|summary| format!("    {summary}"))
+                .unwrap_or_default();
+            let status = format!(
+                "{}{}  ({language} · {} · {})   |   行 {}，列 {}   |   {} 字符{}{}{}{}   |   {}",
+                modified,
+                self.editor.file_name,
+                crate::fileio::encoding_label(self.editor.encoding),
+                crate::fileio::line_ending_label(self.editor.line_ending),
+                self.editor.cursor.line + 1,
+                self.editor.cursor.col + 1,
+                self.editor.rope.len(),
+                hint,
+                cursors,
+                task,
+                git,
+                self.lsp_short_status()
+            );
+
+            let status = if self.status_suffix.is_empty() {
+                status
+            } else {
+                format!("{status}    |    {}", self.status_suffix)
+            };
+            let status = if self.preedit.is_empty() {
+                status
+            } else {
+                format!("{status}    输入: {}", self.preedit)
+            };
+            let status = if self.external_note.is_empty() {
+                status
+            } else {
+                format!("{status}    |    {}", self.external_note)
+            };
+        status
+    }
+}
