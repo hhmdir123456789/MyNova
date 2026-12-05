@@ -322,6 +322,8 @@ pub struct Frame {
     pub cursor: Option<usize>,
     /// 额外光标（多光标）的文档字符下标
     pub extra_cursors: Vec<usize>,
+    /// IME 预编辑串（画在主光标处；None/空串表示没有预编辑）
+    pub preedit: Option<String>,
     /// 额外选区（文档字符范围）
     pub extra_selections: Vec<(usize, usize)>,
     /// 顶部菜单栏（右侧对齐）
@@ -1327,6 +1329,37 @@ impl Renderer {
                                 self.color(frame.cursor_color, 0.95),
                                 &mut vertices,
                             );
+                        }
+                        if let Some(preedit) = &frame.preedit {
+                            // IME 预编辑画在光标处（半透明底 + 下划线），不只挂在状态栏。
+                            let preedit_width = self.text_width(preedit, BODY_PX).max(6.0);
+                            let preedit_x = x + 2.0;
+                            if preedit_x + preedit_width > text_left {
+                                self.push_rect(
+                                    preedit_x - 1.0,
+                                    y_top + 2.0,
+                                    preedit_width + 2.0,
+                                    line_h - 4.0,
+                                    self.color([70, 60, 110], 0.9),
+                                    &mut vertices,
+                                );
+                                self.push_text(
+                                    preedit,
+                                    preedit_x,
+                                    baseline,
+                                    BODY_PX,
+                                    self.color([240, 240, 255], 1.0),
+                                    &mut vertices,
+                                );
+                                self.push_rect(
+                                    preedit_x,
+                                    baseline + 2.0,
+                                    preedit_width,
+                                    1.5,
+                                    self.color(frame.cursor_color, 0.95),
+                                    &mut vertices,
+                                );
+                            }
                         }
                     }
                 }

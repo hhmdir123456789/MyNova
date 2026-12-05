@@ -728,3 +728,25 @@ E2E 的 `Prepare` 跑 Python 会往 stderr 打 asyncssh 的 cryptography 弃用�
 否则 pty/ansi 的交叉引用和测试里的 `crate::ansi::*` 都要跟着改。
 
 计数：`cargo test --workspace` **231 passed / 22 套件 / 0 warning**；E2E 默认 18 条。
+
+### 3.34 IME 内联预编辑（2026-12-05）
+
+原来 `Ime::Preedit` 只把字符串塞进状态栏（`输入: …`），正文里看不到。现在：
+
+- `Frame.preedit: Option<String>`；`renderer.rs` 在**主光标所在行**的画光标分支里，
+  以 `caret_col()` 定位到列后，画半透明紫底 + 预编辑文本 + 下划线（`BODY_PX`，
+  跟着正文 scissor 裁）。多光标时只有主光标行画（`caret_col` 只认主光标）。
+- `gui.rs` 把 `self.preedit` 传给 Frame；`Ime::Preedit` 设置、`Ime::Commit` 清空，
+  `main.rs` 的 Ime 分支已有 `request_redraw()`，所以真实输入法走同一条渲染路径。
+- `STATE.ime.preedit` 暴露当前串，E2E 加 `ime` 用例：命令面板
+  「IME 预编辑演示」（别名 `ime demo`）注入 `にほんご`（与真实 Preedit 同一路径），
+  断言 `STATE.ime.preedit` 并截图（`docs/e2e/ime.png` 光标处可见）。
+- 诚实标注：真实输入法（微软拼音/日语 IME）的 Preedit 事件没有在 E2E 里合成，
+  自动化证据是"注入同一状态 + 渲染断言"；真机输入仍需手工确认。
+
+顺带核对：「不恢复窗口位置」其实**早已实现**——`settings.rs` 存 `x/y/width/height`
+（`session_roundtrip` 单测覆盖），`main.rs` 启动 `with_position(session.window_position())`，
+`main.rs::exiting` 调 `app.save_session()`，`session_snapshot()` 用
+`window.outer_position()`/`inner_size()` 写回。这条从"已知简化"里去掉。
+
+计数：`cargo test --workspace` **231 passed / 22 套件 / 0 warning**；E2E 默认 19 条。

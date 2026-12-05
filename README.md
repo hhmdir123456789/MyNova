@@ -56,7 +56,7 @@
 | **与磁盘比较 / git diff**（Git 仓库里显示 `git diff` patch，非仓库退回文本 diff） | ✅ | `docs/e2e/gitdiff.png` |
 | Tab 缩进 / 回车保持缩进 | ✅ | 手动验证 + 截图 |
 | 长文件滚动 | ✅ | `docs/editor-long.png`（120 行文件滚到第 51–76 行） |
-| 中文 IME 上屏 | ✅ 基本 | 接 `Ime::Commit`；不画预编辑串 |
+| 中文 IME 上屏 + **内联预编辑** | ✅ | 接 `Ime::Commit`/`Ime::Preedit`；预编辑画在光标处（半透明底 + 下划线），`docs/e2e/ime.png` |
 | **代码折叠**（行号槽 `-`/`+` 标记、点击折叠，Python 缩进块；菜单/命令同款） | ✅ | `docs/e2e/folding.png`（行号 1→5）、`docs/e2e/foldclick.png` |
 | **正文 GPU scissor**（正文/覆盖层拆 3 次 draw call，只裁正文右边界） | ✅ | `docs/e2e/scissor.png`；`SCISSOR body=… clip=…` + 区域 ink 断言 |
 | **设置模态键盘**（↑↓/Tab 选择、Enter/Space 执行、Esc 关闭，模态期间按键不进正文） | ✅ | `docs/e2e/settingskeys-*.png` |

@@ -1,6 +1,6 @@
-﻿# MyNova 窗口 E2E 冒烟用例（20 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（21 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
-# scissor / debug / wasm / notebook；opt-in：debug-real / ssh）。
+# scissor / debug / wasm / notebook / ime；opt-in：debug-real / ssh）。
 #
 # 依赖（已构建好，脚本不会重新编译主应用）：
 #   target\debug\mynova-app.exe
@@ -475,6 +475,24 @@ function Assert-AltDragCase {
     }
     if ($typed -lt 0) { throw '输入 Z 后三行没有同时替换（期望 aZa/bZb/cZc）' }
     return "Alt+拖拽 3 行矩形选区（STATE #$dragged），输入后 aZa/bZb/cZc（STATE #$typed）"
+}
+
+# IME 内联预编辑：命令面板注入预编辑串（与真实 Ime::Preedit 同一渲染路径）。
+function Assert-ImeCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    if ($states.Count -eq 0) { throw '没有收到 STATE 行（MYNOVA_DEBUG_STATE 没生效？）' }
+    $hit = -1
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $ime = $states[$i].ime
+        if ($null -eq $ime) { continue }
+        if ("$($ime.preedit)" -eq 'にほんご') { $hit = $i; break }
+    }
+    if ($hit -lt 0) {
+        $last = $states[-1].ime | ConvertTo-Json -Compress
+        throw "没有观察到 IME 预编辑串（最后：$last）"
+    }
+    return "IME 预编辑：STATE.ime.preedit=にほんご（STATE #$hit，正文光标处绘制）"
 }
 
 # SSH（opt-in）：系统 OpenSSH 客户端连本地 fixture 服务端（asyncssh），远端回标记。
@@ -1231,6 +1249,17 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-SshCase $ctx }
         Expect = 'SSH 演示：连接 127.0.0.1:2222，远端输出 mynova-ssh-ok，面板显示'
+    },
+    @{
+        # IME 内联预编辑：命令面板注入预编辑串（与真实 Ime::Preedit 同一渲染路径）。
+        Name        = 'ime'
+        Fixture     = 'debug_demo.py'
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,ime,SPACE,demo,ENTER'; PostMs = 800; Png = 'ime.png' }
+        )
+        Check  = { param($ctx) Assert-ImeCase $ctx }
+        Expect = 'IME 预编辑：STATE.ime.preedit=にほんご，正文光标处显示预编辑串'
     },
     @{
         # 真实 debugpy 联调（opt-in，需 pip install debugpy）：默认套件不跑。

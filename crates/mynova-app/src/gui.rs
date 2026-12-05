@@ -1362,6 +1362,14 @@ impl GuiApp {
             "WASM 沙箱" => self.run_wasm_demo(),
             "Notebook 演示" => self.run_notebook_demo(),
             "SSH 演示" => self.run_ssh_demo(),
+            "IME 预编辑演示" => {
+                if self.preedit.is_empty() {
+                    self.preedit = "にほんご".to_string();
+                } else {
+                    self.preedit.clear();
+                }
+                self.window.request_redraw();
+            }
             "Git 提交" => {
                 // 只在真实仓库里打开模态：没有 .git 时直接提示，避免提交到用户
                 // 没意识到的目录（E2E 也在临时仓库里跑）。
@@ -7110,6 +7118,11 @@ impl GuiApp {
                 .iter()
                 .map(|cursor| cursor.pos)
                 .collect(),
+            preedit: if self.preedit.is_empty() {
+                None
+            } else {
+                Some(self.preedit.clone())
+            },
         };
 
         if std::env::var_os("MYNOVA_DEBUG_RENDER").is_some() {
@@ -7242,6 +7255,9 @@ impl GuiApp {
                     "connected": self.remote_connected,
                     "stdout": self.remote_stdout,
                     "visible": self.remote_lines.is_some(),
+                },
+                "ime": {
+                    "preedit": self.preedit,
                 },
                 "status": frame.status,
             });
@@ -7576,6 +7592,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "WASM 沙箱",
     "Notebook 演示",
     "SSH 演示",
+    "IME 预编辑演示",
     "取消方案验收",
     "切换方案状态",
     "保存并格式化",
@@ -7724,6 +7741,7 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("wasm sandbox", "WASM 沙箱"),
         ("notebook demo", "Notebook 演示"),
         ("ssh demo", "SSH 演示"),
+        ("ime demo", "IME 预编辑演示"),
         ("cancel acceptance", "取消方案验收"),
         ("cycle scheme", "切换方案状态"),
         ("format and save", "保存并格式化"),
