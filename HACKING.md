@@ -1152,3 +1152,20 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **245 passed / 22 套件 / 0 warning**；E2E 默认 43 条
 （+opt-in 2 条，共 45 条）。
+
+### 3.55 attach 自动化、Notebook 打开真实文件、gui.rs <300KB（2026-12-06）
+
+- **真实 attach 自动化**：新增 `tools/attach_wait.py`：用 **bind 探测**（不是 connect，
+  避免占用 adapter 的单客户端）等 `127.0.0.1:5679` 被 adapter 监听，再启动
+  `debugpy --connect`。cases.ps1 增加 opt-in `debugattachreal`（Prepare 起 launcher，
+  Cleanup 按 pid 文件杀目标），断言暂停 `attach_demo.py:1` —— 一次通过。
+- **Notebook 产品化第一步**：`run_notebook_source(source)` 复用原 demo 逻辑；
+  `Notebook：打开`（`notebook open`）从 `MYNOVA_NOTEBOOK` 或文件对话框读真实 `.ipynb`，
+  解析并执行全部代码单元。E2E `notebookopen` 用 fixture `demo.ipynb`，断言 3 单元 +
+  输出 42/hello notebook。
+- **gui.rs 继续拆分**：`gui_panels.rs` 收纳 `panel_view`（底部面板）、`terminal_view`、
+  `sidebar_view`；gui.rs 从 ~332KB 降到 **299.7KB**，低于 300KB 目标。
+- 计数：E2E 现在 47 条（44 默认 + 3 opt-in：debug-real / debugattachreal / ssh）。
+
+计数：`cargo test --workspace` **245 passed / 22 套件 / 0 warning**；E2E 默认 44 条
+（+opt-in 3 条，共 47 条）。

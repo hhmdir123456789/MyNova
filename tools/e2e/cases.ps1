@@ -1,4 +1,4 @@
-﻿# MyNova 窗口 E2E 冒烟用例（45 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（47 类，含 3 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
 # scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline / treeops / contentpanel / contentclick / tabclose / tabdrag / about / runs / debugcond / debugattach / sidebarmenu / debugthreads / debugcondclear / runsdelete / shortcuts / runsdetail / runsexport / schemeexport；opt-in：debug-real / ssh）。
 #
@@ -685,6 +685,45 @@ function Assert-AttachTcpCase {
         }
     }
     throw "TCP attach 没有暂停（最后 status=$($states[-1].debug.status)，active=$($states[-1].debug.active)）"
+}
+
+# 真实 attach：等 app 的 adapter 开始监听后，由 attach_wait.py 启动目标连过去。
+function New-RealAttachTarget {
+    $ErrorActionPreference = 'Continue'
+    $fixture = Join-Path $FixtureDir 'attach_demo.py'
+    $pidFile = Join-Path $env:TEMP ("mynova-attachpid-" + [guid]::NewGuid().ToString('N') + ".txt")
+    $script:realAttachPidFile = $pidFile
+    $script:realAttachLauncher = Start-Process -FilePath 'python' -ArgumentList @(
+        'tools\attach_wait.py', '5679', $fixture, $pidFile
+    ) -WorkingDirectory $Root -PassThru -WindowStyle Hidden
+    return $fixture
+}
+
+function Remove-RealAttachTarget {
+    $ErrorActionPreference = 'Continue'
+    if ($script:realAttachPidFile -and (Test-Path -LiteralPath $script:realAttachPidFile)) {
+        $childPid = Get-Content -LiteralPath $script:realAttachPidFile -ErrorAction SilentlyContinue
+        if ($childPid) {
+            taskkill /PID $childPid /T /F 2>$null | Out-Null
+        }
+    }
+    if ($script:realAttachLauncher) {
+        taskkill /PID $script:realAttachLauncher.Id /T /F 2>$null | Out-Null
+        $script:realAttachLauncher = $null
+    }
+}
+
+# 真实 attach：暂停在 attach_demo.py:1。
+function Assert-RealAttachCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $debug = $states[$i].debug
+        if ($debug.active -and "$($debug.stopped_at)" -match 'attach_demo\.py:1$') {
+            return "真实 attach：暂停在 $($debug.stopped_at)（STATE #$i）"
+        }
+    }
+    throw "真实 attach 没有暂停（最后 status=$($states[-1].debug.status)，active=$($states[-1].debug.active)）"
 }
 
 # 运行记录删除：临时副本里删除唯一一条记录，标题应变成「运行记录 (0)」。
@@ -1651,6 +1690,18 @@ $cases = @(
         Expect = 'Notebook 演示：3 个单元、代码单元输出 42 与 hello notebook、面板显示'
     },
     @{
+        # 打开真实 .ipynb（MYNOVA_NOTEBOOK 指定），而不是内置 demo。
+        Name        = 'notebookopen'
+        Fixture     = 'debug_demo.py'
+        Env         = @{ MYNOVA_NOTEBOOK = (Join-Path $FixtureDir 'demo.ipynb') }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,notebook,SPACE,open,ENTER'; PostMs = 3000; Png = 'notebookopen.png' }
+        )
+        Check  = { param($ctx) Assert-NotebookCase $ctx }
+        Expect = 'Notebook：打开 fixture demo.ipynb，3 单元输出 42/hello notebook'
+    },
+    @{
         # SSH 垂直切片（opt-in，需要 asyncssh 起本地 fixture 服务端）：
         # 系统 OpenSSH 客户端 → 127.0.0.1:2222 → 远端回 mynova-ssh-ok。
         #   powershell -File tools\e2e\cases.ps1 -Only ssh
@@ -1906,6 +1957,21 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-AttachCase $ctx }
         Expect = '调试附加：暂停 mock.py:1'
+    },
+    @{
+        # 真实 debugpy attach（opt-in）：attach_wait.py 等监听就绪后启动目标。
+        Name        = 'debugattachreal'
+        OptIn       = $true
+        Prepare     = { New-RealAttachTarget }
+        Cleanup     = { Remove-RealAttachTarget }
+        Env         = @{ MYNOVA_DAP_LISTEN = '127.0.0.1:5679' }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,F9'; PostMs = 300 },
+            @{ Keys = 'CTRL+SHIFT+P,debug,SPACE,attach,ENTER'; PostMs = 10000; Png = 'debugattach-real.png' }
+        )
+        Check  = { param($ctx) Assert-RealAttachCase $ctx }
+        Expect = '真实 debugpy attach：暂停 attach_demo.py:1'
     },
     @{
         # TCP transport：MYNOVA_DAP_TCP 连 mock DAP server，验证 connect_tcp 全链路。
