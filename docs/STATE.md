@@ -52,6 +52,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   E2E 用 `tools/mock_dap.py`（协议级假适配器）验证：F9 第 2 行 → 暂停
   `debug_demo.py:2` 且 `value=42` → continue 后 terminated。
 - **Notebook 垂直切片**（2026-12-05 第六轮，按 `software-dev.md` 选角色：数据工程师为主、Rust 重构专家/测试自动化工程师为辅）：`mynova-notebook` 从 12 行占位变成 nbformat 4 文档模型（`Notebook::parse/to_json`，schema 契约 + 错误带 cell 下标）+ 持久 Python 内核（`tools/notebook_kernel.py`，行 JSON 协议、5s 超时、`Drop` 杀进程）；命令面板「Notebook 演示」跑内置 3 单元 demo，面板显示 `x = 21` 与 `stdout: hello notebook → 42`；`STATE.notebook` 暴露 `cells/outputs/visible`。6 条单测。
+- **文档单一来源 + gui.rs 拆分**（2026-12-06 第二十八轮）：`tools/docs_check.ps1` 自动核/写测试数与 E2E 用例数（默认 dry-run）；gui.rs 拆出 `gui_terminal.rs`/`gui_debug.rs`/`gui_search.rs`（include! 保持作用域），gui.rs 390KB→342KB，245 测试全过。
 - **搜索正则/上下文 + 调试求值/异常过滤器/断点列表**（2026-12-05 第二十七轮）：搜索支持正则、±1 行上下文、命中上限 200↔1000；调试面板加断点列表、Evaluate（E2E `debugwatch`）、异常过滤器、重启；修复 eval 输入 Enter 被线程切换抢走。
 - **attach TCP transport spike**（2026-12-05 第二十六轮）：`DapClient::connect_tcp` + 泛型 reader；`MYNOVA_DAP_TCP` 接入 attach；新增 `tools/mock_dap_tcp.py`，E2E `debugattachtcp` 断言暂停 `tcp.py:1` 一次通过。真实 debugpy debugServer 仍只到 `debugpyWaitingForServer`，语义未解。
 - **文档纠偏 + 项目搜索选项**（2026-12-05 第二十五轮）：README 更正终端/PTY、重命名/格式化、attach 状态，删掉过时“终端命令面板”；`toggle_terminal` 失败提示同步；项目搜索默认忽略大小写，新增 `区分大小写`/`全词匹配` 命令与 `STATE.search` 字段（测试 244）。
@@ -98,7 +99,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   `DapClient::send_request` 不等待）；telemetry output 过滤；scopes 用真实 frame id。
   E2E 新增 opt-in 用例 `debug-real`（默认跳过，`-Only debug-real`）：停在
   `debug_demo.py:3` 且 `value=42`。
-- E2E：默认 **43/43 PASS（退出码 0，2026-12-05 22:00/22:11 连续两轮；均 0 重试）**，
+- E2E：默认 **43/43 PASS（退出码 0，2026-12-06 00:47；0 重试（22:00/22:11 两轮也 0 重试））**，
   opt-in **2/2 PASS**（`debug-real` 真实 debugpy、`ssh` 系统 OpenSSH 连本地 asyncssh fixture）：
   startup/menu/settings/find/terminal/panel + folding + git（模态分两步）+ multicursor
   + settingskeys + altclick + foldclick（含像素断言）+ gitdiff（git diff 面板）

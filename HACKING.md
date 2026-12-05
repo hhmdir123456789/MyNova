@@ -1113,3 +1113,20 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **245 passed / 22 套件 / 0 warning**；E2E 默认 43 条
 （+opt-in 2 条，共 45 条）。
+
+### 3.53 文档单一来源 + gui.rs 拆分（2026-12-06）
+
+- **`tools/docs_check.ps1`**：跑 `cargo test --workspace` 汇总测试数、从 `cases.ps1` 数
+  E2E 总数/默认/opt-in，检查三个 ps1 的 BOM+语法；`-Write` 时把 README/STATE/docs-e2e
+  的计数与日期写回。默认 dry-run。先修了脚本自身一个坑：PowerShell 5.1 在
+  `$ErrorActionPreference='Stop'` 下会把 cargo 的 stderr 当终止错误，调用 cargo 前后临时放宽。
+- **gui.rs 拆分（include! 方案）**：`gui_terminal.rs`（终端面板 7 个方法）、
+  `gui_debug.rs`（调试 14 个方法）、`gui_search.rs`（项目搜索 3 个方法），gui.rs 末尾
+  `include!` 进来，保持同一模块作用域（避免整文件改 mod 的可见性大改）。
+  gui.rs 从 ~390KB 降到 ~342KB；`cargo test` 245 全过、0 warning。
+  注意：`rustfmt` 不会自动格式化 include 的文件，格式化时要手动带上。
+- **Trust pass**：README/STATE/docs-e2e 的测试数、E2E 数已由脚本核对；README 里
+  “20MB / 200 步 / 64MB / LSP 超时 10/4/3s”等数字与代码一致。
+
+计数：`cargo test --workspace` **245 passed / 22 套件 / 0 warning**；E2E 默认 43 条
+（+opt-in 2 条，共 45 条）。
