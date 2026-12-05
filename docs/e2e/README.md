@@ -376,7 +376,7 @@ cargo build --manifest-path tools\e2e\Cargo.toml
 
 # 快档：只跑 Fast 标记的 10 条语义用例（约 2 分钟，日常用）
 #   pwsh -File tools\e2e\cases.ps1 -Fast
-# 默认全量 53 条（本地里程碑 / CI；opt-in 的 debug-real / ssh 仍跳过）
+# 默认全量 54 条（本地里程碑 / CI；opt-in 的 debug-real / debugattachreal / ssh / sshread 仍跳过）
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1
 
 # 只跑某几条 / 临时换文件
