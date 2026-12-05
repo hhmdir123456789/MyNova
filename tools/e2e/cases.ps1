@@ -1,4 +1,4 @@
-﻿# MyNova 窗口 E2E 冒烟用例（47 类，含 3 条 opt-in：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（49 类，含 4 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
 # scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline / treeops / contentpanel / contentclick / tabclose / tabdrag / about / runs / debugcond / debugattach / sidebarmenu / debugthreads / debugcondclear / runsdelete / shortcuts / runsdetail / runsexport / schemeexport；opt-in：debug-real / ssh）。
 #
@@ -724,6 +724,31 @@ function Assert-RealAttachCase {
         }
     }
     throw "真实 attach 没有暂停（最后 status=$($states[-1].debug.status)，active=$($states[-1].debug.active)）"
+}
+
+# SSH 读远程文件：状态栏提示 + 标签名 remote_demo.py。
+function Assert-SshReadCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $tabs = @($states[$i].tabs) -join ','
+        if ("$($states[$i].status)" -match '远程文件已读取' -and $tabs -match 'remote_demo') {
+            return "SSH 读远程文件：remote_demo.py 已打开（STATE #$i）"
+        }
+    }
+    throw "没有读取远程文件（最后 status=$($states[-1].status)）"
+}
+
+# 编码切换：GBK fixture 按 UTF-8 重开后 STATE.encoding 变化。
+function Assert-EncodingCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        if ("$($states[$i].encoding)" -eq 'UTF-8' -and "$($states[$i].status)" -match '已按 UTF-8 重新打开') {
+            return "编码切换：UTF-8 重开成功（STATE #$i）"
+        }
+    }
+    throw "没有看到按 UTF-8 重开（最后 encoding=$($states[-1].encoding)）"
 }
 
 # 运行记录删除：临时副本里删除唯一一条记录，标题应变成「运行记录 (0)」。
@@ -1740,6 +1765,42 @@ $cases = @(
         Expect = 'SSH 演示：连接 127.0.0.1:2222，远端输出 mynova-ssh-ok，面板显示'
     },
     @{
+        # SSH 读取远程文件（opt-in，同 ssh fixture）：cat remote_demo.py → 本地副本标签。
+        Name        = 'sshread'
+        OptIn       = $true
+        Prepare     = {
+            $ErrorActionPreference = 'Continue'
+            $key = Join-Path $env:TEMP 'mynova-ssh-e2e-key'
+            python -c "import asyncssh" 2>$null
+            if ($LASTEXITCODE -ne 0) {
+                python -m pip install asyncssh 2>$null | Out-Null
+            }
+            Remove-Item $key -Force -ErrorAction SilentlyContinue
+            python -c "import asyncssh; open(r'$key','wb').write(asyncssh.generate_private_key('ssh-ed25519').export_private_key())"
+            $server = Start-Process -FilePath python -ArgumentList @('tools\ssh_fixture_server.py', '2222') `
+                -WorkingDirectory $Root -PassThru -WindowStyle Hidden
+            $script:sshServerPid = $server.Id
+            Start-Sleep -Seconds 2
+            return (Join-Path $Root 'tools\e2e\fixtures\debug_demo.py')
+        }
+        Cleanup     = {
+            $ErrorActionPreference = 'Continue'
+            if ($script:sshServerPid) { Stop-Process -Id $script:sshServerPid -Force -ErrorAction SilentlyContinue }
+            Remove-Item (Join-Path $env:TEMP 'mynova-ssh-e2e-key') -Force -ErrorAction SilentlyContinue
+        }
+        Env         = @{
+            MYNOVA_SSH_TARGET = 'mynova@127.0.0.1:2222'
+            MYNOVA_SSH_KEY    = (Join-Path $env:TEMP 'mynova-ssh-e2e-key')
+            MYNOVA_SSH_REMOTE = 'remote_demo.py'
+        }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,ssh,SPACE,read,ENTER'; PostMs = 3000; Png = 'sshread.png' }
+        )
+        Check  = { param($ctx) Assert-SshReadCase $ctx }
+        Expect = 'SSH 读远程文件：remote_demo.py'
+    },
+    @{
         # IME 内联预编辑：命令面板注入预编辑串（与真实 Ime::Preedit 同一渲染路径）。
         Name        = 'ime'
         Fixture     = 'debug_demo.py'
@@ -1896,6 +1957,17 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-RunsDeleteCase $ctx }
         Expect = '运行记录 (0)：删除成功'
+    },
+    @{
+        # 编码切换：GBK 文件按 UTF-8 重新打开。
+        Name        = 'encoding'
+        Fixture     = 'gbk.txt'
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,encoding,SPACE,utf8,ENTER'; PostMs = 700; Png = 'encoding.png' }
+        )
+        Check  = { param($ctx) Assert-EncodingCase $ctx }
+        Expect = '编码切换：UTF-8 重开'
     },
     @{
         # 键盘快捷键模态。

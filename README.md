@@ -32,8 +32,8 @@
 | LSP 定义跳转（F12） | ✅ | `docs/editor-lsp-definition.png` |
 | LSP 补全弹层（Ctrl+Space，↑↓ 选择、Enter/Tab 插入） | ✅ | `docs/editor-completion.png` |
 | **WASM 沙箱**（命令面板「WASM 沙箱」：Wasmtime 29 + 燃料上限 + 无 WASI，只暴露 mynova.log） | ✅ | `docs/e2e/wasm.png` |
-| **Notebook**（命令面板「Notebook 演示 / Notebook：打开」：解析 nbformat 4、持久 Python 内核；可打开真实 `.ipynb`，`MYNOVA_NOTEBOOK` 指定或文件对话框） | ✅ | `docs/e2e/notebook.png`、`docs/e2e/notebookopen.png` |
-| **SSH 远程**（命令面板「SSH 演示」：复用系统 OpenSSH 客户端执行远端命令） | ✅ | `docs/e2e/ssh.png` |
+| **Notebook**（命令面板「Notebook 演示 / Notebook：打开」：解析 nbformat 4、持久 Python 内核；可打开真实 `.ipynb` 并执行，或「编辑原始 JSON」当文本编辑；`MYNOVA_NOTEBOOK` 指定或文件对话框） | ✅ | `docs/e2e/notebook.png`、`docs/e2e/notebookopen.png` |
+| **SSH 远程**（命令面板「SSH 演示 / SSH：读取远程文件」：复用系统 OpenSSH 执行命令、把远程文件 cat 成本地副本编辑） | ✅ | `docs/e2e/ssh.png`、`docs/e2e/sshread.png` |
 | **DAP 调试**（F9 断点/断点列表、条件断点/清除、线程列表切换、调用栈/变量、Watch/Evaluate、异常过滤器、重启、`attach`（`MYNOVA_DAP_LISTEN` + 目标 `debugpy --connect`）+ `MYNOVA_DAP_TCP` TCP transport、`debug start/continue/step/stop`、底部调试面板） | ✅ launch 路径真实 debugpy；attach 仅 mock | `docs/e2e/debug-real.png`（debugpy 1.8.22）；mock 适配器 `tools/mock_dap.py` 用于默认套件 |
 | **PTY 终端**（F6 聚焦/退出；持久 shell，`cd`/环境变量跨命令保留） | ✅ | `docs/editor-pty.png` |
 | 鼠标编辑（点击定位、拖拽选择、滚轮滚动） | ✅ | `docs/editor-mouse-select.png`、`docs/editor-mouse-scroll.png` |
@@ -71,7 +71,7 @@
 cargo build --release --bin mynova-app
 cargo run --release --bin mynova-app -- README.md
 cargo run --release --bin mynova-app -- path/to/project   # 打开文件夹
-cargo test --workspace        # 245 passed（2026-12-06）
+cargo test --workspace        # 246 passed（2026-12-06）
 pwsh -File tools\docs_check.ps1 -Write   # 同步 README/STATE 的测试数与 E2E 用例数
 ```
 
@@ -129,7 +129,7 @@ powershell -ExecutionPolicy Bypass -File scripts\import-wsl-alpine.ps1
 
 ## 端到端验证记录（2026-12-04）
 
-- `cargo test --workspace` → **245 passed, 0 failed**（2026-12-06），0 warning
+- `cargo test --workspace` → **246 passed, 0 failed**（2026-12-06），0 warning
 - 启动窗口后键入 `abc`，Ctrl+S → 磁盘文件出现 `abc`
 - 键入 `abc`，Ctrl+Z，Ctrl+S → 磁盘文件回到原文，没有 `abc`
 - 打开 120 行文件，连按 3 次 PageDown → 窗口显示 `LINE 051`–`LINE 076`
@@ -207,7 +207,7 @@ crates/
 - 语法高亮只支持 Python，且是**行级**：跨行三引号字符串不会整体着色；
   没有语义分析，函数/变量名颜色是启发式的
 - 替换确认是键盘/鼠标模态框：Tab/←/→ 切换，Enter 确认，鼠标点按钮；Esc 取消
-- 编码检测按 BOM/UTF-8/GBK 判定，未知编码会退回 GBK（可能乱码）；暂不支持手动选编码
+- 编码自动按 BOM/UTF-8/GBK 判定；可用命令面板「编码：UTF-8/GBK/UTF-16」强制重开当前文件（仍不支持另存为其他编码）
 - 外部修改时保存会弹出「覆盖 / 重载 / 取消」模态（`conflict_modal`；原文档写"没有选择框"已过时）
 - 超过 20MB 或含 NUL 的文件拒绝打开；关闭时"保存并退出"对没有路径的新文件会报错并取消
 - 撤销记录区间 diff（`Edit { start, removed, inserted }`），不再是整篇快照；
@@ -360,4 +360,4 @@ target\debug\mynova-mcp.exe
 - 菜单项右侧显示快捷键；禁用项灰显，点击/悬停显示原因。
 - 多光标：状态栏显示 N 光标；Esc 清除额外光标；Tab/Shift+Tab、Enter、粘贴均支持全部光标（一步撤销）。
 - 新增 重新加载文件（别名 eload file）：按磁盘重读，保留编码/换行，可撤销。
-- 测试基线：245 passed，0 warnings（2026-12-05）。
+- 测试基线：246 passed，0 warnings（2026-12-05）。

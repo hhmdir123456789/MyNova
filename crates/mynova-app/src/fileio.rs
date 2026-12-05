@@ -98,6 +98,50 @@ pub fn decode(bytes: &[u8]) -> (String, TextEncoding) {
     }
 }
 
+/// 按指定编码重新读取（用于手动切换编码）。
+pub fn read_file_as(path: &Path, encoding: TextEncoding) -> Result<LoadedFile> {
+    let metadata = fs::metadata(path).context("读取文件信息失败")?;
+    if metadata.len() > MAX_FILE_SIZE {
+        bail!(
+            "文件过大（{} MB），上限 {} MB",
+            metadata.len() / 1024 / 1024,
+            MAX_FILE_SIZE / 1024 / 1024
+        );
+    }
+    let bytes = fs::read(path).context("读取文件失败")?;
+    if is_binary(&bytes) {
+        bail!("看起来是二进制文件，未打开");
+    }
+    let text = match encoding {
+        TextEncoding::Utf8 => String::from_utf8_lossy(&bytes).to_string(),
+        TextEncoding::Utf8Bom => {
+            let rest = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+            String::from_utf8_lossy(rest).to_string()
+        }
+        TextEncoding::Utf16Le => {
+            let rest = bytes.strip_prefix(&[0xFF, 0xFE]).unwrap_or(&bytes);
+            encoding_rs::UTF_16LE.decode(rest).0.to_string()
+        }
+        TextEncoding::Utf16Be => {
+            let rest = bytes.strip_prefix(&[0xFE, 0xFF]).unwrap_or(&bytes);
+            encoding_rs::UTF_16BE.decode(rest).0.to_string()
+        }
+        TextEncoding::Gbk => encoding_rs::GBK.decode(&bytes).0.to_string(),
+    };
+    let line_ending = detect_line_ending(&text);
+    let text = if line_ending == LineEnding::Crlf {
+        text.replace("\r\n", "\n")
+    } else {
+        text
+    };
+    Ok(LoadedFile {
+        text,
+        encoding,
+        line_ending,
+        modified: metadata.modified().ok(),
+    })
+}
+
 pub fn encode(text: &str, encoding: TextEncoding, line_ending: LineEnding) -> Vec<u8> {
     let text = if line_ending == LineEnding::Crlf {
         text.replace('\n', "\r\n")
@@ -175,6 +219,25 @@ pub fn write_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_file_as_forces_gbk_and_utf16() {
+        let dir = std::env::temp_dir().join(format!("mynova-fileio-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let gbk_path = dir.join("gbk.txt");
+        let (bytes, _, _) = encoding_rs::GBK.encode("中文");
+        std::fs::write(&gbk_path, bytes.as_ref()).unwrap();
+        let loaded = read_file_as(&gbk_path, TextEncoding::Gbk).unwrap();
+        assert_eq!(loaded.text, "中文");
+        assert_eq!(loaded.encoding, TextEncoding::Gbk);
+
+        let utf16_path = dir.join("u16.txt");
+        std::fs::write(&utf16_path, encode("你好", TextEncoding::Utf16Le, LineEnding::Lf)).unwrap();
+        let loaded = read_file_as(&utf16_path, TextEncoding::Utf16Le).unwrap();
+        assert_eq!(loaded.text, "你好");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn decodes_bom_and_utf16() {

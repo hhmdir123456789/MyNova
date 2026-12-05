@@ -1169,3 +1169,21 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **245 passed / 22 套件 / 0 warning**；E2E 默认 44 条
 （+opt-in 3 条，共 47 条）。
+
+### 3.56 手动编码、SSH 读远程文件、Notebook 原始 JSON、CI 预案（2026-12-06）
+
+- **手动编码**：`fileio::read_file_as(path, encoding)` 支持 UTF-8 / UTF-8 BOM /
+  UTF-16 LE/BE / GBK 强制解码；命令 `编码：UTF-8 / GBK / UTF-16`（`encoding utf8` 等）
+  重开当前文件，`STATE.encoding` 暴露当前编码。fixture `gbk.txt` + E2E `encoding`。
+- **SSH 读远程文件**：`SSH：读取远程文件`（`ssh read`）用 `MYNOVA_SSH_REMOTE`（默认
+  `remote_demo.py`）`cat` 到本地临时副本并打开；fixture server 对 `remote_demo.py`
+  返回 `print('remote')`。opt-in E2E `sshread` 通过。
+- **Notebook**：`Notebook：编辑原始 JSON`（`notebook edit`）把 `.ipynb` 当 JSON 文本打开，
+  可编辑/保存；单元格 UI 仍未做（执行用 `Notebook：打开`）。
+- **CI 预案**：`ci.yml` 加 `workflow_dispatch`；新增 `docs/CI.md`（本地等价检查、opt-in
+  用例、artifact、远端首跑步骤）；`ci_check.ps1` 增加“CI 含 docs_check 门禁”检查。
+  本机仍无 remote/gh，远端首跑未发生。
+- **未做**：右侧面板拖宽、栈帧点击切换、Watch 列表（本轮时间用在上面四项）。
+
+计数：`cargo test --workspace` **245 passed / 22 套件 / 0 warning**；E2E 默认 45 条
+（+opt-in 4 条，共 49 条）。

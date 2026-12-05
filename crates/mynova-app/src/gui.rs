@@ -774,6 +774,31 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    /// 按指定编码重新读取当前文件（手动纠正乱码）。
+    fn reload_with_encoding(&mut self, encoding: mynova_core::TextEncoding) {
+        let Some(path) = self.editor.file_path.clone() else {
+            self.show_status("当前文件没有路径，无法切换编码");
+            return;
+        };
+        match crate::fileio::read_file_as(&path, encoding) {
+            Ok(loaded) => {
+                self.editor.set_text(&loaded.text);
+                self.editor.encoding = encoding;
+                self.editor.line_ending = loaded.line_ending;
+                self.editor.disk_modified = loaded.modified;
+                self.is_modified = false;
+                self.saved_text = Some(self.editor.rope.to_string());
+                self.update_title();
+                self.show_status(&format!(
+                    "已按 {} 重新打开",
+                    crate::fileio::encoding_label(encoding)
+                ));
+            }
+            Err(err) => self.show_status(&format!("按指定编码打开失败：{err:#}")),
+        }
+        self.window.request_redraw();
+    }
+
     fn format_document(&mut self) {
         let text = self.editor.rope.as_str().to_string();
         match format_text(&text) {
@@ -1472,6 +1497,9 @@ impl GuiApp {
                 }
             }
             "格式化文档" => self.format_document(),
+            "编码：UTF-8" => self.reload_with_encoding(mynova_core::TextEncoding::Utf8),
+            "编码：GBK" => self.reload_with_encoding(mynova_core::TextEncoding::Gbk),
+            "编码：UTF-16" => self.reload_with_encoding(mynova_core::TextEncoding::Utf16Le),
             "重命名符号" => self.rename_symbol_input = Some(String::new()),
             "逐块对比" => self.open_hunks(),
             "重命名方案" => self.scheme_title_input = Some(String::new()),
@@ -1536,7 +1564,9 @@ impl GuiApp {
             "WASM 沙箱" => self.run_wasm_demo(),
             "Notebook 演示" => self.run_notebook_demo(),
             "Notebook：打开" => self.run_notebook_open(),
+            "Notebook：编辑原始 JSON" => self.edit_notebook_raw(),
             "SSH 演示" => self.run_ssh_demo(),
+            "SSH：读取远程文件" => self.read_remote_file(),
             "IME 预编辑演示" => {
                 if self.preedit.is_empty() {
                     self.preedit = "にほんご".to_string();
@@ -3194,6 +3224,24 @@ impl GuiApp {
 
     /// Notebook 演示：解析内置 nbformat 4 文档，逐个代码单元交给 Python 内核执行。
     /// 打开 `.ipynb`（`MYNOVA_NOTEBOOK` 或文件对话框）并执行全部代码单元。
+    /// 把 `.ipynb` 当普通 JSON 文本在编辑器里打开（可编辑/保存，但还没有单元格 UI）。
+    fn edit_notebook_raw(&mut self) {
+        let path = match std::env::var("MYNOVA_NOTEBOOK") {
+            Ok(path) if !path.trim().is_empty() => std::path::PathBuf::from(path),
+            _ => match rfd::FileDialog::new()
+                .add_filter("Jupyter Notebook", &["ipynb"])
+                .pick_file()
+            {
+                Some(path) => path,
+                None => return,
+            },
+        };
+        if self.open_path(path).is_err() {
+            self.show_status("打开 Notebook 原始 JSON 失败");
+        }
+        self.window.request_redraw();
+    }
+
     fn run_notebook_open(&mut self) {
         let source = match std::env::var("MYNOVA_NOTEBOOK") {
             Ok(path) if !path.trim().is_empty() => match std::fs::read_to_string(path) {
@@ -3281,6 +3329,59 @@ impl GuiApp {
         self.panel.visible = true;
         self.lsp.show_diagnostics = false;
         self.terminal.active = false;
+        self.window.request_redraw();
+    }
+
+    /// SSH 读取远程文件：`cat` 到本地临时副本并用编辑器打开（保存仍是本地文件）。
+    fn read_remote_file(&mut self) {
+        let spec = std::env::var("MYNOVA_SSH_TARGET").unwrap_or_default();
+        let key = std::env::var("MYNOVA_SSH_KEY")
+            .ok()
+            .filter(|value| !value.is_empty());
+        let remote = std::env::var("MYNOVA_SSH_REMOTE")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "remote_demo.py".to_string());
+        if spec.trim().is_empty() {
+            self.show_status("设置 MYNOVA_SSH_TARGET=user@host:port 后再读远程文件");
+            return;
+        }
+        let target = match mynova_remote::SshTarget::parse(&spec) {
+            Ok(target) => target,
+            Err(err) => {
+                self.show_status(&format!("SSH 目标解析失败：{err}"));
+                return;
+            }
+        };
+        let target = if let Some(key) = key {
+            target.with_key(key)
+        } else {
+            target
+        };
+        let session = mynova_remote::SshSession::new(target);
+        if let Err(err) = session.connect() {
+            self.show_status(&format!("SSH 连接失败：{err:#}"));
+            return;
+        }
+        match session.exec(&format!("cat {remote}")) {
+            Ok(output) => {
+                let name = std::path::Path::new(&remote)
+                    .file_name()
+                    .map(|value| value.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "remote.txt".to_string());
+                let dir = std::env::temp_dir().join("mynova-remote");
+                let _ = std::fs::create_dir_all(&dir);
+                let path = dir.join(name);
+                if let Err(err) = std::fs::write(&path, &output.stdout) {
+                    self.show_status(&format!("写入远程副本失败：{err}"));
+                    return;
+                }
+                if self.open_path(path).is_ok() {
+                    self.show_status(&format!("远程文件已读取：{remote}（本地副本）"));
+                }
+            }
+            Err(err) => self.show_status(&format!("SSH 读取失败：{err:#}")),
+        }
         self.window.request_redraw();
     }
 
@@ -6660,8 +6761,7 @@ impl GuiApp {
                 },
                 "frame_vertices": self.renderer.last_vertex_count(),
                 "sidebar": {
-                    "root": self.sidebar.root.as_ref().map(|path| path.to_string_lossy().to_string()),
-                    "rows": self
+                    "root": self.sidebar.root.as_ref().map(|path| path.to_string_lossy().to_string()),                    "rows": self
                         .sidebar
                         .entries
                         .iter()
@@ -6784,6 +6884,7 @@ impl GuiApp {
                     "preedit": self.preedit,
                 },
                 "about": self.about_modal,
+                "encoding": crate::fileio::encoding_label(self.editor.encoding),
                 "shortcuts": self.shortcuts_modal,
                 "status": frame.status,
             });
@@ -7107,6 +7208,9 @@ const PALETTE_COMMANDS: &[&str] = &[
     "大纲",
     "清除多光标",
     "格式化文档",
+    "编码：UTF-8",
+    "编码：GBK",
+    "编码：UTF-16",
     "重命名符号",
     "逐块对比",
     "重命名方案",
@@ -7138,7 +7242,9 @@ const PALETTE_COMMANDS: &[&str] = &[
     "WASM 沙箱",
     "Notebook 演示",
     "Notebook：打开",
+    "Notebook：编辑原始 JSON",
     "SSH 演示",
+    "SSH：读取远程文件",
     "IME 预编辑演示",
     "取消方案验收",
     "切换方案状态",
@@ -7308,11 +7414,16 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("wasm sandbox", "WASM 沙箱"),
         ("notebook demo", "Notebook 演示"),
         ("notebook open", "Notebook：打开"),
+        ("notebook edit", "Notebook：编辑原始 JSON"),
         ("ssh demo", "SSH 演示"),
+        ("ssh read", "SSH：读取远程文件"),
         ("ime demo", "IME 预编辑演示"),
         ("cancel acceptance", "取消方案验收"),
         ("cycle scheme", "切换方案状态"),
         ("format and save", "保存并格式化"),
+        ("encoding utf8", "编码：UTF-8"),
+        ("encoding gbk", "编码：GBK"),
+        ("encoding utf16", "编码：UTF-16"),
         ("format on save", "切换保存时格式化"),
         ("add cursor", "添加光标向下"),
 ];

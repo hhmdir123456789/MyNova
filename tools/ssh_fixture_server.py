@@ -26,6 +26,9 @@ class FixtureServer(asyncssh.SSHServer):
 
 
 async def process_factory(process):
+    if "remote_demo.py" in process.command:
+        process.stdout.write("print('remote')\n")
+        process.exit(0)
     process.stdout.write(f"mynova-ssh-ok {process.command}\n")
     process.exit(0)
 

@@ -52,6 +52,8 @@
 | `debugattachtcp` | `MYNOVA_DAP_TCP` 连 `tools/mock_dap_tcp.py` → F9 → `debug attach` | 暂停 `tcp.py:1`；`debugattach-tcp.png` |
 | `debugwatch` | F9 → `debug start` → `debug evaluate` 输入 `x` | `STATE.debug.eval_result="x = 42"` + 面板 `●` 断点；`debugwatch.png` |
 | `notebookopen` | `MYNOVA_NOTEBOOK=fixtures/demo.ipynb` → 命令面板 `notebook open` | 3 单元、输出 42/hello notebook；`notebookopen.png` |
+| `encoding` | 打开 GBK fixture → 命令面板 `encoding utf8` | `STATE.encoding="UTF-8"`、状态栏「已按 UTF-8 重新打开」；`encoding.png` |
+| `sshread`（opt-in） | `MYNOVA_SSH_TARGET/KEY/REMOTE` + fixture server → `ssh read` | 标签打开 `remote_demo.py`；`sshread.png` |
 | `debugattachreal`（opt-in） | `MYNOVA_DAP_LISTEN=127.0.0.1:5679` + `tools/attach_wait.py` → F9 + `debug attach` | 暂停 `attach_demo.py:1`；`debugattach-real.png` |
 | `debugthreads` | 打开 `debug_demo.py` → `debug start` → ↓ 选 Worker → Enter | `STATE.debug.thread_id=2`、帧名 `worker`；`debugthreads.png` |
 | `debugcondclear` | 设条件 `x` → 命令面板 `breakpoint clear condition` | 条件清空、断点行保留；`debugcondclear.png` |
@@ -68,7 +70,7 @@
 每次运行的逐用例结果在 [`RESULTS.md`](RESULTS.md)：由 `tools/e2e/summarize.ps1` 从日志生成，
 **不要手写**（以前每跑一轮重写字节数/ink，纯 churn）。
 
-当前结果：**44/44 PASS**（2026-12-06 02:01，一次通过、0 重试；此前五轮同样 0 重试）。
+当前结果：**45/45 PASS**（2026-12-06 02:20，一次通过、0 重试；此前六轮同样 0 重试）。
 
 截图策略：每轮都会重新生成 `docs/e2e/*.png`；**只有功能行为变化时才提交截图**，
 纯像素差异不提交（减少 30+ 张/提交的二进制噪音）。
@@ -365,7 +367,7 @@ cargo build --manifest-path tools\e2e\Cargo.toml
 
 # 快档：只跑 Fast 标记的 10 条语义用例（约 2 分钟，日常用）
 #   pwsh -File tools\e2e\cases.ps1 -Fast
-# 默认全量 44 条（本地里程碑 / CI；opt-in 的 debug-real / ssh 仍跳过）
+# 默认全量 45 条（本地里程碑 / CI；opt-in 的 debug-real / ssh 仍跳过）
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1
 
 # 只跑某几条 / 临时换文件
@@ -376,7 +378,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -File to
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -NoLock
 ```
 
-脚本输出 `docs/e2e/{startup,menu,settings,find,terminal,panel,folding,git,gitdiff,settingskeys-*,altclick*,foldclick*,altdrag*,scissor*,debug*,wasm,notebook,ime,projectsearch,schemes,hunks,merge,longline,treeops,contentpanel,contentclick,tabclose,tabdrag,about,runs,debugcond,debugattach,sidebarmenu,debugthreads,debugcondclear,runsdelete,shortcuts,runsdetail,runsexport,schemeexport,debugattachtcp,debugwatch,notebookopen,debugattachreal,ssh}.png`
+脚本输出 `docs/e2e/{startup,menu,settings,find,terminal,panel,folding,git,gitdiff,settingskeys-*,altclick*,foldclick*,altdrag*,scissor*,debug*,wasm,notebook,ime,projectsearch,schemes,hunks,merge,longline,treeops,contentpanel,contentclick,tabclose,tabdrag,about,runs,debugcond,debugattach,sidebarmenu,debugthreads,debugcondclear,runsdelete,shortcuts,runsdetail,runsexport,schemeexport,debugattachtcp,debugwatch,notebookopen,debugattachreal,encoding,sshread,ssh}.png`
 和 `multicursor-{typed,}.png`，以及同名 `.log`（e2e 的 `center_nonwhite` 与退出码）
 和 `<case>.app.log`（应用 stderr，含 `STATE` 行）。退出码：0 = 全部 PASS，
 1 = 有用例失败，2 = 没拿到桌面锁（未启动 GUI）。
@@ -390,7 +392,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -NoLock
 ## 工具单测
 
 `tools/e2e-core` 13 passed（含 3 条中心比例 + 3 条区域墨迹 + 拖拽解析断言）、`tools/e2e` 的 CLI 测试 3 passed
-（新增「坏修饰键在找窗口前就失败」）；`mynova-gpu` 4 passed（模态几何 + scissor 矩形 + 光标列边界 + 折叠标记范围）；`mynova-core` 67 passed（含 2 条列块选择）；`mynova-debug` 10 passed（分帧 / 断点 / 调用栈与变量解析）；`mynova-wasm` 7 passed（沙箱燃料/能力/解析）；`mynova-notebook` 6 passed（nbformat 解析/内核执行）；`mynova-remote` 7 passed（SSH 目标/参数/假 ssh）；`mynova-lsp` 7 passed、`mynova-terminal` 15 passed（从 app 迁入）；`mynova-core` 查找改滑窗（+2 测试）；`mynova-app` 新增侧栏新建/刷新、Content 工具窗、标签 ×；`cargo build` 0 warning。全工作区 `cargo test --workspace` → **245 passed / 22 套件**。
+（新增「坏修饰键在找窗口前就失败」）；`mynova-gpu` 4 passed（模态几何 + scissor 矩形 + 光标列边界 + 折叠标记范围）；`mynova-core` 67 passed（含 2 条列块选择）；`mynova-debug` 10 passed（分帧 / 断点 / 调用栈与变量解析）；`mynova-wasm` 7 passed（沙箱燃料/能力/解析）；`mynova-notebook` 6 passed（nbformat 解析/内核执行）；`mynova-remote` 7 passed（SSH 目标/参数/假 ssh）；`mynova-lsp` 7 passed、`mynova-terminal` 15 passed（从 app 迁入）；`mynova-core` 查找改滑窗（+2 测试）；`mynova-app` 新增侧栏新建/刷新、Content 工具窗、标签 ×；`cargo build` 0 warning。全工作区 `cargo test --workspace` → **246 passed / 22 套件**。
 
 ## 崩溃恢复用例（`tools/e2e/recovery.ps1`）
 

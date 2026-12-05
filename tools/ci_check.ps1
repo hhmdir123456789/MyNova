@@ -76,6 +76,11 @@ Check 'summarize.ps1 带 BOM 且可解析' {
     if ($errors) { throw ("解析错误: " + $errors[0].Message) }
 }
 
+Check 'ci.yml 含文档计数门禁' {
+    $text = Get-Content -LiteralPath (Join-Path $root '.github\workflows\ci.yml') -Raw -Encoding UTF8
+    if ($text -notmatch 'docs_check\.ps1') { throw 'CI 没有 docs_check 文档门禁步骤' }
+}
+
 Check 'ci.yml 的 E2E 日志路径与摘要步骤一致' {
     $text = Get-Content -LiteralPath (Join-Path $root '.github\workflows\ci.yml') -Raw -Encoding UTF8
     if ($text -notmatch 'docs/e2e/run\.log') { throw 'E2E 步骤没有把日志写到 docs/e2e/run.log' }
