@@ -1013,6 +1013,15 @@ impl Renderer {
                     color,
                     &mut vertices,
                 );
+                // 标签右侧的关闭按钮（点击区在 gui.rs 里按同样的几何判定）。
+                self.push_text(
+                    "×",
+                    x + TAB_W - 16.0,
+                    top_baseline,
+                    SMALL_PX,
+                    self.color(dim(frame.top_bar_fg), 0.9),
+                    &mut vertices,
+                );
                 x += TAB_W;
             }
         }

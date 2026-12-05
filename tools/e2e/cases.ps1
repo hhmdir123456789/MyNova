@@ -1,6 +1,6 @@
-﻿# MyNova 窗口 E2E 冒烟用例（26 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（29 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
-# scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline；opt-in：debug-real / ssh）。
+# scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline / treeops / contentpanel / tabclose；opt-in：debug-real / ssh）。
 #
 # 依赖（已构建好，脚本不会重新编译主应用）：
 #   target\debug\mynova-app.exe
@@ -475,6 +475,57 @@ function Assert-AltDragCase {
     }
     if ($typed -lt 0) { throw '输入 Z 后三行没有同时替换（期望 aZa/bZb/cZc）' }
     return "Alt+拖拽 3 行矩形选区（STATE #$dragged），输入后 aZa/bZb/cZc（STATE #$typed）"
+}
+
+# 侧栏新建文件：命令面板 tree new file → 侧栏出现 untitled.txt。
+function Assert-TreeCreateCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    if ($states.Count -eq 0) { throw '没有收到 STATE 行（MYNOVA_DEBUG_STATE 没生效？）' }
+    $hit = -1
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $rows = @($states[$i].sidebar.rows)
+        if ($rows -contains 'untitled.txt') { $hit = $i; break }
+    }
+    if ($hit -lt 0) {
+        $rows = @($states[-1].sidebar.rows) -join ', '
+        throw "侧栏没有出现新建的 untitled.txt（最后 rows：$rows）"
+    }
+    return "侧栏新建文件：出现 untitled.txt（STATE #$hit）"
+}
+
+# 右侧 Content 面板：命令面板 content outline → 大纲里出现 compute。
+function Assert-ContentPanelCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    if ($states.Count -eq 0) { throw '没有收到 STATE 行（MYNOVA_DEBUG_STATE 没生效？）' }
+    $hit = -1
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $panel = $states[$i].right_panel
+        if ($null -eq $panel) { continue }
+        if ("$($panel.mode)" -ne 'outline') { continue }
+        $lines = @($panel.lines) -join "`n"
+        if ($lines -match 'compute') { $hit = $i; break }
+    }
+    if ($hit -lt 0) { throw "右侧面板没有进入大纲或没有 compute（最后 $($states[-1].right_panel.mode)）" }
+    return "内容面板：大纲显示 compute（STATE #$hit）"
+}
+
+# 标签关闭按钮：点标签右侧 ×，回到单个「未命名」标签。
+function Assert-TabCloseCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    if ($states.Count -eq 0) { throw '没有收到 STATE 行（MYNOVA_DEBUG_STATE 没生效？）' }
+    $hit = -1
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $tabs = @($states[$i].tabs)
+        if ($tabs.Count -eq 1 -and $tabs[0] -eq '未命名') { $hit = $i; break }
+    }
+    if ($hit -lt 0) {
+        $tabs = @($states[-1].tabs) -join ', '
+        throw "点标签关闭按钮后没有回到「未命名」（最后 tabs：$tabs）"
+    }
+    return "标签关闭按钮：点击 × 后回到未命名（STATE #$hit）"
 }
 
 # 逐块对比：改一行后命令面板 hunks，底部面板显示 diff 块。
@@ -1439,6 +1490,49 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-LonglineCase $ctx }
         Expect = '长行：20000 字符单行，frame_vertices<=20000 且行数=1'
+    },
+    @{
+        # 侧栏新建文件：文件夹启动 → 命令面板 tree new file。
+        Name        = 'treeops'
+        Folder      = 'project'
+        Prepare     = {
+            Get-ChildItem (Join-Path $FixtureDir 'project') -Filter 'untitled*' -File -ErrorAction SilentlyContinue |
+                Remove-Item -Force -ErrorAction SilentlyContinue
+            return (Join-Path $FixtureDir 'project\a.py')
+        }
+        Cleanup     = {
+            Get-ChildItem (Join-Path $FixtureDir 'project') -Filter 'untitled*' -File -ErrorAction SilentlyContinue |
+                Remove-Item -Force -ErrorAction SilentlyContinue
+        }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,tree,SPACE,new,SPACE,file,ENTER'; PostMs = 800; Png = 'treeops.png' }
+        )
+        Check  = { param($ctx) Assert-TreeCreateCase $ctx }
+        Expect = '侧栏新建文件：命令后出现 untitled.txt'
+    },
+    @{
+        # 右侧 Content 面板：文件 → 命令面板 content outline。
+        Name        = 'contentpanel'
+        Fixture     = 'debug_demo.py'
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,content,SPACE,outline,ENTER'; PostMs = 800; Png = 'contentpanel.png' }
+        )
+        Check  = { param($ctx) Assert-ContentPanelCase $ctx }
+        Expect = '内容面板：大纲显示 compute'
+    },
+    @{
+        # 标签关闭按钮：点标签右侧 ×（TAB_START_X+TAB_WIDTH-10, y=16）。
+        Name          = 'tabclose'
+        Fixture       = 'debug_demo.py'
+        AllowModified = $true
+        MinNonWhite   = 0.2
+        Steps         = @(
+            @{ Click = '166,16'; PostMs = 500; Png = 'tabclose.png' }
+        )
+        Check  = { param($ctx) Assert-TabCloseCase $ctx }
+        Expect = '标签关闭按钮：点击 × 后回到未命名'
     },
     @{
         # 真实 debugpy 联调（opt-in，需 pip install debugpy）：默认套件不跑。

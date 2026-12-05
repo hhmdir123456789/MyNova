@@ -811,3 +811,37 @@ E2E 的 `Prepare` 跑 Python 会往 stderr 打 asyncssh 的 cryptography 弃用�
 
 计数：`cargo test --workspace` **235 passed / 22 套件 / 0 warning**；E2E 默认 24 条
 （+opt-in 2 条，共 26 条）。
+
+### 3.38 P0-1/P0-2：侧栏新建/刷新、标签 ×、Content 工具窗（2026-12-05）
+
+**P0-1（侧栏/标签）**
+
+- `explorer::create_file(parent, stem, ext)` / `create_dir(parent, stem)`：名字冲突自动
+  `-2/-3` 后缀；单测覆盖冲突与目录创建。
+- 命令面板新增 `侧栏：新建文件` / `侧栏：新建文件夹` / `侧栏：刷新`（别名
+  `tree new file` / `tree new dir` / `tree refresh`）；目标目录 = 选中目录，或选中
+  文件的父目录，或根目录；新建文件后自动打开并选中。重命名/删除之前已有（Delete、
+  命令面板改名）。
+- 标签右侧画 `×`，点击区 = 标签右侧 20px（`TAB_START_X + i*TAB_WIDTH + TAB_WIDTH-20`
+  起），点击先 `switch_tab` 再 `close_tab`；`STATE.tabs` 暴露标签名。
+- 侧栏拖宽其实早已实现（`sidebar_drag` + `clamp_sidebar_width`），这次只核对未改。
+- **仍缺**：标签拖拽重排（P2），侧栏右键菜单（现在走命令面板/Delete）。
+
+**P0-2（右侧 Content 工具窗）**
+
+- `ContentMode { Info, Outline, Search }`；右侧工具窗按模式渲染
+  `content_lines()`：文件信息 / 当前文件大纲（`mynova_core::outline`，命令触发时重算）/
+  项目搜索命中（`SearchIndex` 结果，最多 40 条）。
+- 右侧图标栏 index 1 → 大纲、index 2 → 搜索结果（原来提示「尚未实现」），标题变
+  `Content · 大纲` / `Content · 搜索`；命令面板新增 `内容面板：大纲/搜索`
+  （别名 `content outline` / `content search`）。
+- `STATE.sidebar {root, rows, selected}`、`STATE.tabs`、`STATE.right_panel {visible, mode, lines}`
+  供 E2E 断言。
+- **仍缺**：大纲/搜索结果行还不能点击跳转（只读展示）；项目搜索面板不会自动切到
+  Search 模式。
+
+E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`（大纲含 compute）、
+`tabclose`（点 × 回到未命名），三条一次通过。
+
+计数：`cargo test --workspace` **236 passed / 22 套件 / 0 warning**；E2E 默认 27 条
+（+opt-in 2 条，共 29 条）。

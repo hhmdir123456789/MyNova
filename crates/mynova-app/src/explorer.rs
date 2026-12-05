@@ -284,6 +284,38 @@ pub fn search_project(root: &Path, query: &str, max_hits: usize) -> Vec<SearchHi
     SearchIndex::new().search(root, query, max_hits)
 }
 
+/// 新建一个空文件（名字冲突时自动加后缀），返回实际路径。
+pub fn create_file(parent: &Path, stem: &str, extension: &str) -> std::io::Result<PathBuf> {
+    let path = unique_path(parent, stem, extension);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)?;
+    Ok(path)
+}
+
+/// 新建目录（名字冲突时自动加后缀），返回实际路径。
+pub fn create_dir(parent: &Path, stem: &str) -> std::io::Result<PathBuf> {
+    let path = unique_path(parent, stem, "");
+    std::fs::create_dir(&path)?;
+    Ok(path)
+}
+
+fn unique_path(parent: &Path, stem: &str, extension: &str) -> PathBuf {
+    let suffix = if extension.is_empty() {
+        String::new()
+    } else {
+        format!(".{extension}")
+    };
+    let mut candidate = parent.join(format!("{stem}{suffix}"));
+    let mut index = 2usize;
+    while candidate.exists() {
+        candidate = parent.join(format!("{stem}-{index}{suffix}"));
+        index += 1;
+    }
+    candidate
+}
+
 fn truncate(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
         text.to_string()
@@ -441,6 +473,21 @@ mod tests {
         assert_eq!(index.last_stats(), (1, 0), "mtime 变了应重读一次");
         assert_eq!(index.search(&tree.root, "beta", 10).len(), 1);
         assert_eq!(index.last_stats(), (0, 1));
+    }
+
+    #[test]
+    fn create_file_and_dir_avoid_name_collisions() {
+        let tree = TempTree::new("create");
+        let first = create_file(&tree.root, "untitled", "txt").unwrap();
+        let second = create_file(&tree.root, "untitled", "txt").unwrap();
+        assert_ne!(first, second);
+        assert!(first.exists() && second.exists());
+        assert_eq!(first.file_name().unwrap(), "untitled.txt");
+        assert_eq!(second.file_name().unwrap(), "untitled-2.txt");
+        let folder = create_dir(&tree.root, "新建文件夹").unwrap();
+        let folder2 = create_dir(&tree.root, "新建文件夹").unwrap();
+        assert!(folder.is_dir() && folder2.is_dir());
+        assert_ne!(folder, folder2);
     }
 
     #[test]

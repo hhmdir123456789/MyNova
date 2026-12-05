@@ -212,6 +212,24 @@ impl DebugUi {
     }
 }
 
+/// 右侧 Content 工具窗当前展示的内容。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContentMode {
+    Info,
+    Outline,
+    Search,
+}
+
+impl ContentMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ContentMode::Info => "info",
+            ContentMode::Outline => "outline",
+            ContentMode::Search => "search",
+        }
+    }
+}
+
 pub struct GuiApp {
     pub window: Arc<Window>,
     pub renderer: Renderer,
@@ -312,6 +330,8 @@ pub struct GuiApp {
     pub settings_selected: usize,
     pub activity_active: usize,
     pub right_panel_visible: bool,
+    /// 右侧 Content 工具窗当前页（文件信息 / 大纲 / 搜索结果）。
+    pub content_mode: ContentMode,
     pub git_summary: Option<String>,
     pub git_commit_modal: bool,
     pub git_commit_message: String,
@@ -446,6 +466,7 @@ impl GuiApp {
             settings_selected: 0,
             activity_active: 0,
             right_panel_visible: true,
+            content_mode: ContentMode::Info,
             git_summary: None,
             git_commit_modal: false,
             git_commit_message: String::new(),
@@ -1364,6 +1385,26 @@ impl GuiApp {
             "运行方案验收" => self.run_scheme_acceptance(),
             "重新加载文件" => self.reload_from_disk(),
             "折叠/展开当前块" => self.toggle_fold_at_cursor(),
+            "内容面板：大纲" => {
+                self.outline_items = mynova_core::outline(self.editor.rope.as_str());
+                self.content_mode = ContentMode::Outline;
+                self.right_panel_visible = true;
+                self.show_status("内容面板：大纲");
+                self.window.request_redraw();
+            }
+            "内容面板：搜索" => {
+                self.content_mode = ContentMode::Search;
+                self.right_panel_visible = true;
+                self.show_status("内容面板：项目搜索结果");
+                self.window.request_redraw();
+            }
+            "侧栏：刷新" => {
+                self.rebuild_tree();
+                self.show_status("侧栏已刷新");
+                self.window.request_redraw();
+            }
+            "侧栏：新建文件" => self.tree_create(true),
+            "侧栏：新建文件夹" => self.tree_create(false),
             "调试开始" => self.start_debug(),
             "调试继续" => self.debug_command("continue", "继续"),
             "调试单步" => self.debug_command("next", "单步"),
@@ -1965,6 +2006,15 @@ impl GuiApp {
                 if index >= 0.0 && index < 4.0 {
                     if index == 0.0 {
                         self.right_panel_visible = !self.right_panel_visible;
+                    } else if index == 1.0 {
+                        self.outline_items = mynova_core::outline(self.editor.rope.as_str());
+                        self.content_mode = ContentMode::Outline;
+                        self.right_panel_visible = true;
+                        self.show_status("内容面板：大纲");
+                    } else if index == 2.0 {
+                        self.content_mode = ContentMode::Search;
+                        self.right_panel_visible = true;
+                        self.show_status("内容面板：搜索结果");
                     } else if index == 3.0 {
                         self.settings_modal = true;
                     } else {
@@ -2038,7 +2088,14 @@ impl GuiApp {
                 if index < titles.len()
                     && TAB_START_X + (index as f32 + 1.0) * TAB_WIDTH <= width
                 {
-                    self.switch_tab(index);
+                    // 标签右侧 20px 是关闭按钮；更左边是切换。
+                    let close_left = TAB_START_X + index as f32 * TAB_WIDTH + TAB_WIDTH - 20.0;
+                    if x >= close_left {
+                        self.switch_tab(index);
+                        self.close_tab();
+                    } else {
+                        self.switch_tab(index);
+                    }
                 }
             }
             return true;
@@ -3306,6 +3363,111 @@ impl GuiApp {
         self.lsp.show_diagnostics = false;
         self.terminal.active = false;
         self.window.request_redraw();
+    }
+
+    /// 新建侧栏文件/文件夹（目标目录 = 选中的目录，或选中文件的父目录，或根目录）。
+    fn tree_create(&mut self, file: bool) {
+        let Some(parent) = self.tree_parent_dir() else {
+            self.show_status("先打开一个文件夹");
+            return;
+        };
+        let created = if file {
+            explorer::create_file(&parent, "untitled", "txt")
+        } else {
+            explorer::create_dir(&parent, "新建文件夹")
+        };
+        match created {
+            Ok(path) => {
+                self.rebuild_tree();
+                if file {
+                    let _ = self.open_path(path.clone());
+                }
+                if let Some(index) = self
+                    .sidebar
+                    .entries
+                    .iter()
+                    .position(|entry| entry.path == path)
+                {
+                    self.sidebar.selected = Some(index);
+                }
+                self.show_status(&format!(
+                    "已创建：{}",
+                    path.file_name()
+                        .map(|name| name.to_string_lossy().to_string())
+                        .unwrap_or_default()
+                ));
+            }
+            Err(err) => self.show_status(&format!("新建失败：{err}")),
+        }
+        self.window.request_redraw();
+    }
+
+    fn tree_parent_dir(&self) -> Option<std::path::PathBuf> {
+        if let Some(entry) = self.selected_tree_entry() {
+            if entry.is_dir {
+                return Some(entry.path);
+            }
+            return entry.path.parent().map(std::path::Path::to_path_buf);
+        }
+        self.sidebar.root.clone()
+    }
+
+    /// 右侧 Content 面板的行：文件信息 / 大纲 / 项目搜索结果。
+    fn content_lines(&self) -> Vec<String> {
+        match self.content_mode {
+            ContentMode::Info => vec![
+                format!("文件：{}", self.editor.file_name),
+                format!("行数：{}", self.editor.rope.line_count()),
+                format!(
+                    "编码：{}",
+                    crate::fileio::encoding_label(self.editor.encoding)
+                ),
+                self.lsp_short_status(),
+                "◇ 大纲 · ⌕ 项目搜索".to_string(),
+            ],
+            ContentMode::Outline => {
+                if self.outline_items.is_empty() {
+                    vec![
+                        "（当前文件没有可显示的大纲）".to_string(),
+                        "打开 Python 文件后自动生成".to_string(),
+                    ]
+                } else {
+                    self.outline_items
+                        .iter()
+                        .take(40)
+                        .map(|item| {
+                            let kind = match item.kind {
+                                mynova_core::OutlineKind::Function => "def",
+                                mynova_core::OutlineKind::Class => "class",
+                            };
+                            format!("{kind} {}  :{}", item.name, item.line + 1)
+                        })
+                        .collect()
+                }
+            }
+            ContentMode::Search => {
+                if self.sidebar.search_hits.is_empty() {
+                    vec![
+                        "（没有项目搜索结果）".to_string(),
+                        "Ctrl+Shift+F 打开项目搜索".to_string(),
+                    ]
+                } else {
+                    self.sidebar
+                        .search_hits
+                        .iter()
+                        .take(40)
+                        .map(|hit| {
+                            let file = hit
+                                .path
+                                .file_name()
+                                .map(|name| name.to_string_lossy().to_string())
+                                .unwrap_or_default();
+                            format!("{file}:{}  {}", hit.line, hit.text.trim())
+                        })
+                        .collect()
+                }
+            }
+        }
     }
 
     pub fn open_folder(&mut self, path: PathBuf) {
@@ -7101,18 +7263,14 @@ impl GuiApp {
                 active: Some(0),
             }),
             right_panel: if self.right_panel_visible && self.menu_open.is_none() {
+                let title = match self.content_mode {
+                    ContentMode::Info => "Content".to_string(),
+                    ContentMode::Outline => "Content · 大纲".to_string(),
+                    ContentMode::Search => "Content · 搜索".to_string(),
+                };
                 Some(RightPanelView {
-                    title: "Content".to_string(),
-                    lines: vec![
-                        format!("文件：{}", self.editor.file_name),
-                        format!("行数：{}", self.editor.rope.line_count()),
-                        format!(
-                            "编码：{}",
-                            crate::fileio::encoding_label(self.editor.encoding)
-                        ),
-                        self.lsp_short_status(),
-                        "（工具窗占位）".to_string(),
-                    ],
+                    title,
+                    lines: self.content_lines(),
                 })
             } else {
                 None
@@ -7218,6 +7376,34 @@ impl GuiApp {
                     "clip_right": frame.clip_right.map(|value| value as f64),
                 },
                 "frame_vertices": self.renderer.last_vertex_count(),
+                "sidebar": {
+                    "root": self.sidebar.root.as_ref().map(|path| path.to_string_lossy().to_string()),
+                    "rows": self
+                        .sidebar
+                        .entries
+                        .iter()
+                        .take(80)
+                        .map(|entry| entry.name.clone())
+                        .collect::<Vec<_>>(),
+                    "selected": self.sidebar.selected,
+                },
+                "tabs": self
+                    .tabs
+                    .iter()
+                    .enumerate()
+                    .map(|(index, tab)| {
+                        if index == self.active {
+                            self.editor.file_name.clone()
+                        } else {
+                            tab.name.clone()
+                        }
+                    })
+                    .collect::<Vec<_>>(),
+                "right_panel": {
+                    "visible": self.right_panel_visible && self.menu_open.is_none(),
+                    "mode": self.content_mode.as_str(),
+                    "lines": self.content_lines(),
+                },
                 "find": {
                     "total": self.editor.find_results.len(),
                     "current": self.editor.current_find_index,
@@ -7600,6 +7786,11 @@ const PALETTE_COMMANDS: &[&str] = &[
     "重新加载文件",
     "设置",
     "切换右侧面板",
+    "内容面板：大纲",
+    "内容面板：搜索",
+    "侧栏：刷新",
+    "侧栏：新建文件",
+    "侧栏：新建文件夹",
     "Git 提交",
     "折叠/展开当前块",
     "调试开始",
@@ -7749,6 +7940,11 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("reload file", "重新加载文件"),
         ("settings", "设置"),
         ("toggle right panel", "切换右侧面板"),
+        ("content outline", "内容面板：大纲"),
+        ("content search", "内容面板：搜索"),
+        ("tree refresh", "侧栏：刷新"),
+        ("tree new file", "侧栏：新建文件"),
+        ("tree new dir", "侧栏：新建文件夹"),
         ("git commit", "Git 提交"),
         ("fold toggle", "折叠/展开当前块"),
         ("debug start", "调试开始"),
