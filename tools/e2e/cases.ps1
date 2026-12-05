@@ -1,6 +1,6 @@
-﻿# MyNova 窗口 E2E 冒烟用例（21 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（23 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
-# scissor / debug / wasm / notebook / ime；opt-in：debug-real / ssh）。
+# scissor / debug / wasm / notebook / ime / projectsearch / schemes；opt-in：debug-real / ssh）。
 #
 # 依赖（已构建好，脚本不会重新编译主应用）：
 #   target\debug\mynova-app.exe
@@ -477,6 +477,45 @@ function Assert-AltDragCase {
     return "Alt+拖拽 3 行矩形选区（STATE #$dragged），输入后 aZa/bZb/cZc（STATE #$typed）"
 }
 
+# 项目搜索（侧栏）：打开 fixtures/project 文件夹 → Ctrl+Shift+F → 输入 def，
+# 断言命中 2 个文件，且后续字符走内容缓存（search.cached>=2）。
+function Assert-ProjectSearchCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    if ($states.Count -eq 0) { throw '没有收到 STATE 行（MYNOVA_DEBUG_STATE 没生效？）' }
+    $hit = -1
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $search = $states[$i].search
+        if ($null -eq $search) { continue }
+        if ([int]$search.hits -ge 2 -and [int]$search.cached -ge 2) { $hit = $i; break }
+    }
+    if ($hit -lt 0) {
+        $last = $states[-1].search | ConvertTo-Json -Compress
+        throw "项目搜索没有命中 2 个文件或没有走缓存（最后：$last）"
+    }
+    return "项目搜索：hits=$($states[$hit].search.hits)、cached=$($states[$hit].search.cached)（STATE #$hit）"
+}
+
+# 方案面板：打开 fixtures/project（含 .mynova/schemes/demo.json）→ 命令面板 schemes，
+# 面板里必须出现 "演示方案"。
+function Assert-SchemesCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    if ($states.Count -eq 0) { throw '没有收到 STATE 行（MYNOVA_DEBUG_STATE 没生效？）' }
+    $hit = -1
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $panel = $states[$i].panel
+        if ($null -eq $panel -or -not $panel.visible) { continue }
+        $lines = @($panel.lines)
+        if ($lines | Where-Object { $_ -match '演示方案' }) { $hit = $i; break }
+    }
+    if ($hit -lt 0) {
+        $lines = @($states[-1].panel.lines) -join ' | '
+        throw "方案面板没有显示演示方案（最后 panel.lines：$lines）"
+    }
+    return "方案面板：显示「演示方案」（STATE #$hit，面板可见）"
+}
+
 # IME 内联预编辑：命令面板注入预编辑串（与真实 Ime::Preedit 同一渲染路径）。
 function Assert-ImeCase {
     param($Ctx)
@@ -705,7 +744,26 @@ function Invoke-MyNovaCaseOnce {
         if ($Case['Prepare']) { $openFile = & $Case['Prepare'] }
         if (-not (Test-Path -LiteralPath $openFile)) { throw "找不到用例文件: $openFile" }
         $openFile = (Resolve-Path -LiteralPath $openFile).Path
-        $windowTitle = ([System.IO.Path]::GetFileName($openFile)) + ' - MyNova 编辑器'
+
+        # 可选：以"文件夹"启动（侧栏/项目搜索/方案面板用例），而不是打开单个文件。
+        $startTarget = $openFile
+        if ($Case['Folder']) {
+            $folder = [string]$Case['Folder']
+            if (-not [System.IO.Path]::IsPathRooted($folder)) {
+                $folder = Join-Path $FixtureDir $folder
+            }
+            if (-not (Test-Path -LiteralPath $folder -PathType Container)) {
+                throw "找不到用例文件夹: $folder"
+            }
+            $startTarget = (Resolve-Path -LiteralPath $folder).Path
+        }
+        $windowTitle = if ($Case['Title']) {
+            [string]$Case['Title']
+        } elseif ($Case['Folder']) {
+            '未命名 - MyNova 编辑器'
+        } else {
+            ([System.IO.Path]::GetFileName($openFile)) + ' - MyNova 编辑器'
+        }
 
         # 用例级环境变量（如 MYNOVA_DEBUG_RENDER=1），跑完恢复。
         if ($Case['Env']) {
@@ -720,7 +778,7 @@ function Invoke-MyNovaCaseOnce {
         if ($Case['Expect']) { Write-Host "   期望: $($Case['Expect'])" }
 
         # 重定向应用 stdout/stderr：留下启动日志，也作为 STATE 断言的来源。
-        $proc = Start-Process -FilePath $AppExe -ArgumentList ('"' + $openFile + '"') `
+        $proc = Start-Process -FilePath $AppExe -ArgumentList ('"' + $startTarget + '"') `
             -WorkingDirectory $Root -PassThru `
             -RedirectStandardOutput $appOut -RedirectStandardError $appLog
         Write-Host "   启动 mynova-app pid=$($proc.Id)"
@@ -1260,6 +1318,28 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-ImeCase $ctx }
         Expect = 'IME 预编辑：STATE.ime.preedit=にほんご，正文光标处显示预编辑串'
+    },
+    @{
+        # 侧栏项目搜索：文件夹启动 → Ctrl+Shift+F → def，验证命中与 mtime 缓存。
+        Name        = 'projectsearch'
+        Folder      = 'project'
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+F,d,e,f'; PostMs = 900; Png = 'projectsearch.png' }
+        )
+        Check  = { param($ctx) Assert-ProjectSearchCase $ctx }
+        Expect = '项目搜索：命中 a.py/b.py 两处（hits>=2），后续输入走缓存（cached>=2）'
+    },
+    @{
+        # 方案面板：文件夹里带 .mynova/schemes/demo.json，命令面板 schemes 打开面板。
+        Name        = 'schemes'
+        Folder      = 'project'
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,schemes,ENTER'; PostMs = 800; Png = 'schemes.png' }
+        )
+        Check  = { param($ctx) Assert-SchemesCase $ctx }
+        Expect = '方案面板：显示「演示方案」（来自 .mynova/schemes/demo.json）'
     },
     @{
         # 真实 debugpy 联调（opt-in，需 pip install debugpy）：默认套件不跑。

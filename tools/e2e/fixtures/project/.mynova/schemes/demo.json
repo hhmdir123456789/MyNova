@@ -1,0 +1,11 @@
+{
+  "id": "demo",
+  "title": "演示方案",
+  "goal": "验证方案面板",
+  "constraints": [],
+  "files": [],
+  "acceptance": ["echo ok"],
+  "status": "draft",
+  "created_at": 1,
+  "updated_at": 1
+}

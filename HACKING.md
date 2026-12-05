@@ -769,3 +769,23 @@ E2E 的 `Prepare` 跑 Python 会往 stderr 打 asyncssh 的 cryptography 弃用�
   建索引要每次重建，收益为负；它靠防抖限制频率，这条限制保留在 STATE。
 
 计数：`cargo test --workspace` **233 passed / 22 套件 / 0 warning**；E2E 默认 19 条。
+
+### 3.36 侧栏 E2E：项目搜索与方案面板（2026-12-05）
+
+侧栏一直是 E2E 空白：用例都打开**文件**，而侧栏/方案面板需要**文件夹**。
+
+- `cases.ps1` 新增用例字段 `Folder`（相对 `fixtures/` 或绝对路径）：启动时把文件夹
+  作为 CLI 参数（`open_folder` 路径），窗口标题用 `未命名 - MyNova 编辑器`；`Title`
+  可覆盖。`Fixture`/`Prepare` 仍可用于开文件用例，两者不冲突。
+- `fixtures/project/`：`a.py`、`b.py`（都含 `def`），以及
+  `.mynova/schemes/demo.json`（标题「演示方案」）。
+- `projectsearch`：文件夹启动 → `Ctrl+Shift+F` → 输入 `def`；断言
+  `STATE.search.hits>=2` 且 `cached>=2`（第一个字符读盘 2 个文件，后续字符走
+  `SearchIndex` 缓存）——把 3.35 的缓存从单测带到真实 UI。
+- `schemes`：文件夹启动 → 命令面板别名 `schemes`（方案列表）→ 底部面板；
+  断言 `STATE.panel.visible` 且 `panel.lines` 含「演示方案」。
+- 两条用例一次通过：`项目搜索：hits=2、cached=2（STATE #3）`、
+  `方案面板：显示「演示方案」（STATE #6，面板可见）`。
+
+计数：`cargo test --workspace` **233 passed / 22 套件 / 0 warning**；E2E 默认 21 条
+（+opt-in `debug-real` / `ssh`），共 23 条。
