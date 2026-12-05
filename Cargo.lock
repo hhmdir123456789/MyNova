@@ -1586,6 +1586,7 @@ dependencies = [
  "mynova-terminal",
  "mynova-wasm",
  "pollster 1.0.1",
+ "regex",
  "rfd",
  "serde_json",
  "winit",

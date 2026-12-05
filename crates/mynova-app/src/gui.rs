@@ -295,11 +295,18 @@ pub struct GuiApp {
     pub tab_drag: Option<usize>,
     /// 条件断点输入：(行号, 已输入文本)。
     pub condition_input: Option<(usize, String)>,
+    /// 调试求值输入与最近一次结果。
+    pub eval_input: Option<String>,
+    pub eval_result: Option<String>,
+    /// 是否启用异常过滤器（raised）。
+    pub exception_filters: bool,
     pub last_click: Option<(std::time::Instant, f32, f32)>,
     pub click_count: u8,
     pub sidebar_width: f32,
     pub search_case_sensitive: bool,
     pub search_whole_word: bool,
+    pub search_regex: bool,
+    pub search_max_hits: usize,
     pub sidebar_drag: bool,
     pub h_scroll_drag: Option<f32>,
     pub replace_query: String,
@@ -443,11 +450,16 @@ impl GuiApp {
             context_kind: 0,
             tab_drag: None,
             condition_input: None,
+            eval_input: None,
+            eval_result: None,
+            exception_filters: false,
             last_click: None,
             click_count: 0,
             sidebar_width: 230.0,
             search_case_sensitive: false,
             search_whole_word: false,
+            search_regex: false,
+            search_max_hits: 200,
             sidebar_drag: false,
             h_scroll_drag: None,
             replace_query: String::new(),
@@ -1413,6 +1425,25 @@ impl GuiApp {
                 ));
                 self.window.request_redraw();
             }
+            "项目搜索：正则" => {
+                self.search_regex = !self.search_regex;
+                if self.sidebar.search_mode {
+                    self.update_project_search();
+                }
+                self.show_status(&format!(
+                    "项目搜索正则：{}",
+                    if self.search_regex { "开" } else { "关" }
+                ));
+                self.window.request_redraw();
+            }
+            "项目搜索：命中上限" => {
+                self.search_max_hits = if self.search_max_hits == 200 { 1000 } else { 200 };
+                if self.sidebar.search_mode {
+                    self.update_project_search();
+                }
+                self.show_status(&format!("项目搜索命中上限：{}", self.search_max_hits));
+                self.window.request_redraw();
+            }
             "跳转到行" => self.goto_line = Some(String::new()),
             "切换主题" => self.toggle_theme(),
             "终端" => self.toggle_terminal(),
@@ -1474,6 +1505,24 @@ impl GuiApp {
             "调试单步" => self.debug_command("next", "单步"),
             "调试停止" => self.stop_debug(true),
             "调试：条件断点" => self.start_condition_input(),
+            "调试：求值" => {
+                if self.debug.active && !self.debug.frames.is_empty() {
+                    self.eval_input = Some(String::new());
+                    self.show_status("调试求值：输入表达式，Enter 执行 / Esc 取消");
+                } else {
+                    self.show_status("先暂停到断点再求值");
+                }
+                self.window.request_redraw();
+            }
+            "调试：重启" => {
+                if self.editor.file_path.is_some() {
+                    self.stop_debug(false);
+                    self.start_debug();
+                } else {
+                    self.show_status("当前文件没有路径，无法重启调试");
+                }
+            }
+            "调试：异常过滤器" => self.toggle_exception_filters(),
             "调试：清除条件断点" => {
                 if let Some(path) = self.editor.file_path.clone() {
                     let line = self.editor.cursor.line + 1;
@@ -3267,6 +3316,69 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn commit_eval_input(&mut self) {
+        let Some(expression) = self.eval_input.take() else {
+            return;
+        };
+        if expression.trim().is_empty() {
+            self.show_status("求值表达式为空");
+            return;
+        }
+        let Some(frame_id) = self.debug.frames.first().map(|frame| frame.id) else {
+            self.show_status("先暂停到某个断点再求值");
+            return;
+        };
+        let result = match self.debug.client.as_mut() {
+            Some(client) => client.request(
+                "evaluate",
+                serde_json::json!({
+                    "expression": expression,
+                    "frameId": frame_id,
+                    "context": "repl",
+                }),
+                std::time::Duration::from_secs(5),
+            ),
+            None => return,
+        };
+        match result {
+            Ok(body) => {
+                let text = body
+                    .get("result")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                self.eval_result = Some(format!("{expression} = {text}"));
+                self.show_status(&format!("求值：{expression} = {text}"));
+            }
+            Err(err) => {
+                self.eval_result = Some(format!("{expression} 求值失败：{err}"));
+                self.show_status(&format!("求值失败：{err}"));
+            }
+        }
+        self.window.request_redraw();
+    }
+
+    fn toggle_exception_filters(&mut self) {
+        self.exception_filters = !self.exception_filters;
+        let filters = if self.exception_filters {
+            vec!["raised"]
+        } else {
+            Vec::new()
+        };
+        if let Some(client) = self.debug.client.as_mut() {
+            let _ = client.request(
+                "setExceptionBreakpoints",
+                serde_json::json!({ "filters": filters }),
+                std::time::Duration::from_millis(800),
+            );
+        }
+        self.show_status(&format!(
+            "异常过滤器（raised）：{}",
+            if self.exception_filters { "开" } else { "关" }
+        ));
+        self.window.request_redraw();
+    }
+
     fn commit_condition_input(&mut self) {        let Some((line, input)) = self.condition_input.take() else {
             return;
         };
@@ -3909,19 +4021,22 @@ impl GuiApp {
                         "Ctrl+Shift+F 打开项目搜索".to_string(),
                     ]
                 } else {
-                    self.sidebar
-                        .search_hits
-                        .iter()
-                        .take(40)
-                        .map(|hit| {
-                            let file = hit
-                                .path
-                                .file_name()
-                                .map(|name| name.to_string_lossy().to_string())
-                                .unwrap_or_default();
-                            format!("{file}:{}  {}", hit.line, hit.text.trim())
-                        })
-                        .collect()
+                    let mut lines = Vec::new();
+                    for hit in self.sidebar.search_hits.iter().take(40) {
+                        let file = hit
+                            .path
+                            .file_name()
+                            .map(|name| name.to_string_lossy().to_string())
+                            .unwrap_or_default();
+                        lines.push(format!("{file}:{}  {}", hit.line, hit.text.trim()));
+                        if let Some(before) = &hit.before {
+                            lines.push(format!("  ↑ {before}"));
+                        }
+                        if let Some(after) = &hit.after {
+                            lines.push(format!("  ↓ {after}"));
+                        }
+                    }
+                    lines
                 }
             }
         }
@@ -4012,10 +4127,17 @@ impl GuiApp {
         let options = explorer::SearchOptions {
             case_sensitive: self.search_case_sensitive,
             whole_word: self.search_whole_word,
+            regex: self.search_regex,
         };
-        self.sidebar.search_hits =
-            self.search_index
-                .search_with(&root, &self.sidebar.search_query, 200, options);
+        self.sidebar.search_hits = self.search_index.search_with(
+            &root,
+            &self.sidebar.search_query,
+            self.search_max_hits,
+            options,
+        );
+        if let Some(error) = self.search_index.last_error().map(str::to_string) {
+            self.show_status(&error);
+        }
         self.sidebar.search_selected = 0;
     }
 
@@ -4741,6 +4863,7 @@ impl GuiApp {
             && self.palette.is_none()
             && self.completion.is_none()
             && self.condition_input.is_none()
+            && self.eval_input.is_none()
             && !self.show_runs
             && !self.show_outline
             && !self.show_conflicts
@@ -5084,6 +5207,39 @@ impl GuiApp {
                 self.window.request_redraw();
             }
             return true;
+        }
+
+        if let Some(input) = self.eval_input.clone() {
+            match &key_event.logical_key {
+                Key::Character(ch) if !self.modifiers.control_key() && !ch.is_empty() => {
+                    self.eval_input = Some(format!("{input}{ch}"));
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Space) => {
+                    self.eval_input = Some(format!("{input} "));
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Backspace) => {
+                    let mut next = input;
+                    next.pop();
+                    self.eval_input = Some(next);
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    self.commit_eval_input();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.eval_input = None;
+                    self.show_status("已取消调试求值");
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => {}
+            }
         }
 
         if let Some((line, input)) = self.condition_input.clone() {
@@ -7007,6 +7163,30 @@ impl GuiApp {
                     text: format!("状态：{}", self.debug.status),
                     color: self.theme.fg,
                 });
+                if let Some(path) = self.editor.file_path.as_ref() {
+                    let file = path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    for line in self.debug.breakpoints.lines_for(path).into_iter().take(6) {
+                        let condition = self
+                            .debug
+                            .breakpoints
+                            .condition_for(path, line)
+                            .map(|value| format!("  if {value}"))
+                            .unwrap_or_default();
+                        lines.push(PanelLine {
+                            text: format!("● {file}:{line}{condition}"),
+                            color: [220, 120, 120],
+                        });
+                    }
+                }
+                if let Some(result) = &self.eval_result {
+                    lines.push(PanelLine {
+                        text: format!("求值：{result}"),
+                        color: [120, 200, 160],
+                    });
+                }
                 for frame in self.debug.frames.iter().take(6) {
                     lines.push(PanelLine {
                         text: format!("  {}  {}", frame.location(), frame.name),
@@ -8197,6 +8377,8 @@ impl GuiApp {
                     "cached": self.search_index.last_stats().1,
                     "case_sensitive": self.search_case_sensitive,
                     "whole_word": self.search_whole_word,
+                    "regex": self.search_regex,
+                    "max_hits": self.search_max_hits,
                 },
                 "debug": {
                     "active": self.debug.active,
@@ -8219,6 +8401,8 @@ impl GuiApp {
                         .map(|(id, name)| format!("{name} ({id})"))
                         .collect::<Vec<_>>(),
                     "thread_id": self.debug.thread_id,
+                    "eval_result": self.eval_result,
+                    "exception_filters": self.exception_filters,
                     "thread_selected": self.debug.thread_selected,
                     "conditions": self
                         .editor
@@ -8581,6 +8765,8 @@ const PALETTE_COMMANDS: &[&str] = &[
     "替换",
     "项目搜索：区分大小写",
     "项目搜索：全词匹配",
+    "项目搜索：正则",
+    "项目搜索：命中上限",
     "跳转到行",
     "切换主题",
     "终端",
@@ -8624,6 +8810,9 @@ const PALETTE_COMMANDS: &[&str] = &[
     "键盘快捷键",
     "调试：条件断点",
     "调试：清除条件断点",
+    "调试：求值",
+    "调试：重启",
+    "调试：异常过滤器",
     "调试：附加",
     "WASM 沙箱",
     "Notebook 演示",
@@ -8751,6 +8940,8 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("compare with disk", "与磁盘比较"),
         ("search case", "项目搜索：区分大小写"),
         ("search whole word", "项目搜索：全词匹配"),
+        ("search regex", "项目搜索：正则"),
+        ("search limit", "项目搜索：命中上限"),
         ("schemes", "方案列表"),
         ("export scheme", "导出方案"),
         ("exports", "导出目录"),
@@ -8788,6 +8979,9 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("debug stop", "调试停止"),
         ("breakpoint condition", "调试：条件断点"),
         ("breakpoint clear condition", "调试：清除条件断点"),
+        ("debug evaluate", "调试：求值"),
+        ("debug restart", "调试：重启"),
+        ("debug exceptions", "调试：异常过滤器"),
         ("debug attach", "调试：附加"),
         ("wasm sandbox", "WASM 沙箱"),
         ("notebook demo", "Notebook 演示"),

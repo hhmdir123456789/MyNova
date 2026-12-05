@@ -53,6 +53,10 @@ pub struct SearchHit {
     pub line: usize,
     pub col: usize,
     pub text: String,
+    /// 命中行的上一行（去掉首尾空白、截断 120 字符）。
+    pub before: Option<String>,
+    /// 命中行的下一行。
+    pub after: Option<String>,
 }
 
 /// 按展开状态递归扫描，返回扁平的可见行。
@@ -152,6 +156,7 @@ struct CachedFile {
 pub struct SearchOptions {
     pub case_sensitive: bool,
     pub whole_word: bool,
+    pub regex: bool,
 }
 
 /// 变了才重读。`last_stats()` 返回本次查询读盘/命中缓存的文件数，供测试与 STATE 用。
@@ -160,6 +165,7 @@ pub struct SearchIndex {
     files: std::collections::HashMap<PathBuf, CachedFile>,
     scanned: usize,
     cached: usize,
+    last_error: Option<String>,
 }
 
 impl SearchIndex {
@@ -186,14 +192,41 @@ impl SearchIndex {
     ) -> Vec<SearchHit> {
         self.scanned = 0;
         self.cached = 0;
+        self.last_error = None;
         let mut hits = Vec::new();
         if query.is_empty() {
             return hits;
         }
+        let regex = if options.regex {
+            match regex::RegexBuilder::new(query)
+                .case_insensitive(!options.case_sensitive)
+                .build()
+            {
+                Ok(regex) => Some(regex),
+                Err(err) => {
+                    self.last_error = Some(format!("正则无效：{err}"));
+                    return hits;
+                }
+            }
+        } else {
+            None
+        };
         let mut seen = std::collections::HashSet::new();
-        self.search_dir(root, query, max_hits, options, &mut hits, &mut seen);
+        self.search_dir(
+            root,
+            query,
+            max_hits,
+            options,
+            regex.as_ref(),
+            &mut hits,
+            &mut seen,
+        );
         self.files.retain(|path, _| seen.contains(path));
         hits
+    }
+
+    pub fn last_error(&self) -> Option<&str> {
+        self.last_error.as_deref()
     }
 
     fn search_dir(
@@ -202,6 +235,7 @@ impl SearchIndex {
         query: &str,
         max_hits: usize,
         options: SearchOptions,
+        regex: Option<&regex::Regex>,
         hits: &mut Vec<SearchHit>,
         seen: &mut std::collections::HashSet<PathBuf>,
     ) {
@@ -226,7 +260,7 @@ impl SearchIndex {
             }
             let path = item.path();
             if path.is_dir() {
-                self.search_dir(&path, query, max_hits, options, hits, seen);
+                self.search_dir(&path, query, max_hits, options, regex, hits, seen);
                 continue;
             }
             if !is_text_candidate(&path) {
@@ -240,7 +274,7 @@ impl SearchIndex {
             }
             seen.insert(path.clone());
             let remaining = max_hits - hits.len();
-            hits.extend(self.search_file(&path, query, remaining, meta, options));
+            hits.extend(self.search_file(&path, query, remaining, meta, options, regex));
         }
     }
 
@@ -251,6 +285,7 @@ impl SearchIndex {
         limit: usize,
         meta: std::fs::Metadata,
         options: SearchOptions,
+        regex: Option<&regex::Regex>,
     ) -> Vec<SearchHit> {
         let mtime = meta.modified().ok();
         let len = meta.len();
@@ -281,13 +316,39 @@ impl SearchIndex {
         };
         let mut hits = Vec::new();
         for (index, line) in cached.lines.iter().enumerate() {
-            if let Some(byte) = find_match(line, query, options) {
+            let found = if let Some(re) = regex {
+                re.find(line).and_then(|matched| {
+                    if options.whole_word {
+                        let before = line[..matched.start()].chars().next_back();
+                        let after = line[matched.end()..].chars().next();
+                        if before.map(is_word_char).unwrap_or(false)
+                            || after.map(is_word_char).unwrap_or(false)
+                        {
+                            return None;
+                        }
+                    }
+                    Some(matched.start())
+                })
+            } else {
+                find_match(line, query, options)
+            };
+            if let Some(byte) = found {
                 let col = line[..byte].chars().count();
+                let before = index
+                    .checked_sub(1)
+                    .and_then(|i| cached.lines.get(i))
+                    .map(|text| truncate(text.trim(), 120));
+                let after = cached
+                    .lines
+                    .get(index + 1)
+                    .map(|text| truncate(text.trim(), 120));
                 hits.push(SearchHit {
                     path: path.to_path_buf(),
                     line: index + 1,
                     col,
                     text: truncate(line.trim(), 120),
+                    before,
+                    after,
                 });
                 if hits.len() >= limit {
                     break;
@@ -508,13 +569,36 @@ mod tests {
         let ops = SearchOptions {
             case_sensitive: true,
             whole_word: false,
+            regex: false,
         };
         assert!(index.search_with(&tree.root, "def", 10, ops).is_empty());
+
+        // 正则 + 上下文：`^ord\w+` 命中 order/orderly 两行，带前后文。
+        let ops = SearchOptions {
+            case_sensitive: false,
+            whole_word: false,
+            regex: true,
+        };
+        let hits = index.search_with(&tree.root, r"^ord\w+", 10, ops);
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].line, 2);
+        assert_eq!(hits[0].before.as_deref(), Some("Def compute():"));
+        assert_eq!(hits[0].after.as_deref(), Some("orderly = 2"));
+
+        // 非法正则：返回空并记录错误。
+        let hits = index.search_with(&tree.root, "(", 10, ops);
+        assert!(hits.is_empty());
+        assert!(index.last_error().is_some());
+
+        // 命中上限。
+        let hits = index.search_with(&tree.root, "e", 1, SearchOptions::default());
+        assert_eq!(hits.len(), 1);
 
         // 全词匹配只命中 `order` 行，不含 `orderly`。
         let ops = SearchOptions {
             case_sensitive: false,
             whole_word: true,
+            regex: false,
         };
         let hits = index.search_with(&tree.root, "order", 10, ops);
         assert_eq!(hits.len(), 1);

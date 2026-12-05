@@ -1,4 +1,4 @@
-﻿# MyNova 窗口 E2E 冒烟用例（44 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（45 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
 # scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline / treeops / contentpanel / contentclick / tabclose / tabdrag / about / runs / debugcond / debugattach / sidebarmenu / debugthreads / debugcondclear / runsdelete / shortcuts / runsdetail / runsexport / schemeexport；opt-in：debug-real / ssh）。
 #
@@ -658,6 +658,20 @@ function Remove-DapTcpServer {
         taskkill /PID $script:dapTcpPid /T /F 2>$null | Out-Null
         $script:dapTcpPid = $null
     }
+}
+
+# 调试求值 + 断点列表：evaluate 返回 42，面板出现 ● 断点行。
+function Assert-DebugWatchCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $debug = $states[$i].debug
+        $lines = @($states[$i].panel.lines) -join "`n"
+        if ("$($debug.eval_result)" -match '42' -and $lines -match '●') {
+            return "调试求值：$($debug.eval_result)（STATE #$i）"
+        }
+    }
+    throw "没有看到求值结果或断点列表（最后 eval=$($states[-1].debug.eval_result)）"
 }
 
 # TCP attach：状态应 active 且停在 mock 的 tcp.py:1。
@@ -1936,6 +1950,20 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-ConditionClearCase $ctx }
         Expect = '清除条件断点：条件空、断点行保留'
+    },
+    @{
+        # 调试求值：F9 断点 → debug start → debug evaluate 输入 x。
+        Name        = 'debugwatch'
+        Fixture     = 'debug_demo.py'
+        Env         = @{ MYNOVA_DAP = ("python " + (Join-Path $Root 'tools\mock_dap.py')) }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,F9'; PostMs = 300 },
+            @{ Keys = 'CTRL+SHIFT+P,debug,SPACE,start,ENTER'; PostMs = 1800 },
+            @{ Keys = 'CTRL+SHIFT+P,debug,SPACE,evaluate,ENTER,x,ENTER'; PostMs = 800; Png = 'debugwatch.png' }
+        )
+        Check  = { param($ctx) Assert-DebugWatchCase $ctx }
+        Expect = '调试求值 x = 42 + 断点列表'
     },
     @{
         # 侧栏右键菜单：右键 a.py 行 → 点「新建文件」。

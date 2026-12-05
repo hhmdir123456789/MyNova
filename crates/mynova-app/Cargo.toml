@@ -14,6 +14,7 @@ rfd.workspace = true
 pollster.workspace = true
 serde_json.workspace = true
 encoding_rs = "0.8"
+regex = "1"
 mynova-core = { path = "../mynova-core" }
 mynova-debug = { path = "../mynova-debug" }
 mynova-gpu = { path = "../mynova-gpu" }

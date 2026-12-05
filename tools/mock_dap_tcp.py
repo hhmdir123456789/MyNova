@@ -104,6 +104,10 @@ class Handler(socketserver.StreamRequestHandler):
                     request,
                     {"scopes": [{"name": "Local", "variablesReference": 1, "expensive": False}]},
                 )
+            elif command == "evaluate":
+                self.respond(request, {"result": "42", "type": "int", "variablesReference": 0})
+            elif command == "setExceptionBreakpoints":
+                self.respond(request, {"breakpoints": []})
             elif command == "variables":
                 self.respond(
                     request,

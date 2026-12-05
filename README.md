@@ -34,7 +34,7 @@
 | **WASM 沙箱**（命令面板「WASM 沙箱」：Wasmtime 29 + 燃料上限 + 无 WASI，只暴露 mynova.log） | ✅ | `docs/e2e/wasm.png` |
 | **Notebook**（命令面板「Notebook 演示」：解析 nbformat 4 + 持久 Python 内核执行代码单元） | ✅ | `docs/e2e/notebook.png` |
 | **SSH 远程**（命令面板「SSH 演示」：复用系统 OpenSSH 客户端执行远端命令） | ✅ | `docs/e2e/ssh.png` |
-| **DAP 调试**（F9 断点、条件断点/清除、线程列表切换、调用栈/变量、`attach` 命令 + `MYNOVA_DAP_TCP` TCP transport、`debug start/continue/step/stop`、底部调试面板） | ✅ launch 路径真实 debugpy；attach 仅 mock | `docs/e2e/debug-real.png`（debugpy 1.8.22）；mock 适配器 `tools/mock_dap.py` 用于默认套件 |
+| **DAP 调试**（F9 断点/断点列表、条件断点/清除、线程列表切换、调用栈/变量、Watch/Evaluate、异常过滤器、重启、`attach` 命令 + `MYNOVA_DAP_TCP` TCP transport、`debug start/continue/step/stop`、底部调试面板） | ✅ launch 路径真实 debugpy；attach 仅 mock | `docs/e2e/debug-real.png`（debugpy 1.8.22）；mock 适配器 `tools/mock_dap.py` 用于默认套件 |
 | **PTY 终端**（F6 聚焦/退出；持久 shell，`cd`/环境变量跨命令保留） | ✅ | `docs/editor-pty.png` |
 | 鼠标编辑（点击定位、拖拽选择、滚轮滚动） | ✅ | `docs/editor-mouse-select.png`、`docs/editor-mouse-scroll.png` |
 | 双击选词 / 三击选行 / 右键菜单（复制/剪切/粘贴/全选） | ✅ | `docs/editor-triple-click.png`、`docs/editor-context-menu.png` |
@@ -213,8 +213,8 @@ crates/
   预算按旧/新文本字节数累计（200 步 / 64MB），大文件仍受这两个上限约束
 - 标签支持拖拽重排与 × 关闭；侧栏可拖宽；文件树可新建/重命名/删除/刷新，
   也可右键文件树条目打开同样操作的菜单
-- 项目搜索默认忽略大小写、子串匹配；命令面板可切换「区分大小写 / 全词匹配」；
-  只搜常见文本扩展名、最多 200 条命中、不支持正则；结果只显示命中行本身（无前后文行）
+- 项目搜索默认忽略大小写、子串匹配；命令面板可切换「区分大小写 / 全词匹配 / 正则」，
+  命中上限 200↔1000 可切；只搜常见文本扩展名；Content 面板显示命中行 ±1 行上下文
 - 侧栏文件树最多 2000 行，超出的条目不会显示
 - 补全：弹层显示 `label + detail`（签名/类型），选择时状态栏显示 detail/文档首行
   （去掉 Markdown 标记）；按前缀过滤；Ctrl+Space 手动触发，`.` 或标识符 ≥2 字符后

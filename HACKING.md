@@ -1091,3 +1091,25 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **245 passed / 22 套件 / 0 warning**；E2E 默认 42 条
 （+opt-in 2 条，共 44 条）。
+
+### 3.52 搜索正则/上下文、调试求值/异常过滤器/断点列表（2026-12-05）
+
+- **项目搜索**：`SearchOptions` 增加 `regex`；`regex` crate 编译一次、大小写由
+  `case_insensitive` 控制，`whole_word` 仍按 `\w` 边界；非法正则返回空并记录
+  `last_error`（状态栏提示）。`SearchHit` 增加 `before/after` 上下文行，Content 面板
+  Search 模式显示 `↑/↓`。命令面板新增 `项目搜索：正则`（`search regex`）与
+  `项目搜索：命中上限`（200↔1000，`search limit`）；`STATE.search` 增加
+  `regex/max_hits`。单测：正则命中、上下文、非法正则、上限。
+- **调试面板**：断点列表（`● file:line` + 条件）与最近求值结果进面板；
+  `调试：求值`（`debug evaluate`，输入表达式 → DAP `evaluate`，`STATE.debug.eval_result`）；
+  `调试：异常过滤器`（`debug exceptions`，切换 `setExceptionBreakpoints` filters=raised，
+  `STATE.debug.exception_filters`）；`调试：重启`（`debug restart`，stop + 重新 launch）。
+  mock（stdio/TCP）都补了 `evaluate`/`setExceptionBreakpoints`。
+  E2E `debugwatch`：F9 → debug start → debug evaluate 输入 x → 断言 `x = 42` + 面板 `●`。
+- **踩坑**：线程切换分支只排除了 palette/completion/condition_input，没排除
+  `eval_input`，导致求值输入里的 Enter 被当成“切换线程”。已补条件。
+- **真实 attach**：又试了“目标 `debugpy --connect` 连 adapter server”的方向，adapter
+  仍没有 DAP 事件（协议方向未定），继续列为阻塞。
+
+计数：`cargo test --workspace` **245 passed / 22 套件 / 0 warning**；E2E 默认 43 条
+（+opt-in 2 条，共 45 条）。

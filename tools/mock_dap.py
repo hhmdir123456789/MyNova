@@ -143,6 +143,10 @@ def main():
                     ]
                 },
             )
+        elif command == "evaluate":
+            respond(request, {"result": "42", "type": "int", "variablesReference": 0})
+        elif command == "setExceptionBreakpoints":
+            respond(request, {"breakpoints": []})
         elif command == "variables":
             respond(
                 request,
