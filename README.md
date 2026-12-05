@@ -34,7 +34,7 @@
 | **WASM 沙箱**（命令面板「WASM 沙箱」：Wasmtime 29 + 燃料上限 + 无 WASI，只暴露 mynova.log） | ✅ | `docs/e2e/wasm.png` |
 | **Notebook**（命令面板「Notebook 演示」：解析 nbformat 4 + 持久 Python 内核执行代码单元） | ✅ | `docs/e2e/notebook.png` |
 | **SSH 远程**（命令面板「SSH 演示」：复用系统 OpenSSH 客户端执行远端命令） | ✅ | `docs/e2e/ssh.png` |
-| **DAP 调试**（F9 断点/断点列表、条件断点/清除、线程列表切换、调用栈/变量、Watch/Evaluate、异常过滤器、重启、`attach` 命令 + `MYNOVA_DAP_TCP` TCP transport、`debug start/continue/step/stop`、底部调试面板） | ✅ launch 路径真实 debugpy；attach 仅 mock | `docs/e2e/debug-real.png`（debugpy 1.8.22）；mock 适配器 `tools/mock_dap.py` 用于默认套件 |
+| **DAP 调试**（F9 断点/断点列表、条件断点/清除、线程列表切换、调用栈/变量、Watch/Evaluate、异常过滤器、重启、`attach`（`MYNOVA_DAP_LISTEN` + 目标 `debugpy --connect`）+ `MYNOVA_DAP_TCP` TCP transport、`debug start/continue/step/stop`、底部调试面板） | ✅ launch 路径真实 debugpy；attach 仅 mock | `docs/e2e/debug-real.png`（debugpy 1.8.22）；mock 适配器 `tools/mock_dap.py` 用于默认套件 |
 | **PTY 终端**（F6 聚焦/退出；持久 shell，`cd`/环境变量跨命令保留） | ✅ | `docs/editor-pty.png` |
 | 鼠标编辑（点击定位、拖拽选择、滚轮滚动） | ✅ | `docs/editor-mouse-select.png`、`docs/editor-mouse-scroll.png` |
 | 双击选词 / 三击选行 / 右键菜单（复制/剪切/粘贴/全选） | ✅ | `docs/editor-triple-click.png`、`docs/editor-context-menu.png` |
@@ -222,10 +222,9 @@ crates/
   250ms 自动触发；snippet 会展开 `${n:label}`/`${n|a,b|}`，Tab 依次跳到
   下一个占位符（到最后一个后结束）；服务器只给 `name()` 时按 detail 签名生成参数占位符（有默认值时占位符文本就是默认值）
 - 调试线程面板支持 ↑↓ 选择、Enter 切换线程；运行记录支持 Delete 删除单条、`导出运行记录` 写到 `.mynova/exports/`；方案面板支持 `导出方案`；`导出目录` 列出 `.mynova/exports`
-- 调试 `attach` 命令已接入（`MYNOVA_DAP_ATTACH=<pid 或 host:port>`），
-  TCP transport（`MYNOVA_DAP_TCP=host:port`）已用一个 TCP DAP mock 全链路验证；
-  但真实 debugpy 链路**仍未跑通**（adapter 只到 `debugpyWaitingForServer`），
-  当前只有 launch 路径用真实 debugpy 验证过
+- 调试 `attach` 已支持真实 debugpy：`MYNOVA_DAP_LISTEN=host:port` 让 adapter 监听，
+  目标进程用 `debugpy --connect host:port` 连过来（adapter 的 `connect` 模式实际不可用）；
+  用 `MYNOVA_DAP_TCP` 可走 TCP DAP transport；自适自动化用例仍缺（需先等监听就绪再起目标）
 - 代码操作只有 `重命名符号`（LSP workspace edit）和 `格式化文档`（black/ruff）；没有
   quick fix / code action、hover、签名帮助，也没有跨文件诊断列表
 - 默认不会自带 LSP 服务端：需自行安装 `pyright` / `pylsp`，或用 `MYNOVA_LSP="命令 参数"`

@@ -3119,34 +3119,6 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
-    fn show_exports_panel(&mut self) {
-        let Some(root) = self.sidebar.root.clone() else {
-            self.show_status("先打开一个文件夹");
-            return;
-        };
-        let dir = root.join(".mynova").join("exports");
-        let mut files = Vec::new();
-        if let Ok(read_dir) = std::fs::read_dir(&dir) {
-            for entry in read_dir.flatten() {
-                if let Some(name) = entry.file_name().to_str() {
-                    files.push(name.to_string());
-                }
-            }
-        }
-        files.sort();
-        self.export_files = files;
-        self.show_exports = true;
-        self.panel.visible = true;
-        self.show_runs = false;
-        self.show_schemes = false;
-        self.show_outline = false;
-        self.show_conflicts = false;
-        self.diff_lines = None;
-        self.lsp.show_diagnostics = false;
-        self.terminal.active = false;
-        self.show_status(&format!("导出目录：{} 个文件（Esc 关闭）", self.export_files.len()));
-        self.window.request_redraw();
-    }
 
     fn export_scheme_selected(&mut self) {
         let Some(root) = self.sidebar.root.clone() else {
@@ -3386,85 +3358,7 @@ impl GuiApp {
         self.sidebar.root.clone()
     }
 
-    /// 右侧 Content 面板的行：文件信息 / 大纲 / 项目搜索结果。
-    fn content_lines(&self) -> Vec<String> {
-        match self.content_mode {
-            ContentMode::Info => vec![
-                format!("文件：{}", self.editor.file_name),
-                format!("行数：{}", self.editor.rope.line_count()),
-                format!(
-                    "编码：{}",
-                    crate::fileio::encoding_label(self.editor.encoding)
-                ),
-                self.lsp_short_status(),
-                "◇ 大纲 · ⌕ 项目搜索".to_string(),
-            ],
-            ContentMode::Outline => {
-                if self.outline_items.is_empty() {
-                    vec![
-                        "（当前文件没有可显示的大纲）".to_string(),
-                        "打开 Python 文件后自动生成".to_string(),
-                    ]
-                } else {
-                    self.outline_items
-                        .iter()
-                        .take(40)
-                        .map(|item| {
-                            let kind = match item.kind {
-                                mynova_core::OutlineKind::Function => "def",
-                                mynova_core::OutlineKind::Class => "class",
-                            };
-                            format!("{kind} {}  :{}", item.name, item.line + 1)
-                        })
-                        .collect()
-                }
-            }
-            ContentMode::Search => {
-                if self.sidebar.search_hits.is_empty() {
-                    vec![
-                        "（没有项目搜索结果）".to_string(),
-                        "Ctrl+Shift+F 打开项目搜索".to_string(),
-                    ]
-                } else {
-                    let mut lines = Vec::new();
-                    for hit in self.sidebar.search_hits.iter().take(40) {
-                        let file = hit
-                            .path
-                            .file_name()
-                            .map(|name| name.to_string_lossy().to_string())
-                            .unwrap_or_default();
-                        lines.push(format!("{file}:{}  {}", hit.line, hit.text.trim()));
-                        if let Some(before) = &hit.before {
-                            lines.push(format!("  ↑ {before}"));
-                        }
-                        if let Some(after) = &hit.after {
-                            lines.push(format!("  ↓ {after}"));
-                        }
-                    }
-                    lines
-                }
-            }
-        }
-    }
 
-    /// 右侧 Content 面板的行点击：大纲跳转，搜索结果打开命中文件。
-    fn activate_content_row(&mut self, index: usize) {
-        match self.content_mode {
-            ContentMode::Outline => {
-                if index < self.outline_items.len() {
-                    self.outline_selected = index;
-                    self.jump_outline();
-                }
-            }
-            ContentMode::Search => {
-                if index < self.sidebar.search_hits.len() {
-                    self.open_search_hit(index);
-                }
-            }
-            ContentMode::Info => {}
-        }
-        self.window.request_redraw();
-    }
 
     pub fn open_folder(&mut self, path: PathBuf) {
         self.refresh_git_at(&path);
@@ -7181,141 +7075,7 @@ impl GuiApp {
             None
         };
 
-        let modal_view = if self.git_commit_modal {
-            Some(ModalView {
-                title: "Git 提交".to_string(),
-                message: format!("提交信息：{}_", self.git_commit_message),
-                buttons: vec!["提交".to_string(), "取消".to_string()],
-                selected: 0,
-                bg: self.theme.gutter_bg,
-                fg: self.theme.fg,
-                selected_bg: self.theme.selection,
-            })
-        } else if self.settings_modal {
-            Some(ModalView {
-                title: "设置".to_string(),
-                message: format!(
-                    "主题：{}     保存时格式化：{}     ↑/↓ 选择   Enter 切换   Esc 关闭",
-                    if self.is_dark() { "深色" } else { "浅色" },
-                    if self.format_on_save { "开" } else { "关" }
-                ),
-                buttons: vec![
-                    "切换主题".to_string(),
-                    "格式化保存".to_string(),
-                    "关闭".to_string(),
-                ],
-                selected: self.settings_selected.min(2),
-                bg: self.theme.gutter_bg,
-                fg: self.theme.fg,
-                selected_bg: self.theme.selection,
-            })
-        } else if self.clear_backup_confirm {
-            Some(ModalView {
-                title: "清空崩溃备份".to_string(),
-                message: "删除所有自动备份文件？此操作不可撤销。".to_string(),
-                buttons: vec!["清空".to_string(), "取消".to_string()],
-                selected: 0,
-                bg: self.theme.gutter_bg,
-                fg: self.theme.fg,
-                selected_bg: self.theme.selection,
-            })
-        } else if let Some(entries) = &self.restore_prompt {
-            Some(ModalView {
-                title: format!("发现 {} 个未保存备份", entries.len()),
-                message: format!(
-                    "最近：{}（{}）",
-                    entries[0].name,
-                    entries[0]
-                        .original
-                        .as_ref()
-                        .map(|path| path.display().to_string())
-                        .unwrap_or_else(|| "无路径".to_string())
-                ),
-                buttons: vec!["恢复最近".to_string(), "忽略".to_string()],
-                selected: 0,
-                bg: self.theme.gutter_bg,
-                fg: self.theme.fg,
-                selected_bg: self.theme.selection,
-            })
-        } else if self.shortcuts_modal {
-            Some(ModalView {
-                title: "键盘快捷键".to_string(),
-                message: "F9 断点 · Ctrl+S 保存 · Ctrl+F 查找 · Ctrl+Shift+F 项目搜索 · Ctrl+Shift+P 命令面板 · Alt+点击 多光标 · Tab snippet 跳转".to_string(),
-                buttons: vec!["确定".to_string()],
-                selected: 0,
-                bg: self.theme.gutter_bg,
-                fg: self.theme.fg,
-                selected_bg: self.theme.selection,
-            })
-        } else if self.about_modal {
-            Some(ModalView {
-                title: "关于 MyNova".to_string(),
-                message: "MyNova 0.6.0 · Rust 单文件编辑器原型".to_string(),
-                buttons: vec!["确定".to_string()],
-                selected: 0,
-                bg: self.theme.gutter_bg,
-                fg: self.theme.fg,
-                selected_bg: self.theme.selection,
-            })
-        } else if self.delete_target.is_some() {
-            Some(ModalView {
-                title: "确认删除".to_string(),
-                message: self
-                    .delete_target
-                    .as_ref()
-                    .map(|path| format!("确定删除 {} ？", path.display()))
-                    .unwrap_or_default(),
-                buttons: vec!["删除".to_string(), "取消".to_string()],
-                selected: 0,
-                bg: self.theme.gutter_bg,
-                fg: self.theme.fg,
-                selected_bg: self.theme.selection,
-            })
-        } else if self.conflict_modal {
-            Some(ModalView {
-                title: "文件已被外部修改".to_string(),
-                message: "覆盖会丢弃磁盘内容，重载会丢弃本地修改。".to_string(),
-                buttons: vec!["覆盖".to_string(), "重载".to_string(), "取消".to_string()],
-                selected: self.conflict_selected,
-                bg: self.theme.gutter_bg,
-                fg: self.theme.fg,
-                selected_bg: self.theme.selection,
-            })
-        } else if self.close_confirm {
-            Some(ModalView {
-                title: "退出 MyNova".to_string(),
-                message: format!(
-                    "有 {} 个文件未保存，如何处理？",
-                    self.modified_tab_count()
-                ),
-                buttons: vec![
-                    "保存并退出".to_string(),
-                    "不保存".to_string(),
-                    "取消".to_string(),
-                ],
-                selected: self.close_selected,
-                bg: self.theme.gutter_bg,
-                fg: self.theme.fg,
-                selected_bg: self.theme.selection,
-            })
-        } else if self.replace_confirm {
-            Some(ModalView {
-                title: "全部替换".to_string(),
-                message: format!(
-                    "确认将 {} 处 \"{}\" 替换为 \"{}\" ？",
-                    self.editor.find_results.len(),
-                    self.editor.find_query,
-                    self.replace_query
-                ),
-                buttons: vec!["确认".to_string(), "取消".to_string()],
-                selected: self.confirm_selected,
-                bg: self.theme.gutter_bg,
-                fg: self.theme.fg,
-                selected_bg: self.theme.selection,
-            })
-        } else {
-            None
-        };
+        let modal_view = self.modal_view();
 
         let completion_view = if let Some(palette) = &self.palette {
             let mut items: Vec<String> = palette_commands(&palette.query)
@@ -8794,3 +8554,7 @@ include!("gui_terminal.rs");
 include!("gui_debug.rs");
 // 项目搜索/侧栏搜索相关方法拆到独立文件（include! 保持同一模块作用域）。
 include!("gui_search.rs");
+// Content 面板相关方法拆到独立文件（include! 保持同一模块作用域）。
+include!("gui_content.rs");
+// 模态框组装拆到独立文件（include! 保持同一模块作用域）。
+include!("gui_modals.rs");

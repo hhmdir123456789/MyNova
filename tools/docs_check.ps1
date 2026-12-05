@@ -9,7 +9,8 @@
 
 param(
     [switch]$Write,
-    [switch]$SkipTests
+    [switch]$SkipTests,
+    [switch]$FailOnChange
 )
 
 $ErrorActionPreference = 'Stop'
@@ -100,4 +101,8 @@ if ($changes.Count -eq 0) {
     Write-Host "== 已写入 $($changes.Count) 处 == 请 git diff 检查"
 } else {
     Write-Host "== dry-run：$($changes.Count) 处待改（加 -Write 写入） =="
+    if ($FailOnChange) {
+        Write-Host '== -FailOnChange：计数不一致，退出 1 =='
+        exit 1
+    }
 }

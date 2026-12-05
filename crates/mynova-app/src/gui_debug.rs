@@ -249,11 +249,17 @@ impl GuiApp {
 
     /// 附加到已有进程：`MYNOVA_DAP_ATTACH=<pid>` 或 `<host:port>`。
     fn start_debug_attach(&mut self) {
-        let Some(target) = std::env::var("MYNOVA_DAP_ATTACH")
+        let listen_target = std::env::var("MYNOVA_DAP_LISTEN")
             .ok()
-            .filter(|value| !value.trim().is_empty())
-        else {
-            self.show_status("设置 MYNOVA_DAP_ATTACH=<pid 或 host:port> 后再附加");
+            .filter(|value| !value.trim().is_empty());
+        let Some(target) = listen_target.clone().or_else(|| {
+            std::env::var("MYNOVA_DAP_ATTACH")
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+        }) else {
+            self.show_status(
+                "设置 MYNOVA_DAP_LISTEN=host:port（等目标连过来）或 MYNOVA_DAP_ATTACH=<pid 或 host:port> 后再附加",
+            );
             return;
         };
         self.stop_debug(false);
@@ -318,7 +324,12 @@ impl GuiApp {
             let pending_breakpoints = self.editor.file_path.clone().map(|path| {
                 self.breakpoint_arguments(&path)
             });
-            let attach_args = if let Ok(process_id) = target.trim().parse::<i64>() {
+            let attach_args = if let Some(listen) = &listen_target {
+                let mut parts = listen.splitn(2, ':');
+                let host = parts.next().unwrap_or("127.0.0.1").to_string();
+                let port = parts.next().and_then(|value| value.parse::<u16>().ok());
+                serde_json::json!({ "listen": { "host": host, "port": port } })
+            } else if let Ok(process_id) = target.trim().parse::<i64>() {
                 serde_json::json!({ "processId": process_id })
             } else {
                 let mut parts = target.splitn(2, ':');
@@ -328,12 +339,10 @@ impl GuiApp {
                     "connect": { "host": host, "port": port },
                 })
             };
-            if let Err(err) = client.request(
-                "attach",
-                attach_args,
-                std::time::Duration::from_secs(20),
-            ) {
-                last_error = format!("{label}: attach 失败: {err}");
+            // attach 的 response 可能延后到 configurationDone 之后（debugpy 实测），
+            // 同步等待会死锁；先发出去，靠后续事件/请求判断。
+            if let Err(err) = client.send_request("attach", attach_args) {
+                last_error = format!("{label}: attach 发送失败: {err}");
                 continue;
             }
             if let Some(breakpoints) = pending_breakpoints {

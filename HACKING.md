@@ -1130,3 +1130,25 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **245 passed / 22 套件 / 0 warning**；E2E 默认 43 条
 （+opt-in 2 条，共 45 条）。
+
+### 3.54 真实 debugpy attach 打通 + 继续拆 gui.rs + CI 文档门禁（2026-12-06）
+
+- **attach 语义（终于解开）**：读 `debugpy/adapter/clients.py` 后确认：
+  - `attach` 的 `connect: {host, port}` 只做校验，adapter 内部仍 `servers.serve()` 并等
+    目标连回来；真正“等目标连过来”的模式是 **`listen: {host, port}`**（adapter 监听，
+    目标用 `debugpy --connect host:port` 连它）。
+  - `attach` 的 response 会延后到 `configurationDone` 之后，**不能同步等**（否则死锁）。
+  实现：`MYNOVA_DAP_LISTEN=host:port` → 发 `{"listen":{...}}`；attach 改用
+  `send_request` 后紧接 setBreakpoints/configurationDone。手工验证：
+  `MYNOVA_DAP_LISTEN=127.0.0.1:5679` + 目标 `python -m debugpy --connect 127.0.0.1:5679
+  fixture.py` → `active=true`、暂停 `listen_demo.py:1`。
+- **自动化暂缺**：opt-in E2E 尝试用后台 PowerShell 延时启动目标，出现连接过早被拒/
+  重试挂起；已把该用例和 helper 撤掉（fixture `attach_demo.py` 留给手工）。
+  要做稳定自动化，需要 harness 支持“attach 监听就绪后再启动目标”的编排。
+- **gui.rs 继续拆**：`gui_content.rs`（content_lines/activate_content_row/show_exports_panel）
+  与 `gui_modals.rs`（整段模态框链 → `fn modal_view`）；gui.rs 从 ~342KB 降到 ~332KB。
+- **CI 文档门禁**：`ci.yml` 的 e2e job 增加 `docs_check.ps1 -SkipTests -FailOnChange`
+  步骤；计数漂移会让 CI 直接失败。docs_check 增加 `-FailOnChange`。
+
+计数：`cargo test --workspace` **245 passed / 22 套件 / 0 warning**；E2E 默认 43 条
+（+opt-in 2 条，共 45 条）。

@@ -42,6 +42,9 @@ jobs:
       - name: 构建 E2E（独立 workspace）
         working-directory: tools/e2e
         run: cargo build
+      - name: 文档计数一致性
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File tools/docs_check.ps1 -SkipTests -FailOnChange
       - name: 运行全量 E2E
         shell: pwsh
         run: |
