@@ -1232,3 +1232,17 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **251 passed / 22 套件 / 0 warning**；E2E 默认 49 条
 （+opt-in 4 条，共 53 条）。
+
+### 3.60 Notebook cell UI：只读列表 + 单 cell 执行（2026-12-06）
+
+- 解析后的 cells 存 `notebook_cell_list`，面板改为 `单元 i/N：↑/↓ 选择，Enter 运行`
+  + 每个 cell 一行（`>` 选中、kind、首行预览）+ 输出区。
+- `↑/↓` 移动 `notebook_selected`，`Enter` 调 `run_notebook_cell`：按需启动**持久内核**
+  （`MYNOVA_PYTHON` / `MYNOVA_NOTEBOOK_KERNEL`），只执行当前代码 cell，输出追加到
+  `notebook_outputs` 并刷新面板；Esc 关闭面板。
+- `STATE.notebook.selected` 暴露选择下标。E2E `notebookcells`：打开 cells.py → ↓↓ → Enter，
+  断言选中第 3 个 cell、面板 `单元 3/3`、状态 `单元 3 执行完成`。
+- 仍未做：cell 编辑/增删、保存回写、MCP cell API、富输出。
+
+计数：`cargo test --workspace` **251 passed / 22 套件 / 0 warning**；E2E 默认 50 条
+（+opt-in 4 条，共 54 条）。

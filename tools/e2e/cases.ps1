@@ -1,4 +1,4 @@
-﻿# MyNova 窗口 E2E 冒烟用例（53 类，含 4 条 opt-in：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（54 类，含 4 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
 # scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline / treeops / contentpanel / contentclick / tabclose / tabdrag / about / runs / debugcond / debugattach / sidebarmenu / debugthreads / debugcondclear / runsdelete / shortcuts / runsdetail / runsexport / schemeexport；opt-in：debug-real / ssh）。
 #
@@ -739,6 +739,20 @@ function Assert-SshReadCase {
         }
     }
     throw "没有读取远程文件（最后 status=$($states[-1].status)）"
+}
+
+# Notebook cell UI：↓ 选择第 3 个 cell，Enter 单 cell 执行。
+function Assert-NotebookCellCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $notebook = $states[$i].notebook
+        $lines = @($states[$i].panel.lines) -join "`n"
+        if ([int]$notebook.selected -eq 2 -and $lines -match '单元 3/3' -and "$($states[$i].status)" -match '单元 3 执行完成') {
+            return "Notebook cell UI：选中第 3 个 cell 并执行（STATE #$i）"
+        }
+    }
+    throw "没有看到 cell 选择/执行（最后 selected=$($states[-1].notebook.selected) status=$($states[-1].status)）"
 }
 
 # Notebook sidecar：输出写到 .mynova/notebook/<stem>/outputs.json。
@@ -1840,6 +1854,19 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-NotebookSidecarCase $ctx }
         Expect = 'Notebook：sidecar outputs.json 含 42/hello notebook'
+    },
+    @{
+        # cell UI：↑/↓ 选择 + Enter 单 cell 执行。
+        Name        = 'notebookcells'
+        Fixture     = 'debug_demo.py'
+        Env         = @{ MYNOVA_NOTEBOOK = (Join-Path $FixtureDir 'cells.py') }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,notebook,SPACE,open,ENTER'; PostMs = 3000 },
+            @{ Keys = 'DOWN,DOWN,ENTER'; PostMs = 2000; Png = 'notebookcells.png' }
+        )
+        Check  = { param($ctx) Assert-NotebookCellCase $ctx }
+        Expect = 'Notebook cell UI：选中第 3 cell 并执行'
     },
     @{
         # SSH 垂直切片（opt-in，需要 asyncssh 起本地 fixture 服务端）：

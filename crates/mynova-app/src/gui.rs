@@ -272,6 +272,12 @@ pub struct GuiApp {
     pub notebook_source: Option<String>,
     /// 最近一次打开的 Notebook 源文件路径（用于输出 sidecar）。
     pub notebook_doc: Option<std::path::PathBuf>,
+    /// 解析后的 cell 列表（cell UI 用）。
+    pub notebook_cell_list: Option<Vec<mynova_notebook::Cell>>,
+    /// 当前选中的 cell 下标。
+    pub notebook_selected: usize,
+    /// 单 cell 执行用的持久内核。
+    pub notebook_kernel: Option<mynova_notebook::Kernel>,
     /// SSH 面板内容（`None` 表示没跑过）。
     pub remote_lines: Option<Vec<String>>,
     pub remote_target: String,
@@ -436,6 +442,9 @@ impl GuiApp {
             notebook_outputs: Vec::new(),
             notebook_source: None,
             notebook_doc: None,
+            notebook_cell_list: None,
+            notebook_selected: 0,
+            notebook_kernel: None,
             remote_lines: None,
             remote_target: String::new(),
             remote_connected: false,
@@ -3307,6 +3316,111 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn parse_notebook_cells(&self, source: &str) -> Option<Vec<mynova_notebook::Cell>> {
+        if source.trim_start().starts_with('{') {
+            mynova_notebook::Notebook::parse(source)
+                .ok()
+                .map(|notebook| notebook.cells)
+        } else {
+            Some(mynova_notebook::parse_percent(source))
+        }
+    }
+
+    fn refresh_notebook_panel(&mut self) {
+        let Some(cells) = self.notebook_cell_list.clone() else {
+            return;
+        };
+        let mut lines = vec![format!(
+            "单元 {}/{}：↑/↓ 选择，Enter 运行",
+            (self.notebook_selected + 1).min(cells.len().max(1)),
+            cells.len()
+        )];
+        for (index, cell) in cells.iter().enumerate() {
+            let marker = if index == self.notebook_selected { ">" } else { " " };
+            let kind = match cell.kind {
+                mynova_notebook::CellKind::Code => "code",
+                mynova_notebook::CellKind::Markdown => "markdown",
+                mynova_notebook::CellKind::Raw => "raw",
+            };
+            let first = cell
+                .source
+                .lines()
+                .find(|line| !line.trim().is_empty())
+                .unwrap_or("")
+                .trim();
+            lines.push(format!("{marker} {} [{kind}] {first}", index + 1));
+        }
+        if !self.notebook_outputs.is_empty() {
+            lines.push("输出：".to_string());
+            for output in &self.notebook_outputs {
+                lines.push(format!("  {output}"));
+            }
+        }
+        self.notebook_lines = Some(lines);
+    }
+
+    fn ensure_notebook_kernel(&mut self) -> bool {
+        if self.notebook_kernel.is_some() {
+            return true;
+        }
+        let python = std::env::var("MYNOVA_PYTHON").unwrap_or_else(|_| "python".to_string());
+        let script = std::env::var("MYNOVA_NOTEBOOK_KERNEL")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| std::path::PathBuf::from("tools/notebook_kernel.py"));
+        match mynova_notebook::Kernel::start(&python, &script) {
+            Ok(kernel) => {
+                self.notebook_kernel = Some(kernel);
+                true
+            }
+            Err(err) => {
+                self.show_status(&format!("Notebook 内核启动失败：{err:#}"));
+                false
+            }
+        }
+    }
+
+    fn run_notebook_cell(&mut self) {
+        let Some(cells) = self.notebook_cell_list.clone() else {
+            self.show_status("先打开一个 Notebook");
+            return;
+        };
+        let Some(cell) = cells.get(self.notebook_selected) else {
+            return;
+        };
+        if cell.kind != mynova_notebook::CellKind::Code {
+            self.show_status("当前选中的不是代码单元");
+            return;
+        }
+        if !self.ensure_notebook_kernel() {
+            return;
+        }
+        let source = cell.source.clone();
+        let index = self.notebook_selected + 1;
+        let result = match self.notebook_kernel.as_mut() {
+            Some(kernel) => kernel.execute(&source),
+            None => return,
+        };
+        match result {
+            Ok(output) => {
+                if !output.stdout.trim().is_empty() {
+                    self.notebook_outputs.push(output.stdout.trim().to_string());
+                }
+                if let Some(value) = output.result {
+                    self.notebook_outputs.push(value);
+                }
+                if let Some(error) = output.error {
+                    self.notebook_outputs
+                        .push(format!("error: {}", error.lines().last().unwrap_or(&error)));
+                }
+                self.show_status(&format!("Notebook：单元 {index} 执行完成"));
+            }
+            Err(err) => self.show_status(&format!("Notebook 单元执行失败：{err:#}")),
+        }
+        self.refresh_notebook_panel();
+        self.panel.visible = true;
+        self.window.request_redraw();
+    }
+
     fn run_notebook_open(&mut self) {
         let env_notebook = std::env::var("MYNOVA_NOTEBOOK")
             .ok()
@@ -3398,7 +3512,9 @@ impl GuiApp {
             Ok(()) => {
                 self.notebook_cells = cells;
                 self.notebook_outputs = outputs;
-                self.notebook_lines = Some(lines);
+                self.notebook_cell_list = self.parse_notebook_cells(source);
+                self.notebook_selected = 0;
+                self.refresh_notebook_panel();
                 let sidecar_enabled = std::env::var("MYNOVA_NOTEBOOK_SIDECAR")
                     .map(|value| value != "0")
                     .unwrap_or(true);
@@ -4441,6 +4557,40 @@ impl GuiApp {
                 }
                 Key::Named(NamedKey::Escape) => {
                     self.show_conflicts = false;
+                    self.panel.visible = false;
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => {}
+            }
+        }
+
+        if self.panel.visible && self.notebook_cell_list.is_some() && self.palette.is_none() {
+            match &key_event.logical_key {
+                Key::Named(NamedKey::ArrowUp) => {
+                    self.notebook_selected = self.notebook_selected.saturating_sub(1);
+                    self.refresh_notebook_panel();
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::ArrowDown) => {
+                    let count = self
+                        .notebook_cell_list
+                        .as_ref()
+                        .map(|cells| cells.len())
+                        .unwrap_or(0);
+                    if self.notebook_selected + 1 < count {
+                        self.notebook_selected += 1;
+                    }
+                    self.refresh_notebook_panel();
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    self.run_notebook_cell();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
                     self.panel.visible = false;
                     self.window.request_redraw();
                     return true;
@@ -6983,6 +7133,7 @@ impl GuiApp {
                             .to_string_lossy()
                             .to_string()
                     }),
+                    "selected": self.notebook_selected,
                 },
                 "remote": {
                     "target": self.remote_target,
