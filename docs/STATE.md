@@ -107,7 +107,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   + debug（断点+条件断点+线程切换）+ wasm + notebook + ime + projectsearch + schemes + hunks + merge + longline + treeops + contentpanel + contentclick + tabclose + tabdrag + about + runs + debugattach + sidebarmenu + debugthreads + debugcondclear + runsdelete + shortcuts + runsdetail + runsexport + schemeexport + debugattachtcp + debugwatch + notebookopen；截图与 `*.app.log` 在 `docs/e2e/`。
 - 崩溃恢复 E2E：`recovery.ps1` **3/3 PASS（2026-12-05 07:41，退出码 0）**——
   自动备份（`.bak` 68 B + meta 1 个）/ 恢复副本（标题带 `*`）/ 清空备份（4→0）。
-- 测试：**246 passed**（22 套件；LSP 7 + 终端 15 条随迁移归到对应 crate，
+- 测试：**249 passed**（22 套件；LSP 7 + 终端 15 条随迁移归到对应 crate，
   +2 项目搜索缓存），0 failed，0 warning；`tools/e2e-core` 13、`tools/e2e` CLI 3。
 
 ## 下一步（按顺序，别扩展）
