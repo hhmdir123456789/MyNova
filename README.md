@@ -32,7 +32,7 @@
 | LSP 定义跳转（F12） | ✅ | `docs/editor-lsp-definition.png` |
 | LSP 补全弹层（Ctrl+Space，↑↓ 选择、Enter/Tab 插入） | ✅ | `docs/editor-completion.png` |
 | **WASM 沙箱**（命令面板「WASM 沙箱」：Wasmtime 29 + 燃料上限 + 无 WASI，只暴露 mynova.log） | ✅ | `docs/e2e/wasm.png` |
-| **Notebook**（命令面板「Notebook 演示 / Notebook：打开」：解析 nbformat 4、持久 Python 内核；可打开真实 `.ipynb` 并执行，或「编辑原始 JSON」当文本编辑；`MYNOVA_NOTEBOOK` 指定或文件对话框） | ✅ | `docs/e2e/notebook.png`、`docs/e2e/notebookopen.png` |
+| **Notebook**（命令面板「Notebook 演示 / Notebook：打开」：解析 nbformat 4、持久 Python 内核；可打开真实 `.ipynb` 或 py:percent `.py` 执行，或「编辑原始 JSON」当文本编辑；`MYNOVA_NOTEBOOK` 指定或文件对话框） | ✅ | `docs/e2e/notebook.png`、`docs/e2e/notebookopen.png`、`docs/e2e/notebookpercent.png` |
 | **SSH 远程**（命令面板「SSH 演示 / SSH：读取远程文件」：复用系统 OpenSSH 执行命令、把远程文件 cat 成本地副本编辑） | ✅ | `docs/e2e/ssh.png`、`docs/e2e/sshread.png` |
 | **DAP 调试**（F9 断点/断点列表、条件断点/清除、线程列表切换、调用栈/变量、Watch/Evaluate、异常过滤器、重启、`attach`（`MYNOVA_DAP_LISTEN` + 目标 `debugpy --connect`）+ `MYNOVA_DAP_TCP` TCP transport、`debug start/continue/step/stop`、底部调试面板） | ✅ launch 路径真实 debugpy；attach 仅 mock | `docs/e2e/debug-real.png`（debugpy 1.8.22）；mock 适配器 `tools/mock_dap.py` 用于默认套件 |
 | **PTY 终端**（F6 聚焦/退出；持久 shell，`cd`/环境变量跨命令保留） | ✅ | `docs/editor-pty.png` |

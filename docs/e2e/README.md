@@ -52,6 +52,7 @@
 | `debugattachtcp` | `MYNOVA_DAP_TCP` 连 `tools/mock_dap_tcp.py` → F9 → `debug attach` | 暂停 `tcp.py:1`；`debugattach-tcp.png` |
 | `debugwatch` | F9 → `debug start` → `debug evaluate` 输入 `x` | `STATE.debug.eval_result="x = 42"` + 面板 `●` 断点；`debugwatch.png` |
 | `notebookopen` | `MYNOVA_NOTEBOOK=fixtures/demo.ipynb` → 命令面板 `notebook open` | 3 单元、输出 42/hello notebook；`notebookopen.png` |
+| `notebookpercent` | `MYNOVA_NOTEBOOK=fixtures/cells.py`（py:percent）→ `notebook open` | 3 单元、输出 42/hello notebook；`notebookpercent.png` |
 | `encoding` | 打开 GBK fixture → 命令面板 `encoding utf8` | `STATE.encoding="UTF-8"`、状态栏「已按 UTF-8 重新打开」；`encoding.png` |
 | `sshread`（opt-in） | `MYNOVA_SSH_TARGET/KEY/REMOTE` + fixture server → `ssh read` | 标签打开 `remote_demo.py`；`sshread.png` |
 | `debugattachreal`（opt-in） | `MYNOVA_DAP_LISTEN=127.0.0.1:5679` + `tools/attach_wait.py` → F9 + `debug attach` | 暂停 `attach_demo.py:1`；`debugattach-real.png` |
@@ -70,7 +71,7 @@
 每次运行的逐用例结果在 [`RESULTS.md`](RESULTS.md)：由 `tools/e2e/summarize.ps1` 从日志生成，
 **不要手写**（以前每跑一轮重写字节数/ink，纯 churn）。
 
-当前结果：**45/45 PASS**（2026-12-06 02:20，一次通过、0 重试；此前六轮同样 0 重试）。
+当前结果：**46/46 PASS**（2026-12-06 02:51，一次通过、0 重试；此前七轮同样 0 重试）。
 
 截图策略：每轮都会重新生成 `docs/e2e/*.png`；**只有功能行为变化时才提交截图**，
 纯像素差异不提交（减少 30+ 张/提交的二进制噪音）。
@@ -367,7 +368,7 @@ cargo build --manifest-path tools\e2e\Cargo.toml
 
 # 快档：只跑 Fast 标记的 10 条语义用例（约 2 分钟，日常用）
 #   pwsh -File tools\e2e\cases.ps1 -Fast
-# 默认全量 45 条（本地里程碑 / CI；opt-in 的 debug-real / ssh 仍跳过）
+# 默认全量 46 条（本地里程碑 / CI；opt-in 的 debug-real / ssh 仍跳过）
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1
 
 # 只跑某几条 / 临时换文件
@@ -378,7 +379,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -File to
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -NoLock
 ```
 
-脚本输出 `docs/e2e/{startup,menu,settings,find,terminal,panel,folding,git,gitdiff,settingskeys-*,altclick*,foldclick*,altdrag*,scissor*,debug*,wasm,notebook,ime,projectsearch,schemes,hunks,merge,longline,treeops,contentpanel,contentclick,tabclose,tabdrag,about,runs,debugcond,debugattach,sidebarmenu,debugthreads,debugcondclear,runsdelete,shortcuts,runsdetail,runsexport,schemeexport,debugattachtcp,debugwatch,notebookopen,debugattachreal,encoding,sshread,ssh}.png`
+脚本输出 `docs/e2e/{startup,menu,settings,find,terminal,panel,folding,git,gitdiff,settingskeys-*,altclick*,foldclick*,altdrag*,scissor*,debug*,wasm,notebook,ime,projectsearch,schemes,hunks,merge,longline,treeops,contentpanel,contentclick,tabclose,tabdrag,about,runs,debugcond,debugattach,sidebarmenu,debugthreads,debugcondclear,runsdelete,shortcuts,runsdetail,runsexport,schemeexport,debugattachtcp,debugwatch,notebookopen,notebookpercent,debugattachreal,encoding,sshread,ssh}.png`
 和 `multicursor-{typed,}.png`，以及同名 `.log`（e2e 的 `center_nonwhite` 与退出码）
 和 `<case>.app.log`（应用 stderr，含 `STATE` 行）。退出码：0 = 全部 PASS，
 1 = 有用例失败，2 = 没拿到桌面锁（未启动 GUI）。

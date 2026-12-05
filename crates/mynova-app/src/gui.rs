@@ -3283,7 +3283,14 @@ impl GuiApp {
         let mut outputs: Vec<String> = Vec::new();
         let mut cells = 0usize;
         let result = (|| -> anyhow::Result<()> {
-            let notebook = mynova_notebook::Notebook::parse(source)?;
+            let notebook = if source.trim_start().starts_with('{') {
+                mynova_notebook::Notebook::parse(source)?
+            } else {
+                // 文本 cell 源（py:percent）：`# %%` 切分，不强制 JSON。
+                mynova_notebook::Notebook {
+                    cells: mynova_notebook::parse_percent(source),
+                }
+            };
             cells = notebook.cells.len();
             let python = std::env::var("MYNOVA_PYTHON").unwrap_or_else(|_| "python".to_string());
             let script = std::env::var("MYNOVA_NOTEBOOK_KERNEL")

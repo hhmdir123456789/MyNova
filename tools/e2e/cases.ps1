@@ -1,4 +1,4 @@
-﻿# MyNova 窗口 E2E 冒烟用例（49 类，含 4 条 opt-in：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（50 类，含 4 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
 # scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline / treeops / contentpanel / contentclick / tabclose / tabdrag / about / runs / debugcond / debugattach / sidebarmenu / debugthreads / debugcondclear / runsdelete / shortcuts / runsdetail / runsexport / schemeexport；opt-in：debug-real / ssh）。
 #
@@ -1725,6 +1725,18 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-NotebookCase $ctx }
         Expect = 'Notebook：打开 fixture demo.ipynb，3 单元输出 42/hello notebook'
+    },
+    @{
+        # 文本 cell 源（py:percent）：MYNOVA_NOTEBOOK 指向 cells.py。
+        Name        = 'notebookpercent'
+        Fixture     = 'debug_demo.py'
+        Env         = @{ MYNOVA_NOTEBOOK = (Join-Path $FixtureDir 'cells.py') }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,notebook,SPACE,open,ENTER'; PostMs = 3000; Png = 'notebookpercent.png' }
+        )
+        Check  = { param($ctx) Assert-NotebookCase $ctx }
+        Expect = 'Notebook：py:percent cells.py，3 单元输出 42/hello notebook'
     },
     @{
         # SSH 垂直切片（opt-in，需要 asyncssh 起本地 fixture 服务端）：

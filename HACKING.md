@@ -1187,3 +1187,18 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **245 passed / 22 套件 / 0 warning**；E2E 默认 45 条
 （+opt-in 4 条，共 49 条）。
+
+### 3.57 Notebook 文本优先：py:percent 源格式（2026-12-06）
+
+- **`mynova-notebook::cells`**：`parse_percent` / `serialize_percent`——`# %%` 切 cell，
+  `# %% [markdown]` 标 markdown，第一个标记前的内容算 code cell，空 cell 丢弃；3 条单测
+  （含 roundtrip）。
+- **统一打开**：`Notebook：打开` 现在看内容自动分流——以 `{` 开头走 `.ipynb` 解析，否则按
+  py:percent 文本解析；两者都执行 code cell 并进 `notebook_outputs`。
+- **E2E**：fixture `cells.py`（3 cell：code / markdown / code），`notebookpercent` 断言
+  3 单元、输出 42 + hello notebook，与 ipynb 用例共用同一断言。
+- **未做**（按“文本优先”路线）：`.py` 另存/序列化回写、sidecar 输出、cell UI、
+  MCP `list_cells/edit_cell/run_cell`。
+
+计数：`cargo test --workspace` **249 passed / 22 套件 / 0 warning**；E2E 默认 46 条
+（+opt-in 4 条，共 50 条）。
