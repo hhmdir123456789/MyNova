@@ -1392,6 +1392,7 @@ impl GuiApp {
             "新建方案" => self.create_scheme(),
             "运行记录" => self.toggle_runs(),
             "删除运行记录" => self.remove_run_selected(),
+            "导出运行记录" => self.export_run_selected(),
             "三路合并" => self.three_way_merge(),
             "冲突块" => self.open_conflicts(),
             "大纲" => self.open_outline(),
@@ -3177,6 +3178,20 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn export_run_selected(&mut self) {
+        let Some(root) = self.sidebar.root.clone() else {
+            return;
+        };
+        let Some(run) = self.runs.get(self.run_selected).cloned() else {
+            return;
+        };
+        match crate::run::export(&root, &run) {
+            Ok(path) => self.show_status(&format!("已导出运行记录：{}", path.display())),
+            Err(err) => self.show_status(&format!("导出运行记录失败：{err}")),
+        }
+        self.window.request_redraw();
+    }
+
     fn commit_condition_input(&mut self) {        let Some((line, input)) = self.condition_input.take() else {
             return;
         };
@@ -4642,7 +4657,7 @@ impl GuiApp {
             }
         }
 
-        if self.panel.visible && self.show_outline {
+        if self.panel.visible && self.show_outline && self.palette.is_none() {
             match &key_event.logical_key {
                 Key::Named(NamedKey::ArrowUp) => {
                     self.outline_selected = self.outline_selected.saturating_sub(1);
@@ -4670,7 +4685,7 @@ impl GuiApp {
             }
         }
 
-        if self.panel.visible && self.show_conflicts {
+        if self.panel.visible && self.show_conflicts && self.palette.is_none() {
             match &key_event.logical_key {
                 Key::Character(ch) if !self.modifiers.control_key() => {
                     let choice = match ch.to_lowercase().as_str() {
@@ -4706,7 +4721,7 @@ impl GuiApp {
             }
         }
 
-        if self.panel.visible && self.show_runs {
+        if self.panel.visible && self.show_runs && self.palette.is_none() {
             match &key_event.logical_key {
                 Key::Named(NamedKey::ArrowUp) => {
                     self.run_selected = self.run_selected.saturating_sub(1);
@@ -4826,7 +4841,7 @@ impl GuiApp {
             }
         }
 
-        if self.panel.visible && self.show_schemes {
+        if self.panel.visible && self.show_schemes && self.palette.is_none() {
             match &key_event.logical_key {
                 Key::Named(NamedKey::ArrowUp) => {
                     self.scheme_selected = self.scheme_selected.saturating_sub(1);
@@ -8416,6 +8431,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "新建方案",
     "运行记录",
     "删除运行记录",
+    "导出运行记录",
     "三路合并",
     "冲突块",
     "大纲",
@@ -8574,6 +8590,7 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("new scheme", "新建方案"),
         ("runs", "运行记录"),
         ("delete run", "删除运行记录"),
+        ("export run", "导出运行记录"),
         ("about", "关于 MyNova"),
         ("shortcuts", "键盘快捷键"),
         ("merge", "三路合并"),
@@ -8636,11 +8653,20 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
 }
 
 /// 去重并按 label 排序（同 label 用 detail 稳定排序），弹层列表更可预测。
+fn completion_kind_weight(kind: u8) -> u8 {
+    match kind {
+        2 | 3 => 0, // 方法/函数
+        4 | 7 | 9 => 1, // 构造/类/关键字
+        5 | 6 => 2, // 字段/变量
+        _ => 3,
+    }
+}
+
 fn normalize_completion_items(mut items: Vec<lsp::CompletionItem>) -> Vec<lsp::CompletionItem> {
     items.sort_by(|a, b| {
-        a.label
-            .to_lowercase()
-            .cmp(&b.label.to_lowercase())
+        completion_kind_weight(a.kind)
+            .cmp(&completion_kind_weight(b.kind))
+            .then_with(|| a.label.to_lowercase().cmp(&b.label.to_lowercase()))
             .then_with(|| a.detail.cmp(&b.detail))
     });
     items.dedup_by(|a, b| a.label == b.label && a.insert_text == b.insert_text);
@@ -8832,13 +8858,19 @@ mod tests {
 
     #[test]
     fn completion_items_are_sorted_and_deduped() {
-        let item = |label: &str, detail: &str| super::lsp::CompletionItem {
+        let item = |label: &str, detail: &str, kind: u8| super::lsp::CompletionItem {
             label: label.to_string(),
             insert_text: label.to_string(),
             detail: detail.to_string(),
             documentation: String::new(),
+            kind,
         };
-        let items = vec![item("b", ""), item("a", "x"), item("a", "x"), item("A", "y")];
+        let items = vec![
+            item("b", "", 6),
+            item("a", "x", 3),
+            item("a", "x", 3),
+            item("A", "y", 3),
+        ];
         let normalized = super::normalize_completion_items(items);
         let labels: Vec<&str> = normalized.iter().map(|item| item.label.as_str()).collect();
         assert_eq!(labels, vec!["a", "A", "b"]);

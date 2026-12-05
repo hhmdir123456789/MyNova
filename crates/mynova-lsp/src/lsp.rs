@@ -35,6 +35,8 @@ pub struct CompletionItem {
     pub detail: String,
     /// LSP `documentation`（字符串或 MarkupContent），可能为空。
     pub documentation: String,
+    /// LSP `kind`（2=方法 3=函数 7=类 5=字段 6=变量 …，0=未知）。
+    pub kind: u8,
 }
 
 pub struct LspClient {
@@ -566,6 +568,7 @@ fn parse_completion(result: &Value) -> Vec<CompletionItem> {
                 .map(|text| text.to_string())
                 .unwrap_or_else(|| label.clone());
             let detail = item["detail"].as_str().unwrap_or("").to_string();
+            let kind = item["kind"].as_u64().unwrap_or(0) as u8;
             let documentation = match &item["documentation"] {
                 Value::String(text) => text.clone(),
                 Value::Object(object) => object["value"].as_str().unwrap_or("").to_string(),
@@ -576,6 +579,7 @@ fn parse_completion(result: &Value) -> Vec<CompletionItem> {
                 insert_text,
                 detail,
                 documentation,
+                kind,
             })
         })
         .collect()
@@ -660,7 +664,7 @@ mod tests {
 
     #[test]
     fn completion_parses_array_and_item_list() {        let array = json!([
-            {"label": "print", "insertText": "print()", "detail": "builtins.print", "documentation": "打印"},
+            {"label": "print", "insertText": "print()", "detail": "builtins.print", "documentation": "打印", "kind": 3},
             {"label": "range"}
         ]);
         let items = parse_completion(&array);
@@ -668,7 +672,9 @@ mod tests {
         assert_eq!(items[0].insert_text, "print()");
         assert_eq!(items[0].detail, "builtins.print");
         assert_eq!(items[0].documentation, "打印");
+        assert_eq!(items[0].kind, 3);
         assert_eq!(items[1].insert_text, "range");
+        assert_eq!(items[1].kind, 0);
         assert!(items[1].detail.is_empty());
 
         let list = json!({"isIncomplete": false, "items": [

@@ -1,6 +1,6 @@
-﻿# MyNova 窗口 E2E 冒烟用例（41 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（42 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
-# scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline / treeops / contentpanel / contentclick / tabclose / tabdrag / about / runs / debugcond / debugattach / sidebarmenu / debugthreads / debugcondclear / runsdelete / shortcuts / runsdetail；opt-in：debug-real / ssh）。
+# scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline / treeops / contentpanel / contentclick / tabclose / tabdrag / about / runs / debugcond / debugattach / sidebarmenu / debugthreads / debugcondclear / runsdelete / shortcuts / runsdetail / runsexport；opt-in：debug-real / ssh）。
 #
 # 依赖（已构建好，脚本不会重新编译主应用）：
 #   target\debug\mynova-app.exe
@@ -599,6 +599,16 @@ function Assert-RunDetailCase {
         }
     }
     throw "没有看到运行详情（最后 lines=$(@($states[-1].panel.lines) -join ' | ')）"
+}
+
+# 导出运行记录：状态栏出现「已导出运行记录」。
+function Assert-RunsExportCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        if ("$($states[$i].status)" -match '已导出运行记录') { return "已导出运行记录（STATE #$i）" }
+    }
+    throw "没有看到导出提示（最后 status=$($states[-1].status)）"
 }
 
 # 运行记录删除：临时副本里删除唯一一条记录，标题应变成「运行记录 (0)」。
@@ -1751,6 +1761,19 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-RunDetailCase $ctx }
         Expect = '运行详情：id/duration/output'
+    },
+    @{
+        # 导出运行记录：临时副本里写 .mynova/exports/run-demo.json。
+        Name        = 'runsexport'
+        FolderCopy  = 'project'
+        Prepare     = { return (Join-Path $FixtureDir 'project\a.py') }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,runs,ENTER'; PostMs = 500 },
+            @{ Keys = 'CTRL+SHIFT+P,export,SPACE,run,ENTER'; PostMs = 700; Png = 'runsexport.png' }
+        )
+        Check  = { param($ctx) Assert-RunsExportCase $ctx }
+        Expect = '状态栏「已导出运行记录」'
     },
     @{
         # 条件断点：命令面板 breakpoint condition → 输入 x → Enter。

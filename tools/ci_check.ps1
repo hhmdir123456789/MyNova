@@ -74,10 +74,21 @@ Check 'ci.yml 的 E2E 日志路径与摘要步骤一致' {
 }
 
 if ($RunBuild) {
-    Check 'cargo build --workspace' {
+    # 本机的 mynova-mcp.exe 被 DSH 的 MCP 服务占用，cargo build --workspace 无法替换它；
+    # 用 cargo check（全 workspace 类型检查）+ 构建 mynova-app 覆盖本地必验部分。
+    Check 'cargo check --workspace' {
         Push-Location $root
         try {
-            cargo build --workspace
+            cargo check --workspace
+            if ($LASTEXITCODE -ne 0) { throw "cargo check 退出码 $LASTEXITCODE" }
+        } finally {
+            Pop-Location
+        }
+    }
+    Check 'cargo build -p mynova-app' {
+        Push-Location $root
+        try {
+            cargo build -p mynova-app
             if ($LASTEXITCODE -ne 0) { throw "cargo build 退出码 $LASTEXITCODE" }
         } finally {
             Pop-Location

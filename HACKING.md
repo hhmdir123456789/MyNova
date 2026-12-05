@@ -979,3 +979,23 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **241 passed / 22 套件 / 0 warning**；E2E 默认 39 条
 （+opt-in 2 条，共 41 条）。
+
+### 3.46 补全按类型排序、运行记录导出、面板按键让位命令面板（2026-12-05）
+
+- **补全类型权重**：`lsp::CompletionItem` 增加 `kind`（LSP kind）；`normalize_completion_items`
+  按「方法/函数(2,3) → 构造/类/关键字(4,7,9) → 字段/变量(5,6) → 其它」排序，再按 label 排序、
+  同 label+insert_text 去重；单测覆盖权重与去重。
+- **运行记录导出**：`run::export` 写 `<root>/.mynova/exports/<id>.json`；命令
+  `导出运行记录`（`export run`）；单测覆盖导出文件内容；E2E `runsexport`（临时副本）断言
+  状态栏「已导出运行记录」。
+- **又一个“面板抢 Enter”**：`runsexport` 第一次失败，原因是运行记录面板的 Enter 分支先于
+  命令面板执行，把 Enter 当成“打开详情”。给 `show_runs/show_outline/show_conflicts/
+  show_schemes` 四个键盘分支都加上 `palette.is_none()` 前置条件（和线程切换那次的修法一致）。
+- **真实 attach 仍阻塞**：本地 DAP 探针（手写 Content-Length 帧）卡在阻塞读，未得出结论；
+  结合上次「attach 后只收到 terminated」，暂不进用例，保持 HACKING 3.45 的结论。
+- **CI 预检实跑**：`tools/ci_check.ps1 -RunBuild -RunTests` → 7/7 PASS。注意本机
+  `mynova-mcp.exe` 被 DSH 的 MCP 服务占用，`cargo build --workspace` 无法替换它，
+  所以本地 RunBuild 用 `cargo check --workspace` + `cargo build -p mynova-app`；CI 机器上没有这个占用。
+
+计数：`cargo test --workspace` **241 passed / 22 套件 / 0 warning**；E2E 默认 40 条
+（+opt-in 2 条，共 42 条）。

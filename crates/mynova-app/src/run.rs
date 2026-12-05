@@ -112,6 +112,15 @@ pub fn remove(root: &Path, id: &str) -> std::io::Result<bool> {
     Ok(true)
 }
 
+/// 把一条运行记录导出到 `<root>/.mynova/exports/<id>.json`。
+pub fn export(root: &Path, record: &RunRecord) -> std::io::Result<PathBuf> {
+    let exports = root.join(".mynova").join("exports");
+    std::fs::create_dir_all(&exports)?;
+    let path = exports.join(format!("{}.json", safe_id(&record.id)));
+    std::fs::write(&path, record.to_json())?;
+    Ok(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,6 +142,11 @@ mod tests {
         assert!(remove(&root, "run-1").unwrap());
         assert!(load_all(&root).is_empty());
         assert!(!remove(&root, "run-1").unwrap());
+        let mut record = RunRecord::new("run-2", "scheme-2");
+        record.output = "ok".to_string();
+        let exported = export(&root, &record).unwrap();
+        assert!(exported.exists());
+        assert!(std::fs::read_to_string(&exported).unwrap().contains("\"run-2\""));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

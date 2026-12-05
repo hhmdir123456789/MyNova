@@ -220,7 +220,7 @@ crates/
   （去掉 Markdown 标记）；按前缀过滤；Ctrl+Space 手动触发，`.` 或标识符 ≥2 字符后
   250ms 自动触发；snippet 会展开 `${n:label}`/`${n|a,b|}`，Tab 依次跳到
   下一个占位符（到最后一个后结束）
-- 调试线程面板支持 ↑↓ 选择、Enter 切换线程；运行记录支持 Delete 删除单条
+- 调试线程面板支持 ↑↓ 选择、Enter 切换线程；运行记录支持 Delete 删除单条、`导出运行记录` 写到 `.mynova/exports/`
 - 调试 `attach` 依赖适配器支持，目标用 `MYNOVA_DAP_ATTACH=<pid 或 host:port>` 指定
 - 没有 LSP 补全弹层之外的代码操作（重命名、格式化、hint 等）
 - 默认不会自带 LSP 服务端：需自行安装 `pyright` / `pylsp`，或用 `MYNOVA_LSP="命令 参数"`
