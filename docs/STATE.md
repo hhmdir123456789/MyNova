@@ -52,6 +52,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   E2E 用 `tools/mock_dap.py`（协议级假适配器）验证：F9 第 2 行 → 暂停
   `debug_demo.py:2` 且 `value=42` → continue 后 terminated。
 - **Notebook 垂直切片**（2026-12-05 第六轮，按 `software-dev.md` 选角色：数据工程师为主、Rust 重构专家/测试自动化工程师为辅）：`mynova-notebook` 从 12 行占位变成 nbformat 4 文档模型（`Notebook::parse/to_json`，schema 契约 + 错误带 cell 下标）+ 持久 Python 内核（`tools/notebook_kernel.py`，行 JSON 协议、5s 超时、`Drop` 杀进程）；命令面板「Notebook 演示」跑内置 3 单元 demo，面板显示 `x = 21` 与 `stdout: hello notebook → 42`；`STATE.notebook` 暴露 `cells/outputs/visible`。6 条单测。
+- **snippet Tab 跳转、快捷键模态、运行详情、CI 预检**（2026-12-05 第二十轮）：多占位符 Tab 顺序跳转 + 补全排序去重；`键盘快捷键` 模态（E2E `shortcuts`）；运行详情加 `duration`（E2E `runsdetail`）；`tools/ci_check.ps1` 本地预检（yaml/BOM/日志路径；可选 build/test）。真实 debugpy attach 尝试失败（只收到 terminated），未接入，已记录原因。测试 241、E2E 默认 39。
 - **补全 snippet/Markdown 清洗、runsdelete E2E**（2026-12-05 第十九轮）：`expand_completion_text` 展开 `${n:label}`/`${n|a,b|}`/`$0` 并把光标放到首个占位符；`plain_documentation` 清洗 Markdown；`cases.ps1 -FolderCopy` 支持临时副本，`runsdelete` 删除唯一记录后标题变「运行记录 (0)」。测试 240。
 - **调试线程切换/清条件、运行记录删除**（2026-12-05 第十八轮）：面板 ↑↓ 选线程、Enter 切换（`STATE.debug.thread_id/frame_names`，E2E `debugthreads`）；命令 `调试：清除条件断点`（E2E `debugcondclear`）；`run::remove` + 面板 Delete/命令 `删除运行记录`（函数层单测，UI 未做 E2E）；新增别名→面板列表一致性单测。CI 远端无法观察（本机无 remote/gh），仅本地 YAML 校验。
 - **第 1–4 项一起做**（2026-12-05 第十七轮）：标签拖拽重排；侧栏右键菜单（新建/重命名/删除/刷新）；调试线程列表、条件断点、`attach`（`MYNOVA_DAP_ATTACH`）；`about_modal` 真正打开；fixture 加运行记录，`runs` 用例；E2E 工具支持右键与 CapsLock 复位。CI 仅本地验证 YAML 结构，GitHub 实跑待远端观察。
@@ -90,12 +91,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   `DapClient::send_request` 不等待）；telemetry output 过滤；scopes 用真实 frame id。
   E2E 新增 opt-in 用例 `debug-real`（默认跳过，`-Only debug-real`）：停在
   `debug_demo.py:3` 且 `value=42`。
-- E2E：默认 **37/37 PASS（退出码 0，2026-12-05 17:21；含 debugthreads/debugcondclear/runsdelete）**，
+- E2E：默认 **39/39 PASS（退出码 0，2026-12-05 17:44；notebook 重试 1 次；含 shortcuts/runsdetail）**，
   opt-in **2/2 PASS**（`debug-real` 真实 debugpy、`ssh` 系统 OpenSSH 连本地 asyncssh fixture）：
   startup/menu/settings/find/terminal/panel + folding + git（模态分两步）+ multicursor
   + settingskeys + altclick + foldclick（含像素断言）+ gitdiff（git diff 面板）
   + altdrag（3 行矩形选区 + 三行同改）+ scissor（正文段 scissor + 4 段区域 ink）
-  + debug（断点+条件断点+线程切换）+ wasm + notebook + ime + projectsearch + schemes + hunks + merge + longline + treeops + contentpanel + contentclick + tabclose + tabdrag + about + runs + debugattach + sidebarmenu + debugthreads + debugcondclear + runsdelete；截图与 `*.app.log` 在 `docs/e2e/`。
+  + debug（断点+条件断点+线程切换）+ wasm + notebook + ime + projectsearch + schemes + hunks + merge + longline + treeops + contentpanel + contentclick + tabclose + tabdrag + about + runs + debugattach + sidebarmenu + debugthreads + debugcondclear + runsdelete + shortcuts + runsdetail；截图与 `*.app.log` 在 `docs/e2e/`。
 - 崩溃恢复 E2E：`recovery.ps1` **3/3 PASS（2026-12-05 07:41，退出码 0）**——
   自动备份（`.bak` 68 B + meta 1 个）/ 恢复副本（标题带 `*`）/ 清空备份（4→0）。
 - 测试：**237 passed**（22 套件；LSP 7 + 终端 15 条随迁移归到对应 crate，
@@ -106,7 +107,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
 1. 已知限制：文件内查找仍全文扫描（防抖限频；索引在编辑场景收益为负）。项目搜索已加 mtime 缓存。
 2. 大纲/搜索结果行点击跳转；标签拖拽重排（P2）。
 3. 改了备份/恢复后重跑 `recovery.ps1`；改了窗口/按键/鼠标路径重跑 `cases.ps1`
-   （默认 37 条；`debug-real` 改了调试器路径时另跑 `-Only debug-real`，
+   （默认 39 条；`debug-real` 改了调试器路径时另跑 `-Only debug-real`，
    `ssh` 改了远端传输时另跑 `-Only ssh`）。
 4. 性能：scissor 后顶点数不再被正文右裁剪截断，长行（>1 万字符）需要测一次
    顶点缓冲上限；必要时恢复"超出可视区即跳过"的更早阈值。

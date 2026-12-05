@@ -1,6 +1,6 @@
-﻿# MyNova 窗口 E2E 冒烟用例（39 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（41 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
-# scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline / treeops / contentpanel / contentclick / tabclose / tabdrag / about / runs / debugcond / debugattach / sidebarmenu / debugthreads / debugcondclear / runsdelete；opt-in：debug-real / ssh）。
+# scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline / treeops / contentpanel / contentclick / tabclose / tabdrag / about / runs / debugcond / debugattach / sidebarmenu / debugthreads / debugcondclear / runsdelete / shortcuts / runsdetail；opt-in：debug-real / ssh）。
 #
 # 依赖（已构建好，脚本不会重新编译主应用）：
 #   target\debug\mynova-app.exe
@@ -576,6 +576,29 @@ function Assert-RunsCase {
         if ("$($states[$i].panel.title)" -match '^运行记录') { return "运行记录面板：$($states[$i].panel.title)（STATE #$i）" }
     }
     throw "没有打开运行记录面板（最后 title=$($states[-1].panel.title)）"
+}
+
+# 键盘快捷键模态。
+function Assert-ShortcutsCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        if ($states[$i].shortcuts -eq $true) { return "快捷键模态已打开（STATE #$i）" }
+    }
+    throw '没有观察到 shortcuts=true'
+}
+
+# 运行详情：Enter 后显示 id/duration/output。
+function Assert-RunDetailCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $lines = @($states[$i].panel.lines) -join "`n"
+        if ($lines -match 'id: run-demo' -and $lines -match 'duration:') {
+            return "运行详情：id + duration 已显示（STATE #$i）"
+        }
+    }
+    throw "没有看到运行详情（最后 lines=$(@($states[-1].panel.lines) -join ' | ')）"
 }
 
 # 运行记录删除：临时副本里删除唯一一条记录，标题应变成「运行记录 (0)」。
@@ -1706,6 +1729,28 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-RunsDeleteCase $ctx }
         Expect = '运行记录 (0)：删除成功'
+    },
+    @{
+        # 键盘快捷键模态。
+        Name        = 'shortcuts'
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,shortcuts,ENTER'; PostMs = 400; Png = 'shortcuts.png' }
+        )
+        Check  = { param($ctx) Assert-ShortcutsCase $ctx }
+        Expect = '快捷键模态打开'
+    },
+    @{
+        # 运行详情：runs 面板 → Enter。
+        Name        = 'runsdetail'
+        Folder      = 'project'
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,runs,ENTER'; PostMs = 500 },
+            @{ Keys = 'ENTER'; PostMs = 600; Png = 'runsdetail.png' }
+        )
+        Check  = { param($ctx) Assert-RunDetailCase $ctx }
+        Expect = '运行详情：id/duration/output'
     },
     @{
         # 条件断点：命令面板 breakpoint condition → 输入 x → Enter。

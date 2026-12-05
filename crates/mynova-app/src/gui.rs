@@ -277,6 +277,9 @@ pub struct GuiApp {
     pub completion_rx: Option<Receiver<Vec<lsp::CompletionItem>>>,
     /// 自动补全的防抖截止时间（输入 2+ 个标识符字符后 250ms 触发）。
     pub completion_deadline: Option<std::time::Instant>,
+    /// snippet 占位符区间（绝对字符位置），Tab 依次跳转。
+    pub snippet_nav: Vec<(usize, usize)>,
+    pub snippet_index: usize,
     pub terminal: TerminalState,
     pub mouse_anchor: Option<usize>,
     pub mouse_dragging: bool,
@@ -328,6 +331,7 @@ pub struct GuiApp {
     pub format_on_save: bool,
     pub palette: Option<PaletteState>,
     pub about_modal: bool,
+    pub shortcuts_modal: bool,
     pub clear_backup_confirm: bool,
     pub last_backup: std::time::Instant,
     pub bracket_cache: Option<(usize, usize, Option<(usize, usize)>)>,
@@ -422,6 +426,8 @@ impl GuiApp {
             completion: None,
             completion_rx: None,
             completion_deadline: None,
+            snippet_nav: Vec::new(),
+            snippet_index: 0,
             terminal: TerminalState::new(),
             mouse_anchor: None,
             mouse_dragging: false,
@@ -469,6 +475,7 @@ impl GuiApp {
             format_on_save: false,
             palette: None,
             about_modal: false,
+            shortcuts_modal: false,
             clear_backup_confirm: false,
             last_backup: std::time::Instant::now(),
             bracket_cache: None,
@@ -1519,6 +1526,10 @@ impl GuiApp {
             "关于 MyNova" => {
                 self.about_modal = true;
                 self.show_status("MyNova 0.6.0 · Rust 单文件编辑器原型");
+            }
+            "键盘快捷键" => {
+                self.shortcuts_modal = true;
+                self.show_status("键盘快捷键");
             }
             "与磁盘比较" => self.compare_with_disk(),
             _ => {}
@@ -3311,13 +3322,21 @@ impl GuiApp {
                 last_error = format!("{program}: {err}");
                 continue;
             }
+            // attach 前把当前文件断点（含条件）缓存，attach 成功后再发给适配器。
+            let pending_breakpoints = self.editor.file_path.clone().map(|path| {
+                self.breakpoint_arguments(&path)
+            });
             let attach_args = if let Ok(process_id) = target.trim().parse::<i64>() {
                 serde_json::json!({ "processId": process_id })
             } else {
                 let mut parts = target.splitn(2, ':');
                 let host = parts.next().unwrap_or("").to_string();
                 let port = parts.next().and_then(|value| value.parse::<u16>().ok());
-                serde_json::json!({ "host": host, "port": port })
+                serde_json::json!({
+                    "host": host,
+                    "port": port,
+                    "connect": { "host": host, "port": port },
+                })
             };
             if let Err(err) = client.request(
                 "attach",
@@ -3326,6 +3345,13 @@ impl GuiApp {
             ) {
                 last_error = format!("{program}: attach 失败: {err}");
                 continue;
+            }
+            if let Some(breakpoints) = pending_breakpoints {
+                let _ = client.request(
+                    "setBreakpoints",
+                    breakpoints,
+                    std::time::Duration::from_secs(3),
+                );
             }
             let _ = client.request(
                 "configurationDone",
@@ -4437,6 +4463,16 @@ impl GuiApp {
         if key_event.state != ElementState::Pressed {
             return false;
         }
+        // snippet 占位符：Tab 依次跳到下一个；其他按键结束跳转状态。
+        let is_tab = matches!(key_event.logical_key, Key::Named(NamedKey::Tab));
+        if is_tab && !self.modifiers.control_key() && !self.snippet_nav.is_empty() {
+            self.advance_snippet();
+            return true;
+        }
+        if !is_tab {
+            self.snippet_nav.clear();
+            self.snippet_index = 0;
+        }
 
         if matches!(key_event.logical_key, Key::Named(NamedKey::F10)) {
             self.menu_open = if self.menu_open.is_some() {
@@ -4858,6 +4894,17 @@ impl GuiApp {
                 }
                 _ => return true,
             }
+        }
+
+        if self.shortcuts_modal {
+            match &key_event.logical_key {
+                Key::Named(NamedKey::Enter) | Key::Named(NamedKey::Escape) => {
+                    self.shortcuts_modal = false;
+                    self.window.request_redraw();
+                }
+                _ => {}
+            }
+            return true;
         }
 
         if self.about_modal {
@@ -6303,6 +6350,29 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    /// Tab 跳到下一个 snippet 占位符；最后一个之后收起跳转状态。
+    fn advance_snippet(&mut self) {
+        if self.snippet_nav.is_empty() {
+            return;
+        }
+        self.snippet_index += 1;
+        if self.snippet_index < self.snippet_nav.len() {
+            let (start, end) = self.snippet_nav[self.snippet_index];
+            self.editor.move_cursor_to(end);
+            self.editor.selection.start = start;
+            self.editor.selection.end = end;
+        } else {
+            let (_, end) = *self.snippet_nav.last().unwrap();
+            self.editor.selection.start = end;
+            self.editor.selection.end = end;
+            self.editor.move_cursor_to(end);
+            self.snippet_nav.clear();
+            self.snippet_index = 0;
+        }
+        self.ensure_cursor_visible();
+        self.window.request_redraw();
+    }
+
     fn accept_completion(&mut self) {
         self.completion_deadline = None;
         let Some(state) = self.completion.take() else {
@@ -6323,11 +6393,22 @@ impl GuiApp {
         }
         self.editor.selection.start = start;
         self.editor.selection.end = self.editor.cursor.pos;
-        let (inserted, cursor_at) = expand_completion_text(&item.insert_text);
+        let (inserted, placeholders) = expand_completion_text(&item.insert_text);
         self.editor.insert_text(&inserted);
         let end = self.editor.cursor.pos;
         let begin = end.saturating_sub(inserted.chars().count());
-        self.editor.move_cursor_to(begin + cursor_at);
+        self.snippet_nav = placeholders
+            .iter()
+            .map(|(start, end)| (begin + start, begin + end))
+            .collect();
+        self.snippet_index = 0;
+        if let Some((range_start, range_end)) = self.snippet_nav.first().copied() {
+            self.editor.move_cursor_to(range_end);
+            self.editor.selection.start = range_start;
+            self.editor.selection.end = range_end;
+        } else {
+            self.editor.move_cursor_to(end);
+        }
         self.is_modified = true;
         self.update_title();
     }
@@ -6532,6 +6613,7 @@ impl GuiApp {
                     if filtered.is_empty() {
                         self.show_status("没有匹配当前前缀的补全");
                     } else {
+                        let filtered = normalize_completion_items(filtered);
                         self.completion = Some(CompletionState {
                             items: filtered,
                             selected: 0,
@@ -7176,6 +7258,13 @@ impl GuiApp {
                                         color: self.theme.fg,
                                     },
                                     PanelLine {
+                                        text: format!(
+                                            "duration: {}s",
+                                            run.finished_at.saturating_sub(run.started_at)
+                                        ),
+                                        color: self.theme.fg,
+                                    },
+                                    PanelLine {
                                         text: format!("output: {}", run.output),
                                         color: [90, 200, 120],
                                     },
@@ -7482,6 +7571,16 @@ impl GuiApp {
                         .unwrap_or_else(|| "无路径".to_string())
                 ),
                 buttons: vec!["恢复最近".to_string(), "忽略".to_string()],
+                selected: 0,
+                bg: self.theme.gutter_bg,
+                fg: self.theme.fg,
+                selected_bg: self.theme.selection,
+            })
+        } else if self.shortcuts_modal {
+            Some(ModalView {
+                title: "键盘快捷键".to_string(),
+                message: "F9 断点 · Ctrl+S 保存 · Ctrl+F 查找 · Ctrl+Shift+F 项目搜索 · Ctrl+Shift+P 命令面板 · Alt+点击 多光标 · Tab snippet 跳转".to_string(),
+                buttons: vec!["确定".to_string()],
                 selected: 0,
                 bg: self.theme.gutter_bg,
                 fg: self.theme.fg,
@@ -8006,6 +8105,7 @@ impl GuiApp {
                     "preedit": self.preedit,
                 },
                 "about": self.about_modal,
+                "shortcuts": self.shortcuts_modal,
                 "status": frame.status,
             });
             eprintln!("STATE {state}");
@@ -8342,6 +8442,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "调试继续",
     "调试单步",
     "调试停止",
+    "键盘快捷键",
     "调试：条件断点",
     "调试：清除条件断点",
     "调试：附加",
@@ -8474,6 +8575,7 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("runs", "运行记录"),
         ("delete run", "删除运行记录"),
         ("about", "关于 MyNova"),
+        ("shortcuts", "键盘快捷键"),
         ("merge", "三路合并"),
         ("conflicts", "冲突块"),
         ("outline", "大纲"),
@@ -8533,11 +8635,24 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
     names
 }
 
-/// 展开 LSP snippet：去掉 `${1:label}`/`$1`/`$0` 标记，返回 (纯文本, 光标字符偏移)。
-fn expand_completion_text(raw: &str) -> (String, usize) {
+/// 去重并按 label 排序（同 label 用 detail 稳定排序），弹层列表更可预测。
+fn normalize_completion_items(mut items: Vec<lsp::CompletionItem>) -> Vec<lsp::CompletionItem> {
+    items.sort_by(|a, b| {
+        a.label
+            .to_lowercase()
+            .cmp(&b.label.to_lowercase())
+            .then_with(|| a.detail.cmp(&b.detail))
+    });
+    items.dedup_by(|a, b| a.label == b.label && a.insert_text == b.insert_text);
+    items
+}
+
+/// 展开 LSP snippet：去掉 `${1:label}`/`${1|a,b|}`/`$1`/`$0` 标记，
+/// 返回 (纯文本, 占位符区间列表)；区间是插入文本内的字符范围，Tab 依次跳转。
+fn expand_completion_text(raw: &str) -> (String, Vec<(usize, usize)>) {
     let chars: Vec<char> = raw.chars().collect();
     let mut out = String::new();
-    let mut placeholder: Option<usize> = None;
+    let mut placeholders: Vec<(usize, usize)> = Vec::new();
     let mut i = 0;
     while i < chars.len() {
         if chars[i] == '$' {
@@ -8554,10 +8669,13 @@ fn expand_completion_text(raw: &str) -> (String, usize) {
                     };
                     if number.chars().all(|ch| ch.is_ascii_digit()) {
                         if number == "0" {
-                            placeholder.get_or_insert(out.chars().count());
+                            let at = out.chars().count();
+                            placeholders.push((at, at));
                         } else {
+                            let start = out.chars().count();
                             out.push_str(&label);
-                            placeholder.get_or_insert(out.chars().count());
+                            let end = out.chars().count();
+                            placeholders.push((start, end));
                         }
                         i = close + 1;
                         continue;
@@ -8570,7 +8688,13 @@ fn expand_completion_text(raw: &str) -> (String, usize) {
                 }
                 let number: String = chars[i + 1..j].iter().collect();
                 if number == "0" {
-                    placeholder.get_or_insert(out.chars().count());
+                    let at = out.chars().count();
+                    placeholders.push((at, at));
+                } else {
+                    let start = out.chars().count();
+                    out.push_str("");
+                    let end = out.chars().count();
+                    placeholders.push((start, end));
                 }
                 i = j;
                 continue;
@@ -8579,10 +8703,8 @@ fn expand_completion_text(raw: &str) -> (String, usize) {
         out.push(chars[i]);
         i += 1;
     }
-    let cursor = placeholder.unwrap_or_else(|| out.chars().count());
-    (out, cursor)
+    (out, placeholders)
 }
-
 /// 文档首行的纯文本（去掉 Markdown 标记/链接语法），用于状态栏。
 fn plain_documentation(doc: &str) -> String {
     let first = doc.lines().next().unwrap_or("").trim();
@@ -8691,21 +8813,35 @@ mod tests {
 
     #[test]
     fn completion_snippet_strips_placeholders() {
-        let (text, cursor) = super::expand_completion_text("print(${1:value})$0");
+        let (text, ranges) = super::expand_completion_text("print(${1:value})$0");
         assert_eq!(text, "print(value)");
-        assert_eq!(cursor, 11);
+        assert_eq!(ranges, vec![(6, 11), (12, 12)]);
 
-        let (text, cursor) = super::expand_completion_text("${1:name}(${2:args})");
+        let (text, ranges) = super::expand_completion_text("${1:name}(${2:args})");
         assert_eq!(text, "name(args)");
-        assert_eq!(cursor, 4);
+        assert_eq!(ranges, vec![(0, 4), (5, 9)]);
 
-        let (text, cursor) = super::expand_completion_text("${1|a,b|}");
+        let (text, ranges) = super::expand_completion_text("${1|a,b|}");
         assert_eq!(text, "a");
-        assert_eq!(cursor, 1);
+        assert_eq!(ranges, vec![(0, 1)]);
 
-        let (text, cursor) = super::expand_completion_text("plain");
+        let (text, ranges) = super::expand_completion_text("plain");
         assert_eq!(text, "plain");
-        assert_eq!(cursor, 5);
+        assert!(ranges.is_empty());
+    }
+
+    #[test]
+    fn completion_items_are_sorted_and_deduped() {
+        let item = |label: &str, detail: &str| super::lsp::CompletionItem {
+            label: label.to_string(),
+            insert_text: label.to_string(),
+            detail: detail.to_string(),
+            documentation: String::new(),
+        };
+        let items = vec![item("b", ""), item("a", "x"), item("a", "x"), item("A", "y")];
+        let normalized = super::normalize_completion_items(items);
+        let labels: Vec<&str> = normalized.iter().map(|item| item.label.as_str()).collect();
+        assert_eq!(labels, vec!["a", "A", "b"]);
     }
 
     #[test]

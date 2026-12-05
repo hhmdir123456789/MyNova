@@ -959,3 +959,23 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **240 passed / 22 套件 / 0 warning**；E2E 默认 37 条
 （+opt-in 2 条，共 39 条）。
+
+### 3.45 snippet Tab 跳转、快捷键模态、CI 预检（2026-12-05）
+
+- **多占位符 Tab 跳转**：`expand_completion_text` 返回占位符区间列表；`accept_completion` 把
+  区间平移到插入位置并选中第一个；`advance_snippet` 在 Tab 时依次选中下一个，越过最后一个后
+  收起并清空；任何非 Tab 按键清空跳转状态。新增 `normalize_completion_items`（按 label
+  排序、同 label/insert_text 去重），单测覆盖排序去重。
+- **快捷键模态**：命令 `键盘快捷键`（`shortcuts`）打开 `shortcuts_modal`，`STATE.shortcuts`；
+  E2E `shortcuts`。
+- **运行详情**：详情页增加 `duration` 秒数；E2E `runsdetail` 断言 `id: run-demo` + `duration:`。
+- **CI 预检**：新增 `tools/ci_check.ps1`（秒级）：yaml 解析、E2E job 无 job 级 `if`、
+  `continue-on-error=false`、timeout、摘要/artifact 步骤、`cases.ps1`/`summarize.ps1` BOM 与
+  语法、E2E 日志路径一致；可选 `-RunBuild/-RunTests`。本机没有 remote/gh，远端首跑仍待观察。
+- **真实 attach 尝试（未接入）**：用 `debugpy --listen --wait-for-client` + 内置断点做 opt-in
+  用例，实测 attach 后只收到 terminated（脚本跑完），没有 stopped；已删除该未通过用例，
+  保留应用侧改进（attach 参数带 `connect` 对象、attach 成功后再发 setBreakpoints）。
+  结论：需要更完整的 debugpy attach 路径映射/断点时序，暂列未完成。
+
+计数：`cargo test --workspace` **241 passed / 22 套件 / 0 warning**；E2E 默认 39 条
+（+opt-in 2 条，共 41 条）。
