@@ -845,3 +845,24 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **236 passed / 22 套件 / 0 warning**；E2E 默认 27 条
 （+opt-in 2 条，共 29 条）。
+
+### 3.39 流程提效：Fast 档、结果自动生成、CI 接管全量（2026-12-05）
+
+背景：每轮全量 E2E（27 条）约 7 分钟、重生成 37 张截图、手写结果表，11 轮累计约
+100 分钟纯等待 + 405 张 PNG churn。这轮把固定成本拆掉：
+
+- **`cases.ps1 -Fast`**：标记 `Fast = $true` 的 10 条语义用例（startup/menu/settings/
+  find/folding/gitdiff/debug/contentpanel/tabclose/treeops），实测 **137 秒 / 10 条全过**；
+  日常改动跑这个，全量留给里程碑或 CI。`-Only` 优先级更高。
+- **`tools/e2e/summarize.ps1`**：从 cases 日志生成 `docs/e2e/RESULTS.md`
+  （逐用例 PASS/FAIL、字节、断言/错误），**同名重试保留最后一次结果**（否则
+  `scissor` 重试会算成 28 条）。`docs/e2e/README.md` 不再手写结果表，只链到它。
+- **截图策略**：每轮仍重生成 PNG，但**只在功能行为变化时提交**；纯像素差异不提交。
+- **CI**：删掉 job 级 `if: runner.os == 'Windows'`（job 级不能用 runner 上下文），
+  去掉 `continue-on-error: true`（E2E 现在阻断），加 `timeout-minutes: 40`、
+  `concurrency` 取消旧跑；E2E 日志 Tee 到 `docs/e2e/run.log`，随后生成 RESULTS.md 并
+  上传 artifact。注意：hosted runner 的桌面稳定性只能在 CI 上验证，本地无法复现。
+- **文档**：`docs/e2e/README.md` 的「本次运行结果」整表删除，改为自动摘要链接；
+  快照尺寸/ink 不再进文档。
+
+效果：日常一轮验证从 ~7 分钟降到 ~2.3 分钟；文档手写量 ~0；截图 churn 可控。

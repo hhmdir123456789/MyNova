@@ -1,6 +1,6 @@
 # docs/e2e — 二十九条窗口用例的截图证据（27 条默认 + 2 条 opt-in）
 
-由 `tools/e2e/cases.ps1` 生成（2026-12-05 10:13–10:17）。脚本只做 **tools/e2e*** 范围内的
+由 `tools/e2e/cases.ps1` 生成（最近一次 2026-12-05 12:47–12:55）。脚本只做 **tools/e2e*** 范围内的
 自动化，不重新编译主应用，直接使用现有的 `target\debug\mynova-app.exe`。
 
 覆盖 16 类冒烟：`startup` / `menu` / `settings` / `find` / `terminal` / `panel` /
@@ -45,41 +45,15 @@
 `ESC,CTRL+SHIFT+P,toggle,SPACE,r,i,g,h,t,SPACE,p,a,n,e,l,ENTER`，原因见下文
 「命令面板输入 toggle right panel 的两个坑」。
 
-## 本次运行结果（2026-12-05 12:47–12:55）
+## 结果摘要（自动生成）
 
-`powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1` 退出码 **0**，
-**27/27 PASS**（`scissor` 因共享桌面被抢前台重试 1 次后通过），单次运行约 7 分钟：
+每次运行的逐用例结果在 [`RESULTS.md`](RESULTS.md)：由 `tools/e2e/summarize.ps1` 从日志生成，
+**不要手写**（以前每跑一轮重写字节数/ink，纯 churn）。
 
-| 用例 | PNG | 大小 | 中心非白比例 | 画面 / 断言 |
-|---|---|---|---|---|
-| `startup` | `docs/e2e/startup.png` | 857,237 B | 1.0000 | README 正文 + 标签栏 + 菜单栏 + 右侧 Content 面板 |
-| `menu` | `docs/e2e/menu.png` | 880,659 B | 1.0000 | 右上角「编辑」下拉，状态栏「已隐藏右侧面板」 |
-| `settings` | `docs/e2e/settings.png` | 802,670 B | 1.0000 | 居中「设置」模态：主题/格式化保存/三个按钮 |
-| `find` | `docs/e2e/find.png` | 861,787 B | 1.0000 | 查找栏 + 命中高亮，全程无点击 |
-| `terminal` | `docs/e2e/terminal.png` | 653,717 B | 1.0000 | 终端面板（PTY cmd.exe）+ `ECHO E2E` |
-| `panel` | `docs/e2e/panel.png` | 859,819 B | 1.0000 | 右侧面板收起为图标栏 |
-| `folding` | `docs/e2e/folding.png` | 121,807 B | 1.0000 | 行号 1,5,6,7,8；`STATE.folded=1` |
-| `git` | `docs/e2e/git-modal.png` + `git.png` | 121,058 B | 1.0000 | 模态提交、工作区干净、`⎇ master` |
-| `multicursor` | `docs/e2e/multicursor-typed.png` + `multicursor.png` | 112,319 B | 1.0000 | `Xaaa/Xbbb` → Ctrl+Z 复原 |
-| `settingskeys` | `docs/e2e/settingskeys-{open,swallow,format,closed}.png` | 857,215 B | 1.0000 | 模态键盘：打开→格式化开→关闭 |
-| `altclick` | `docs/e2e/altclick{,-before,-typed}.png` | 116,943 B | 1.0000 | Alt+点击加光标，两行同改 |
-| `foldclick` | `docs/e2e/foldclick{,-before,-open}.png` | 126,880 B | 1.0000 | 折叠/展开（ink 0.0000/0.0306） |
-| `gitdiff` | `docs/e2e/gitdiff.png` | 154,063 B | 1.0000 | 底部 git diff patch |
-| `altdrag` | `docs/e2e/altdrag{,-before,-typed}.png` | 115,473 B | 1.0000 | 3 行矩形选区 → `aZa/bZb/cZc` |
-| `scissor` | `docs/e2e/scissor{,-body,-panel-empty,-panel-text,-status}.png` | 676,101 B | 1.0000 | `SCISSOR body=192..6900 clip=1584/1882 applied=true`；ink 0.2694/0.0000/0.1124/0.3651 |
-| `debug` | `docs/e2e/debug{,-breakpoint,-continued}.png` | 147,485 B | 1.0000 | 断点行 2、`highlight_line=2`、`value=42` |
-| `wasm` | `docs/e2e/wasm.png` | 163,076 B | 1.0000 | `demo()=42`、`log=hello from wasm` |
-| `notebook` | `docs/e2e/notebook.png` | 155,733 B | 1.0000 | 3 单元、输出 42 与 hello notebook |
-| `ime` | `docs/e2e/ime.png` | 136,874 B | 1.0000 | `STATE.ime.preedit=にほんご` |
-| `projectsearch` | `docs/e2e/projectsearch.png` | 123,547 B | 1.0000 | `hits=2`、`cached=2` |
-| `schemes` | `docs/e2e/schemes.png` | 123,634 B | 1.0000 | 方案面板「演示方案」 |
-| `hunks` | `docs/e2e/hunks{,-edited}.png` | 161,438 B | 1.0000 | `Z` 改脏 → hunks 面板含 `Zdef` |
-| `merge` | `docs/e2e/merge.png` | 147,595 B | 1.0000 | 三路合并含 `value = 99` |
-| `longline` | `docs/e2e/longline.png` | 173,584 B | 1.0000 | 20000 字符单行，`frame_vertices<=20000` |
-| `treeops` | `docs/e2e/treeops.png` | 122,529 B | 1.0000 | `tree new file` → 侧栏 `untitled.txt` |
-| `contentpanel` | `docs/e2e/contentpanel.png` | 123,637 B | 1.0000 | Content 大纲含 `compute` |
-| `tabclose` | `docs/e2e/tabclose.png` | 108,298 B | 1.0000 | 点标签 × → 单个「未命名」标签 |
+当前结果：**27/27 PASS**（2026-12-05 12:54；`scissor` 因共享桌面重试 1 次后通过）。
 
+截图策略：每轮都会重新生成 `docs/e2e/*.png`；**只有功能行为变化时才提交截图**，
+纯像素差异不提交（减少 30+ 张/提交的二进制噪音）。
 ### opt-in：`debug-real`（真实 debugpy，2026-12-05 08:12–08:16）
 
 `powershell -File tools\e2e\cases.ps1 -Only debug-real` 退出码 **0**，1/1 PASS：
@@ -371,7 +345,9 @@ BitBlt 拿到的是 1536 宽的逻辑坐标，而窗口实际是 1920 宽物理�
 # 只构建 e2e 工具（独立 workspace，不会碰主应用的编译产物）
 cargo build --manifest-path tools\e2e\Cargo.toml
 
-# 跑默认 27 条（opt-in 的 debug-real / ssh 会被跳过）
+# 快档：只跑 Fast 标记的 10 条语义用例（约 2 分钟，日常用）
+#   pwsh -File tools\e2e\cases.ps1 -Fast
+# 默认全量 27 条（本地里程碑 / CI；opt-in 的 debug-real / ssh 仍跳过）
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1
 
 # 只跑某几条 / 临时换文件

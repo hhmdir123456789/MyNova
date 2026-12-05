@@ -60,7 +60,9 @@ param(
     # 白帧判定的中心非白比例下限；新用例会在用例内单独提高
     [double]$MinNonWhite = 0.005,
     # 只跑指定用例（逗号分隔、支持通配符），如 -Only folding,git,multicursor
-    [string]$Only = ''
+    [string]$Only = '',
+    # 快档：只跑标记 Fast 的语义用例（约 10 条，2 分钟）；全量留给里程碑/CI
+    [switch]$Fast
 )
 
 $ErrorActionPreference = 'Stop'
@@ -1062,6 +1064,7 @@ function Invoke-MyNovaCase {
 $cases = @(
     @{
         Name   = 'startup'
+        Fast        = $true
         Keys   = 'ESC'
         Click  = ''
         PostMs = 0
@@ -1069,6 +1072,7 @@ $cases = @(
     },
     @{
         Name   = 'menu'
+        Fast        = $true
         Keys   = 'ESC,CTRL+SHIFT+P,toggle,ENTER,ALT+E'
         Click  = ''
         PostMs = 600
@@ -1076,6 +1080,7 @@ $cases = @(
     },
     @{
         Name   = 'settings'
+        Fast        = $true
         Keys   = 'ESC,CTRL+SHIFT+P,settings,ENTER'
         Click  = ''
         PostMs = 600
@@ -1087,6 +1092,7 @@ $cases = @(
         # 文件 15121 字符 > 2000，查找被防抖 120ms；应用在 about_to_wait 里
         # 用 WaitUntil 唤醒并 request_redraw，**不需要再点正文**（本轮验证）。
         Name   = 'find'
+        Fast        = $true
         Keys   = 'ESC,CTRL+F,ALT+C,mynova'
         Click  = ''
         PostMs = 900
@@ -1116,6 +1122,7 @@ $cases = @(
         # 初始选中第 1 项，7×DOWN → ENTER。fold.py 第 1 个 def 占 1–4 行，
         # 折叠后可见行号应为 1,5,6,7,8。
         Name      = 'folding'
+        Fast        = $true
         Fixture   = 'fold.py'
         MinNonWhite = 0.2
         Steps     = @(@{
@@ -1246,6 +1253,7 @@ $cases = @(
     @{
         # git diff 接 UI：临时仓库有已提交 base + 未提交改动 → 面板显示 patch。
         Name        = 'gitdiff'
+        Fast        = $true
         Prepare     = { New-GitDiffFixture }
         Cleanup     = { if ($script:gitDiffRepo -and (Test-Path -LiteralPath $script:gitDiffRepo)) { Remove-Item -LiteralPath $script:gitDiffRepo -Recurse -Force -ErrorAction SilentlyContinue } }
         MinNonWhite = 0.2
@@ -1344,6 +1352,7 @@ $cases = @(
     @{
         # 调试垂直切片：F9 断点 → debug start（mock DAP）→ 暂停并显示变量 → continue 结束。
         Name        = 'debug'
+        Fast        = $true
         Fixture     = 'debug_demo.py'
         Env         = @{ MYNOVA_DAP = ("python " + (Join-Path $Root 'tools\mock_dap.py')) }
         MinNonWhite = 0.2
@@ -1494,6 +1503,7 @@ $cases = @(
     @{
         # 侧栏新建文件：文件夹启动 → 命令面板 tree new file。
         Name        = 'treeops'
+        Fast        = $true
         Folder      = 'project'
         Prepare     = {
             Get-ChildItem (Join-Path $FixtureDir 'project') -Filter 'untitled*' -File -ErrorAction SilentlyContinue |
@@ -1514,6 +1524,7 @@ $cases = @(
     @{
         # 右侧 Content 面板：文件 → 命令面板 content outline。
         Name        = 'contentpanel'
+        Fast        = $true
         Fixture     = 'debug_demo.py'
         MinNonWhite = 0.2
         Steps       = @(
@@ -1525,6 +1536,7 @@ $cases = @(
     @{
         # 标签关闭按钮：点标签右侧 ×（TAB_START_X+TAB_WIDTH-10, y=16）。
         Name          = 'tabclose'
+        Fast        = $true
         Fixture       = 'debug_demo.py'
         AllowModified = $true
         MinNonWhite   = 0.2
@@ -1571,6 +1583,10 @@ if ($Only) {
     $optIn = @($cases | Where-Object { $_['OptIn'] })
     if ($optIn.Count -gt 0) {
         Write-Host ("默认跳过 opt-in 用例: " + (($optIn | ForEach-Object { $_['Name'] }) -join ', ') + "（用 -Only 指定）")
+    }
+    if ($Fast) {
+        $runCases = @($runCases | Where-Object { $_['Fast'] })
+        Write-Host ("-Fast：只跑 " + $runCases.Count + " 条快档用例（全量用里程碑模式 / CI）")
     }
 }
 try {

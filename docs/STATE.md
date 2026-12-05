@@ -52,6 +52,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   E2E 用 `tools/mock_dap.py`（协议级假适配器）验证：F9 第 2 行 → 暂停
   `debug_demo.py:2` 且 `value=42` → continue 后 terminated。
 - **Notebook 垂直切片**（2026-12-05 第六轮，按 `software-dev.md` 选角色：数据工程师为主、Rust 重构专家/测试自动化工程师为辅）：`mynova-notebook` 从 12 行占位变成 nbformat 4 文档模型（`Notebook::parse/to_json`，schema 契约 + 错误带 cell 下标）+ 持久 Python 内核（`tools/notebook_kernel.py`，行 JSON 协议、5s 超时、`Drop` 杀进程）；命令面板「Notebook 演示」跑内置 3 单元 demo，面板显示 `x = 21` 与 `stdout: hello notebook → 42`；`STATE.notebook` 暴露 `cells/outputs/visible`。6 条单测。
+- **流程提效 A**（2026-12-05 第十四轮）：`cases.ps1 -Fast`（10 条/137 秒）替代日常全量；新增 `tools/e2e/summarize.ps1` 自动生成 `docs/e2e/RESULTS.md`（重试去重）；`docs/e2e/README.md` 不再手写结果表；截图只在行为变化时提交；CI 修掉非法 job `if`、去掉 `continue-on-error`、E2E 日志 Tee + 摘要 + artifact。
 - **P0-1 侧栏/标签 + P0-2 Content 工具窗**（2026-12-05 第十三轮）：
   - 侧栏命令 `侧栏：新建文件/新建文件夹/刷新`（别名 `tree new file/new dir/refresh`），名字冲突自动 `-2`；新建文件后打开并选中。重命名/删除此前已有。
   - 标签右侧画 `×` 并可点击关闭（右侧 20px 命中区）；`STATE.tabs` 暴露标签名。
