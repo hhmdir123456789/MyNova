@@ -59,6 +59,137 @@ fn handle(request: &Value) -> Option<Value> {
     Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
 }
 
+fn notebook_tool_path(root: &Path, args: &Value) -> PathBuf {
+    let raw = args["path"].as_str().unwrap_or("");
+    let path = Path::new(raw);
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        root.join(path)
+    }
+}
+
+fn load_notebook_cells(path: &Path) -> anyhow::Result<Vec<mynova_notebook::Cell>> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|err| anyhow::anyhow!("读取 {} 失败：{err}", path.display()))?;
+    if text.trim_start().starts_with('{') {
+        Ok(mynova_notebook::Notebook::parse(&text)?.cells)
+    } else {
+        Ok(mynova_notebook::parse_percent(&text))
+    }
+}
+
+fn save_notebook_cells(path: &Path, cells: &[mynova_notebook::Cell]) -> anyhow::Result<()> {
+    let text = if path.extension().map(|ext| ext == "ipynb").unwrap_or(false) {
+        mynova_notebook::Notebook {
+            cells: cells.to_vec(),
+        }
+        .to_json()?
+    } else {
+        mynova_notebook::serialize_percent(cells)
+    };
+    let temp = path.with_extension("mynova-tmp");
+    std::fs::write(&temp, text)
+        .map_err(|err| anyhow::anyhow!("写入 {} 失败：{err}", temp.display()))?;
+    std::fs::rename(&temp, path)
+        .map_err(|err| anyhow::anyhow!("替换 {} 失败：{err}", path.display()))?;
+    Ok(())
+}
+
+fn cell_kind_name(kind: mynova_notebook::CellKind) -> &'static str {
+    match kind {
+        mynova_notebook::CellKind::Code => "code",
+        mynova_notebook::CellKind::Markdown => "markdown",
+        mynova_notebook::CellKind::Raw => "raw",
+    }
+}
+
+fn notebook_cells(path: &Path) -> anyhow::Result<String> {
+    let cells = load_notebook_cells(path)?;
+    let list: Vec<Value> = cells
+        .iter()
+        .enumerate()
+        .map(|(index, cell)| {
+            json!({
+                "index": index,
+                "kind": cell_kind_name(cell.kind),
+                "lines": cell.source.lines().count(),
+                "chars": cell.source.chars().count(),
+                "preview": cell.source.lines().find(|line| !line.trim().is_empty()).unwrap_or(""),
+            })
+        })
+        .collect();
+    Ok(serde_json::to_string_pretty(&list)?)
+}
+
+fn notebook_read_cell(path: &Path, index: usize) -> anyhow::Result<String> {
+    let cells = load_notebook_cells(path)?;
+    let cell = cells
+        .get(index)
+        .ok_or_else(|| anyhow::anyhow!("cell 下标越界：{index}（共 {} 个）", cells.len()))?;
+    Ok(serde_json::to_string_pretty(&json!({
+        "index": index,
+        "kind": cell_kind_name(cell.kind),
+        "source": cell.source,
+    }))?)
+}
+
+fn notebook_edit_cell(path: &Path, index: usize, source: &str) -> anyhow::Result<String> {
+    let mut cells = load_notebook_cells(path)?;
+    let count = cells.len();
+    let cell = cells
+        .get_mut(index)
+        .ok_or_else(|| anyhow::anyhow!("cell 下标越界：{index}（共 {count} 个）"))?;
+    cell.source = source.to_string();
+    save_notebook_cells(path, &cells)?;
+    Ok(serde_json::to_string_pretty(&json!({
+        "ok": true,
+        "cells": cells.len(),
+        "path": path.to_string_lossy(),
+    }))?)
+}
+
+fn notebook_run(path: &Path, limit: Option<usize>) -> anyhow::Result<String> {
+    let cells = load_notebook_cells(path)?;
+    let python = std::env::var("MYNOVA_PYTHON").unwrap_or_else(|_| "python".to_string());
+    let script = std::env::var("MYNOVA_NOTEBOOK_KERNEL")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| Path::new("tools/notebook_kernel.py").to_path_buf());
+    let mut kernel = mynova_notebook::Kernel::start(&python, &script)?;
+    let mut results = Vec::new();
+    for (index, cell) in cells.iter().enumerate() {
+        if cell.kind != mynova_notebook::CellKind::Code {
+            continue;
+        }
+        if let Some(limit) = limit {
+            if index > limit {
+                break;
+            }
+        }
+        let output = kernel.execute(&cell.source)?;
+        results.push(json!({
+            "index": index,
+            "stdout": output.stdout,
+            "result": output.result,
+            "error": output.error.map(|text| text.lines().last().unwrap_or(&text).to_string()),
+        }));
+    }
+    Ok(serde_json::to_string_pretty(&results)?)
+}
+
+fn notebook_outputs(path: &Path) -> anyhow::Result<String> {
+    let sidecar = mynova_notebook::sidecar_path(path);
+    if !sidecar.exists() {
+        anyhow::bail!(
+            "没有 sidecar（先在 MyNova 里执行 Notebook，或调用 notebook_run_*）：{}",
+            sidecar.display()
+        );
+    }
+    let text = std::fs::read_to_string(&sidecar)
+        .map_err(|err| anyhow::anyhow!("读取 {} 失败：{err}", sidecar.display()))?;
+    Ok(text)
+}
+
 fn tool_definitions() -> Value {
     json!([
         {
@@ -96,6 +227,82 @@ fn tool_definitions() -> Value {
                 },
                 "required": ["root", "command"]
             }
+        },
+        {
+            "name": "notebook_cells",
+            "description": "List cells of a .py (py:percent) or .ipynb notebook.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root": { "type": "string" },
+                    "path": { "type": "string" }
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "notebook_read_cell",
+            "description": "Read one cell's source.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root": { "type": "string" },
+                    "path": { "type": "string" },
+                    "index": { "type": "integer" }
+                },
+                "required": ["path", "index"]
+            }
+        },
+        {
+            "name": "notebook_edit_cell",
+            "description": "Replace one cell's source and save the notebook (keeps .py/.ipynb format).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root": { "type": "string" },
+                    "path": { "type": "string" },
+                    "index": { "type": "integer" },
+                    "source": { "type": "string" }
+                },
+                "required": ["path", "index", "source"]
+            }
+        },
+        {
+            "name": "notebook_run_cell",
+            "description": "Run code cells from 0 through index in a fresh kernel (deterministic prefix), return outputs.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root": { "type": "string" },
+                    "path": { "type": "string" },
+                    "index": { "type": "integer" }
+                },
+                "required": ["path", "index"]
+            }
+        },
+        {
+            "name": "notebook_run_all",
+            "description": "Run all code cells in a fresh kernel, return per-cell outputs.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root": { "type": "string" },
+                    "path": { "type": "string" }
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "notebook_outputs",
+            "description": "Read the sidecar outputs (.mynova/notebook/<stem>/outputs.json) written by MyNova.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root": { "type": "string" },
+                    "path": { "type": "string" }
+                },
+                "required": ["path"]
+            }
         }
     ])
 }
@@ -121,6 +328,22 @@ fn call_tool(params: &Value) -> Value {
                 args["authorized"].as_bool().unwrap_or(false),
             )
         }
+        "notebook_cells" => notebook_cells(&notebook_tool_path(Path::new(root), args)),
+        "notebook_read_cell" => notebook_read_cell(
+            &notebook_tool_path(Path::new(root), args),
+            args["index"].as_u64().unwrap_or(0) as usize,
+        ),
+        "notebook_edit_cell" => notebook_edit_cell(
+            &notebook_tool_path(Path::new(root), args),
+            args["index"].as_u64().unwrap_or(0) as usize,
+            args["source"].as_str().unwrap_or(""),
+        ),
+        "notebook_run_cell" => notebook_run(
+            &notebook_tool_path(Path::new(root), args),
+            Some(args["index"].as_u64().unwrap_or(0) as usize),
+        ),
+        "notebook_run_all" => notebook_run(&notebook_tool_path(Path::new(root), args), None),
+        "notebook_outputs" => notebook_outputs(&notebook_tool_path(Path::new(root), args)),
         other => Err(anyhow::anyhow!("unknown tool: {other}")),
     };
     match result {
@@ -426,8 +649,9 @@ mod tests {
         assert_eq!(response["result"]["serverInfo"]["name"], "mynova-mcp");
         let list = handle(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 3);
+        assert_eq!(tools.len(), 9);
         assert!(tools.iter().any(|tool| tool["name"] == "task_run"));
+        assert!(tools.iter().any(|tool| tool["name"] == "notebook_cells"));
     }
 
     #[test]
@@ -446,6 +670,77 @@ mod tests {
         let text = response["result"]["content"][0]["text"].as_str().unwrap();
         assert!(text.contains("\"id\": \"s1\""));
         cleanup(&root);
+    }
+
+    #[test]
+    fn notebook_tools_edit_read_and_outputs() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let root = temp_root();
+        let file = root.join("cells.py");
+        std::fs::write(&file, "# %%\na = 1\na\n\n# %%\nprint(a)\n").unwrap();
+
+        let list = call_notebook(&root, "notebook_cells", json!({}));
+        let text = response_text(&list);
+        assert!(text.contains("\"index\": 0"));
+        assert!(text.contains("\"kind\": \"code\""));
+
+        let read = call_notebook(&root, "notebook_read_cell", json!({"index": 1}));
+        assert!(response_text(&read).contains("print(a)"));
+
+        let edit = call_notebook(
+            &root,
+            "notebook_edit_cell",
+            json!({"index": 1, "source": "print(2)"}),
+        );
+        assert!(response_text(&edit).contains("\"ok\": true"));
+        assert!(std::fs::read_to_string(&file).unwrap().contains("print(2)"));
+
+        let outputs = call_notebook(&root, "notebook_outputs", json!({}));
+        assert_eq!(outputs["result"]["isError"], true);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn notebook_run_all_uses_kernel() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let python_ok = std::process::Command::new("python")
+            .args(["-c", "pass"])
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if !python_ok {
+            return;
+        }
+        let root = temp_root();
+        let file = root.join("cells.py");
+        std::fs::write(&file, "# %%\na = 41\na + 1\n\n# %%\nprint('mcp-ok')\n").unwrap();
+        let kernel = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tools/notebook_kernel.py")
+            .canonicalize()
+            .unwrap();
+        let kernel_text = kernel.to_string_lossy().to_string();
+        let _env = EnvGuard::set("MYNOVA_NOTEBOOK_KERNEL", Some(&kernel_text));
+        let response = call_notebook(&root, "notebook_run_all", json!({}));
+        let text = response_text(&response);
+        assert!(text.contains("mcp-ok") && text.contains("42"), "{text}");
+        cleanup(&root);
+    }
+
+    fn call_notebook(root: &Path, name: &str, extra: Value) -> Value {
+        let mut arguments = json!({
+            "root": root.to_string_lossy(),
+            "path": "cells.py"
+        });
+        if let Some(object) = extra.as_object() {
+            for (key, value) in object {
+                arguments[key] = value.clone();
+            }
+        }
+        handle(&json!({
+            "jsonrpc": "2.0", "id": 9, "method": "tools/call",
+            "params": {"name": name, "arguments": arguments}
+        }))
+        .unwrap()
     }
 
     #[test]

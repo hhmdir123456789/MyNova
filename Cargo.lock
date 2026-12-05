@@ -1647,6 +1647,7 @@ name = "mynova-mcp"
 version = "0.6.0"
 dependencies = [
  "anyhow",
+ "mynova-notebook",
  "serde_json",
 ]
 

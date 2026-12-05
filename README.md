@@ -71,7 +71,7 @@
 cargo build --release --bin mynova-app
 cargo run --release --bin mynova-app -- README.md
 cargo run --release --bin mynova-app -- path/to/project   # 打开文件夹
-cargo test --workspace        # 251 passed（2026-12-06）
+cargo test --workspace        # 253 passed（2026-12-06）
 pwsh -File tools\docs_check.ps1 -Write   # 同步 README/STATE 的测试数与 E2E 用例数
 ```
 
@@ -129,7 +129,7 @@ powershell -ExecutionPolicy Bypass -File scripts\import-wsl-alpine.ps1
 
 ## 端到端验证记录（2026-12-04）
 
-- `cargo test --workspace` → **251 passed, 0 failed**（2026-12-06），0 warning
+- `cargo test --workspace` → **253 passed, 0 failed**（2026-12-06），0 warning
 - 启动窗口后键入 `abc`，Ctrl+S → 磁盘文件出现 `abc`
 - 键入 `abc`，Ctrl+Z，Ctrl+S → 磁盘文件回到原文，没有 `abc`
 - 打开 120 行文件，连按 3 次 PageDown → 窗口显示 `LINE 051`–`LINE 076`
@@ -329,35 +329,46 @@ crates/
 数值随机器状态波动（同一命令两次测量相差约 7%）。行首查找仍受线性索引影响。
 ## MCP server（mynova-mcp）
 
-把方案管理与任务执行暴露给 Agent：
+把方案管理、任务执行和 Notebook cell 操作暴露给 Agent：
 
-`powershell
+```powershell
 cargo build -p mynova-mcp
 # stdio，JSON-RPC 2.0 按行；无参数
 target\debug\mynova-mcp.exe
-`
+```
 
 工具：
 
 | 工具 | 参数 | 行为 |
 |---|---|---|
-| scheme_list | oot | 列出 <root>/.mynova/schemes 的 id/title/status/updated_at |
-| scheme_get | oot, id | 返回方案完整 JSON |
-| 	ask_run | oot, command, scheme_id? | 在 root 执行命令，返回 stdout/stderr/exit_code/duration，并写一条 .mynova/runs 记录 |
+| scheme_list | root | 列出 `<root>/.mynova/schemes` 的 id/title/status/updated_at |
+| scheme_get | root, id | 返回方案完整 JSON |
+| task_run | root, command, scheme_id? | 在 root 执行白名单命令，返回 stdout/stderr/exit_code/duration，并写 `.mynova/runs` |
+| notebook_cells | root?, path | 列 cell（index/kind/lines/chars/preview） |
+| notebook_read_cell | root?, path, index | 读单个 cell 源码 |
+| notebook_edit_cell | root?, path, index, source | 改源码并按 `.py`/`.ipynb` 格式原子写回 |
+| notebook_run_cell | root?, path, index | 新内核顺序执行 0..=index 的 code cell（确定性前缀） |
+| notebook_run_all | root?, path | 新内核执行全部 code cell |
+| notebook_outputs | root?, path | 读 `.mynova/notebook/<stem>/outputs.json` sidecar |
 
-注意：	ask_run 权限等价本机 shell，只应注册到本地 DSH；不要暴露到不可信网络。
+说明：`path` 相对路径按 `root` 解析；`notebook_run_*` 使用 `MYNOVA_PYTHON`（默认 python）
+和 `tools/notebook_kernel.py`（可用 `MYNOVA_NOTEBOOK_KERNEL` 覆盖）；`notebook_edit_cell`
+保留原格式（`.py` 用 py:percent、`.ipynb` 用 nbformat 4.5）。
+
+注意：`task_run` 权限等价本机 shell，只应注册到本地 DSH；不要暴露到不可信网络。
 
 在 DSH 中注册为 **stdio MCP server**（command 指向上面的 exe，无 arguments）。
-## MCP 实测（2026-12-04）
 
 - 已注册配置型 bundle @local/mynova-mcp（link 到本仓库 integrations/dsh-mynova-mcp）。
-- DSH 中出现工具：mcp__mynova__scheme_list、scheme_get、	ask_run。
-- 实测：scheme_list 返回 s1；	ask_run 执行 echo mcp-ok 返回 exit_code=0，并写入 .mynova/runs/run-*.json。
+- DSH 中出现工具：`mcp__mynova__scheme_list`、`scheme_get`、`task_run`。
+- 实测：scheme_list 返回 s1；task_run 执行 echo mcp-ok 返回 exit_code=0，并写入
+  `.mynova/runs/run-*.json`；Notebook 工具由 `cargo test -p mynova-mcp` 覆盖（含真实内核）。
 ## 菜单与多光标更新（2026-12-04）
 
 - 顶部菜单：文件/编辑/查找/视图/方案/帮助；F10 或 Alt+F/E/R/V/P/H 打开。
 - 子菜单：方案 → 编辑方案 / 验收；右侧空间不足时向左弹出。
 - 菜单项右侧显示快捷键；禁用项灰显，点击/悬停显示原因。
 - 多光标：状态栏显示 N 光标；Esc 清除额外光标；Tab/Shift+Tab、Enter、粘贴均支持全部光标（一步撤销）。
-- 新增 重新加载文件（别名 eload file）：按磁盘重读，保留编码/换行，可撤销。
-- 测试基线：251 passed，0 warnings（2026-12-05）。
+- 新增 重新加载文件（别名 
+eload file）：按磁盘重读，保留编码/换行，可撤销。
+- 测试基线：253 passed，0 warnings（2026-12-05）。

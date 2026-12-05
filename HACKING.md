@@ -1246,3 +1246,19 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **251 passed / 22 套件 / 0 warning**；E2E 默认 50 条
 （+opt-in 4 条，共 54 条）。
+
+### 3.61 MCP Notebook cell API（2026-12-06）
+
+- `mynova-mcp` 依赖 `mynova-notebook`，新增 6 个工具：
+  `notebook_cells`（index/kind/lines/chars/preview）、`notebook_read_cell`、
+  `notebook_edit_cell`（按扩展名保留 `.py`/`.ipynb` 格式，临时文件 + rename 原子写回）、
+  `notebook_run_cell`（新内核跑 0..=index，**确定性前缀**）、`notebook_run_all`、
+  `notebook_outputs`（读 GUI 写的 sidecar）。
+- `path` 支持相对 `root`；内核用 `MYNOVA_PYTHON` / `MYNOVA_NOTEBOOK_KERNEL`。
+- 单测：`notebook_tools_edit_read_and_outputs`（list/read/edit/缺 sidecar 报错）+
+  `notebook_run_all_uses_kernel`（真实 `tools/notebook_kernel.py`，无 python 时跳过），
+  MCP crate 11 passed。
+- 工具数 3 → 9；README MCP 小节同步（顺带修了旧的代码围栏/`root` 乱码）。
+
+计数：`cargo test --workspace` **253 passed / 22 套件 / 0 warning**；E2E 默认 50 条
+（+opt-in 4 条，共 54 条）。
