@@ -52,6 +52,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   E2E 用 `tools/mock_dap.py`（协议级假适配器）验证：F9 第 2 行 → 暂停
   `debug_demo.py:2` 且 `value=42` → continue 后 terminated。
 - **Notebook 垂直切片**（2026-12-05 第六轮，按 `software-dev.md` 选角色：数据工程师为主、Rust 重构专家/测试自动化工程师为辅）：`mynova-notebook` 从 12 行占位变成 nbformat 4 文档模型（`Notebook::parse/to_json`，schema 契约 + 错误带 cell 下标）+ 持久 Python 内核（`tools/notebook_kernel.py`，行 JSON 协议、5s 超时、`Drop` 杀进程）；命令面板「Notebook 演示」跑内置 3 单元 demo，面板显示 `x = 21` 与 `stdout: hello notebook → 42`；`STATE.notebook` 暴露 `cells/outputs/visible`。6 条单测。
+- **文档纠偏 + 项目搜索选项**（2026-12-05 第二十五轮）：README 更正终端/PTY、重命名/格式化、attach 状态，删掉过时“终端命令面板”；`toggle_terminal` 失败提示同步；项目搜索默认忽略大小写，新增 `区分大小写`/`全词匹配` 命令与 `STATE.search` 字段（测试 244）。
 - **E2E 组合键稳定性、占位符选中、CI 远端信息**（2026-12-05 第二十四轮）：组合键按住时间 35→60ms、步进 20→30ms；snippet 接受后选中整个占位符（光标在起点）；`ci_check.ps1` 打印无 remote/gh 的 INFO。attach 结论不变（需 TCP transport）。测试 243。
 - **签名默认值、导出目录面板**（2026-12-05 第二十三轮）：`b=1` 生成 `${2:1}`；命令 `导出目录` 列出 `.mynova/exports`（面板 Esc 关闭），E2E `schemeexport` 扩为导出+列目录；attach 探针换 `debugpy.listen` 仍卡在 `debugpyWaitingForServer`，记录 adapter 只有 server 模式，需 TCP 桥，暂停。测试 243、E2E 默认 41。
 - **attach 根因、签名占位符、方案导出**（2026-12-05 第二十二轮）：DAP 日志发现 attach 失败根因是 `connect` 与 `host/port` 互斥（已改为只发 connect，超时放宽）；connect-only 后仍只到 `debugpyWaitingForServer`，真实 attach 继续列为阻塞。补全无 snippet 时按 detail 签名生成参数占位符；`scheme::export` + 命令 `导出方案`（E2E `schemeexport`）。测试 243、E2E 默认 41。
@@ -95,7 +96,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   `DapClient::send_request` 不等待）；telemetry output 过滤；scopes 用真实 frame id。
   E2E 新增 opt-in 用例 `debug-real`（默认跳过，`-Only debug-real`）：停在
   `debug_demo.py:3` 且 `value=42`。
-- E2E：默认 **41/41 PASS（退出码 0，2026-12-05 20:20；8 条重试 1 次）**，
+- E2E：默认 **41/41 PASS（退出码 0，2026-12-05 20:51；一次通过，无重试）**，
   opt-in **2/2 PASS**（`debug-real` 真实 debugpy、`ssh` 系统 OpenSSH 连本地 asyncssh fixture）：
   startup/menu/settings/find/terminal/panel + folding + git（模态分两步）+ multicursor
   + settingskeys + altclick + foldclick（含像素断言）+ gitdiff（git diff 面板）
@@ -108,14 +109,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
 
 ## 下一步（按顺序，别扩展）
 
-1. 已知限制：文件内查找仍全文扫描（防抖限频；索引在编辑场景收益为负）。项目搜索已加 mtime 缓存。
-2. 大纲/搜索结果行点击跳转；标签拖拽重排（P2）。
-3. 改了备份/恢复后重跑 `recovery.ps1`；改了窗口/按键/鼠标路径重跑 `cases.ps1`
-   （默认 41 条；`debug-real` 改了调试器路径时另跑 `-Only debug-real`，
-   `ssh` 改了远端传输时另跑 `-Only ssh`）。
-4. 性能：scissor 后顶点数不再被正文右裁剪截断，长行（>1 万字符）需要测一次
-   顶点缓冲上限；必要时恢复"超出可视区即跳过"的更早阈值。
-5. 调试增强：线程列表、单步后高亮当前行、条件/日志断点、`attach` 模式。
+1. **attach TCP transport（独立 spike）**：`DapClient` 只支持 stdio；给 debugpy
+   debugServer（`python -m debugpy.adapter --port`）加 TCP transport，先用手写 TCP DAP
+   mock 测通，再接真实 debugpy。
+2. **项目搜索剩余项**：结果上下文前后行、正则、命中数上限可配（已加大小写/全词开关）。
+3. **E2E 抖动**：上次全量 41/41 但有 8 条重试；在 e2e-core 做每步强制前台 + 组合键失败重发，
+   目标 0 重试。
+4. **调试面板**：断点列表、Watch/Evaluate、Restart、异常过滤器、栈帧切换。
+5. **P1/P2 清账**：编码手动选择、补全签名帮助/markdown 文档、右侧面板拖宽、标签中键/右键、
+   `mynova-editor` 死代码清理、Notebook/WASM/SSH 产品化、Git stage/分支、MCP 写工具。
+6. **CI**：有 remote 后跑 `tools/ci_check.ps1 -RunBuild -RunTests`，并观察 GitHub Actions 首跑。
+
+验收：改了备份/恢复后重跑 `recovery.ps1`；窗口/按键/鼠标路径重跑 `cases.ps1`
+（默认 41 条；`debug-real`/`ssh` 为 opt-in）。
 
 ## 已知坑
 

@@ -1053,3 +1053,21 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **243 passed / 22 套件 / 0 warning**；E2E 默认 41 条
 （+opt-in 2 条，共 43 条）。
+
+### 3.50 文档纠偏 + 项目搜索大小写/全词（2026-12-05）
+
+- **文档纠偏**：README 删掉过时的“终端命令面板”行；终端限制改回“只有 PTY，PTY 创建失败只提示
+  错误”；“没有 LSP 之外的代码操作”改为“已有重命名符号/格式化文档，缺 quick fix、hover、
+  签名帮助、跨文件诊断”；attach 行明确标注“真实 debugpy 链路未跑通，仅 launch 已验证”。
+- **代码同步**：`toggle_terminal` 的失败提示从“回退命令面板”改为“PTY 不可用：{err}”
+  （本来就没有命令面板回退），注释同步为“终端（PTY）”。
+- **项目搜索增强**：新增 `explorer::SearchOptions { case_sensitive, whole_word }` 与
+  `SearchIndex::search_with`；**默认改为忽略大小写**，全词匹配按 `\w/下划线` 边界判断。
+  命令面板新增「项目搜索：区分大小写 / 全词匹配」（别名 `search case` / `search whole word`），
+  `STATE.search` 增加 `case_sensitive/whole_word`。新单测覆盖默认忽略大小写、大小写敏感、
+  全词（`order` 不命中 `orderly`）。
+- **STATE 下一步刷新**：删掉已完成的线程/条件断点/标签拖拽，改为 attach TCP spike、搜索上下文、
+  E2E 抖动、调试面板、P1/P2 清账、CI。
+
+计数：`cargo test --workspace` **244 passed / 22 套件 / 0 warning**；E2E 默认 41 条
+（+opt-in 2 条，共 43 条）。

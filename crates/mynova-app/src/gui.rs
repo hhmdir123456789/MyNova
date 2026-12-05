@@ -298,6 +298,8 @@ pub struct GuiApp {
     pub last_click: Option<(std::time::Instant, f32, f32)>,
     pub click_count: u8,
     pub sidebar_width: f32,
+    pub search_case_sensitive: bool,
+    pub search_whole_word: bool,
     pub sidebar_drag: bool,
     pub h_scroll_drag: Option<f32>,
     pub replace_query: String,
@@ -444,6 +446,8 @@ impl GuiApp {
             last_click: None,
             click_count: 0,
             sidebar_width: 230.0,
+            search_case_sensitive: false,
+            search_whole_word: false,
             sidebar_drag: false,
             h_scroll_drag: None,
             replace_query: String::new(),
@@ -1387,6 +1391,28 @@ impl GuiApp {
             }
             "查找" => self.toggle_find(),
             "替换" => self.toggle_replace(),
+            "项目搜索：区分大小写" => {
+                self.search_case_sensitive = !self.search_case_sensitive;
+                if self.sidebar.search_mode {
+                    self.update_project_search();
+                }
+                self.show_status(&format!(
+                    "项目搜索区分大小写：{}",
+                    if self.search_case_sensitive { "开" } else { "关" }
+                ));
+                self.window.request_redraw();
+            }
+            "项目搜索：全词匹配" => {
+                self.search_whole_word = !self.search_whole_word;
+                if self.sidebar.search_mode {
+                    self.update_project_search();
+                }
+                self.show_status(&format!(
+                    "项目搜索全词匹配：{}",
+                    if self.search_whole_word { "开" } else { "关" }
+                ));
+                self.window.request_redraw();
+            }
             "跳转到行" => self.goto_line = Some(String::new()),
             "切换主题" => self.toggle_theme(),
             "终端" => self.toggle_terminal(),
@@ -3951,8 +3977,13 @@ impl GuiApp {
         let Some(root) = self.sidebar.root.clone() else {
             return;
         };
+        let options = explorer::SearchOptions {
+            case_sensitive: self.search_case_sensitive,
+            whole_word: self.search_whole_word,
+        };
         self.sidebar.search_hits =
-            self.search_index.search(&root, &self.sidebar.search_query, 200);
+            self.search_index
+                .search_with(&root, &self.sidebar.search_query, 200, options);
         self.sidebar.search_selected = 0;
     }
 
@@ -6509,7 +6540,7 @@ impl GuiApp {
         self.lsp.receiver.is_some()
     }
 
-    // ── 终端（命令面板） ────────────────────────────────────────
+    // ── 终端（PTY） ────────────────────────────────────────────
 
     pub fn toggle_terminal(&mut self) {
         if std::env::var_os("MYNOVA_DEBUG_KEYS").is_some() {
@@ -6537,7 +6568,7 @@ impl GuiApp {
                         self.resize_terminal();
                     }
                     Err(err) => {
-                        self.show_status(&format!("PTY 不可用，回退命令面板：{err}"));
+                        self.show_status(&format!("PTY 不可用：{err}"));
                     }
                 }
             } else {
@@ -8132,6 +8163,8 @@ impl GuiApp {
                     "hits": self.sidebar.search_hits.len(),
                     "scanned": self.search_index.last_stats().0,
                     "cached": self.search_index.last_stats().1,
+                    "case_sensitive": self.search_case_sensitive,
+                    "whole_word": self.search_whole_word,
                 },
                 "debug": {
                     "active": self.debug.active,
@@ -8514,6 +8547,8 @@ const PALETTE_COMMANDS: &[&str] = &[
     "另存为",
     "查找",
     "替换",
+    "项目搜索：区分大小写",
+    "项目搜索：全词匹配",
     "跳转到行",
     "切换主题",
     "终端",
@@ -8682,6 +8717,8 @@ fn formatter_candidates() -> Vec<(String, Vec<String>)> {
 
 const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("compare with disk", "与磁盘比较"),
+        ("search case", "项目搜索：区分大小写"),
+        ("search whole word", "项目搜索：全词匹配"),
         ("schemes", "方案列表"),
         ("export scheme", "导出方案"),
         ("exports", "导出目录"),

@@ -147,6 +147,13 @@ struct CachedFile {
 ///
 /// 侧栏搜索每敲一个字符都会重查整个项目；没有缓存时每个键位都要把所有文本文件
 /// 重新读盘。这里把"文件 → 行"缓存起来，文件没变（mtime/len 相同）就直接复用；
+/// 项目搜索选项：默认忽略大小写、子串匹配。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SearchOptions {
+    pub case_sensitive: bool,
+    pub whole_word: bool,
+}
+
 /// 变了才重读。`last_stats()` 返回本次查询读盘/命中缓存的文件数，供测试与 STATE 用。
 #[derive(Default)]
 pub struct SearchIndex {
@@ -165,7 +172,18 @@ impl SearchIndex {
         (self.scanned, self.cached)
     }
 
+    #[cfg(test)]
     pub fn search(&mut self, root: &Path, query: &str, max_hits: usize) -> Vec<SearchHit> {
+        self.search_with(root, query, max_hits, SearchOptions::default())
+    }
+
+    pub fn search_with(
+        &mut self,
+        root: &Path,
+        query: &str,
+        max_hits: usize,
+        options: SearchOptions,
+    ) -> Vec<SearchHit> {
         self.scanned = 0;
         self.cached = 0;
         let mut hits = Vec::new();
@@ -173,7 +191,7 @@ impl SearchIndex {
             return hits;
         }
         let mut seen = std::collections::HashSet::new();
-        self.search_dir(root, query, max_hits, &mut hits, &mut seen);
+        self.search_dir(root, query, max_hits, options, &mut hits, &mut seen);
         self.files.retain(|path, _| seen.contains(path));
         hits
     }
@@ -183,6 +201,7 @@ impl SearchIndex {
         dir: &Path,
         query: &str,
         max_hits: usize,
+        options: SearchOptions,
         hits: &mut Vec<SearchHit>,
         seen: &mut std::collections::HashSet<PathBuf>,
     ) {
@@ -207,7 +226,7 @@ impl SearchIndex {
             }
             let path = item.path();
             if path.is_dir() {
-                self.search_dir(&path, query, max_hits, hits, seen);
+                self.search_dir(&path, query, max_hits, options, hits, seen);
                 continue;
             }
             if !is_text_candidate(&path) {
@@ -221,7 +240,7 @@ impl SearchIndex {
             }
             seen.insert(path.clone());
             let remaining = max_hits - hits.len();
-            hits.extend(self.search_file(&path, query, remaining, meta));
+            hits.extend(self.search_file(&path, query, remaining, meta, options));
         }
     }
 
@@ -231,6 +250,7 @@ impl SearchIndex {
         query: &str,
         limit: usize,
         meta: std::fs::Metadata,
+        options: SearchOptions,
     ) -> Vec<SearchHit> {
         let mtime = meta.modified().ok();
         let len = meta.len();
@@ -261,7 +281,7 @@ impl SearchIndex {
         };
         let mut hits = Vec::new();
         for (index, line) in cached.lines.iter().enumerate() {
-            if let Some(byte) = line.find(query) {
+            if let Some(byte) = find_match(line, query, options) {
                 let col = line[..byte].chars().count();
                 hits.push(SearchHit {
                     path: path.to_path_buf(),
@@ -276,6 +296,48 @@ impl SearchIndex {
         }
         hits
     }
+}
+
+fn is_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
+/// 在行内找第一个满足选项的匹配；返回字节下标（用于算列）。
+fn find_match(line: &str, query: &str, options: SearchOptions) -> Option<usize> {
+    if options.case_sensitive && !options.whole_word {
+        return line.find(query);
+    }
+    let haystack = if options.case_sensitive {
+        line.to_string()
+    } else {
+        line.to_lowercase()
+    };
+    let needle = if options.case_sensitive {
+        query.to_string()
+    } else {
+        query.to_lowercase()
+    };
+    if needle.is_empty() {
+        return Some(0);
+    }
+    let mut start = 0;
+    while start <= haystack.len() {
+        let offset = haystack[start..].find(&needle)?;
+        let byte = start + offset;
+        let end = byte + needle.len();
+        let boundary_ok = if options.whole_word {
+            let before = line[..byte].chars().next_back();
+            let after = line[end..].chars().next();
+            !before.map(is_word_char).unwrap_or(false) && !after.map(is_word_char).unwrap_or(false)
+        } else {
+            true
+        };
+        if boundary_ok {
+            return Some(byte);
+        }
+        start = byte + needle.len().max(1);
+    }
+    None
 }
 
 /// 在目录内逐行搜索，返回最多 `max_hits` 条命中（一次性索引，仅供测试用）。
@@ -426,6 +488,37 @@ mod tests {
         assert_eq!(hits[0].line, 1);
         assert_eq!(hits[0].col, 0);
         assert_eq!(hits[1].line, 4);
+    }
+
+    #[test]
+    fn search_options_case_and_whole_word() {
+        let tree = TempTree::new("search-options");
+        fs::write(
+            tree.root.join("m.py"),
+            "Def compute():\norder = 1\norderly = 2\n",
+        )
+        .unwrap();
+        let mut index = SearchIndex::new();
+
+        // 默认忽略大小写。
+        let hits = index.search_with(&tree.root, "def", 10, SearchOptions::default());
+        assert_eq!(hits.len(), 1);
+
+        // 区分大小写时 `def` 不命中 `Def`。
+        let ops = SearchOptions {
+            case_sensitive: true,
+            whole_word: false,
+        };
+        assert!(index.search_with(&tree.root, "def", 10, ops).is_empty());
+
+        // 全词匹配只命中 `order` 行，不含 `orderly`。
+        let ops = SearchOptions {
+            case_sensitive: false,
+            whole_word: true,
+        };
+        let hits = index.search_with(&tree.root, "order", 10, ops);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].line, 2);
     }
 
     #[test]
