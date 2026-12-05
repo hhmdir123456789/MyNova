@@ -645,11 +645,17 @@ impl GuiApp {
             self.show_status("当前文件还没有路径");
             return;
         };
-        let Ok(base) = std::fs::read_to_string(&path) else {
+        let base = std::fs::read_to_string(&path).ok();
+        let Some(base) = base else {
             self.show_status("读取磁盘失败");
             return;
         };
-        let Some(theirs_path) = FileDialog::new().set_title("选择 theirs 文件").pick_file() else {
+        // 自动化测试/脚本可用环境变量绕过文件选择框（GUI 里仍走 FileDialog）。
+        let theirs_path = match std::env::var("MYNOVA_MERGE_THEIRS") {
+            Ok(custom) if !custom.trim().is_empty() => Some(PathBuf::from(custom)),
+            _ => FileDialog::new().set_title("选择 theirs 文件").pick_file(),
+        };
+        let Some(theirs_path) = theirs_path else {
             return;
         };
         let Ok(theirs) = std::fs::read_to_string(&theirs_path) else {
@@ -7126,6 +7132,7 @@ impl GuiApp {
             } else {
                 Some(self.preedit.clone())
             },
+            debug_line: self.debug.frames.first().map(|frame| frame.line),
         };
 
         if std::env::var_os("MYNOVA_DEBUG_RENDER").is_some() {
@@ -7210,6 +7217,7 @@ impl GuiApp {
                     ],
                     "clip_right": frame.clip_right.map(|value| value as f64),
                 },
+                "frame_vertices": self.renderer.last_vertex_count(),
                 "find": {
                     "total": self.editor.find_results.len(),
                     "current": self.editor.current_find_index,
@@ -7224,6 +7232,7 @@ impl GuiApp {
                     "active": self.debug.active,
                     "status": self.debug.status,
                     "stopped_at": self.debug.frames.first().map(|frame| frame.location()),
+                    "highlight_line": self.debug.frames.first().map(|frame| frame.line),
                     "frames": self.debug.frames.len(),
                     "variables": &self.debug.variables,
                     "breakpoints": self

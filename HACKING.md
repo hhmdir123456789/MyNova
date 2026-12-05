@@ -789,3 +789,25 @@ E2E 的 `Prepare` 跑 Python 会往 stderr 打 asyncssh 的 cryptography 弃用�
 
 计数：`cargo test --workspace` **233 passed / 22 套件 / 0 warning**；E2E 默认 21 条
 （+opt-in `debug-real` / `ssh`），共 23 条。
+
+### 3.37 逐块对比/三路合并 E2E、长行顶点压测、调试行高亮、查找去分配（2026-12-05）
+
+按 STATE 下一步 1–4 连着做完：
+
+1. **逐块对比 / 三路合并用例**（`hunks` / `merge`）
+   - `open_hunks` 不需要对话框：先输入一个 `Z` 把缓冲区改脏，再命令面板 `hunks`，
+     断言底部面板出现 `Zdef` 行。
+   - `three_way_merge` 原来强制 `FileDialog` 选 theirs；加
+     `MYNOVA_MERGE_THEIRS` 环境变量旁路（GUI 仍走对话框），E2E 用它指 fixture，
+     断言合并结果含 `value = 99`。
+2. **长行顶点压测**（`longline`）：`Renderer` 记 `last_vertices`，`STATE.frame_vertices`
+   暴露；`Prepare` 生成 20000 字符单行，断言 `frame_vertices <= 20000` 且行数=1
+   （实测 3024——GLYPH_CLIP_SLACK 之外的字形在顶点期就被跳过）。
+3. **调试暂停行高亮**：`Frame.debug_line`（1-based），渲染器在正文行叠一层淡黄底；
+   `STATE.debug.highlight_line`，E2E `debug` 断言暂停时 `highlight_line=2`。
+4. **文件内查找去分配**：`Search::search_with` 的非正则路径不再 `text.chars().collect()`
+   成 `Vec<char>`，改成"最近 N 个字符"的滑窗（保留重叠命中/整词/大小写语义）；
+   新单测 10k 上限与整词+忽略大小写。大文件查询少一次 O(n) 拷贝，界面仍靠防抖限频。
+
+计数：`cargo test --workspace` **235 passed / 22 套件 / 0 warning**；E2E 默认 24 条
+（+opt-in 2 条，共 26 条）。

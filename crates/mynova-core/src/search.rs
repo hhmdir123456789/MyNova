@@ -84,42 +84,47 @@ impl Search {
         if needle.is_empty() {
             return Vec::new();
         }
-        let hay: Vec<char> = text.chars().collect();
-        if hay.len() < needle.len() {
-            return Vec::new();
-        }
-
+        // 流式滑窗：不再把整篇文本复制成 Vec<char>（大文件查找省一次 O(n) 分配）。
+        // window 里保存最近 needle.len() 个字符及其 (line, col)；每读一个字符滑一格，
+        // 重叠命中因此天然保留。
+        let mut chars = text.chars().peekable();
+        let mut window: Vec<(char, usize, usize)> = Vec::with_capacity(needle.len());
+        let mut before: Option<char> = None;
+        let mut window_start = 0usize;
         let mut line = 0usize;
         let mut col = 0usize;
-        let mut i = 0usize;
-        while i + needle.len() <= hay.len() {
-            // 先比首字符，减少大多数位置的全长比较；忽略大小写仅对 ASCII 生效
-            let first_ok = if options.case_sensitive {
-                hay[i] == needle[0]
-            } else {
-                hay[i].eq_ignore_ascii_case(&needle[0])
-            };
-            let matched = first_ok
-                && (1..needle.len()).all(|k| {
-                    if options.case_sensitive {
-                        hay[i + k] == needle[k]
-                    } else {
-                        hay[i + k].eq_ignore_ascii_case(&needle[k])
-                    }
-                });
-            if matched {
+
+        while let Some(ch) = chars.next() {
+            if window.len() == needle.len() {
+                before = window.remove(0).0.into();
+                window_start += 1;
+            }
+            window.push((ch, line, col));
+
+            if window.len() == needle.len() {
+                let matched = window
+                    .iter()
+                    .zip(needle.iter())
+                    .all(|((text_ch, _, _), needle_ch)| {
+                        if options.case_sensitive {
+                            text_ch == needle_ch
+                        } else {
+                            text_ch.eq_ignore_ascii_case(needle_ch)
+                        }
+                    });
                 let before_ok = !options.whole_word
-                    || i == 0
-                    || !is_word(hay[i - 1]);
+                    || before.map(|previous| !is_word(previous)).unwrap_or(true);
                 let after_ok = !options.whole_word
-                    || i + needle.len() >= hay.len()
-                    || !is_word(hay[i + needle.len()]);
-                if before_ok && after_ok {
+                    || chars
+                        .peek()
+                        .map(|next| !is_word(*next))
+                        .unwrap_or(true);
+                if matched && before_ok && after_ok {
                     self.results.push(SearchResult {
-                        start: i,
-                        end: i + needle.len(),
-                        line,
-                        col,
+                        start: window_start,
+                        end: window_start + needle.len(),
+                        line: window[0].1,
+                        col: window[0].2,
                         text: query.to_string(),
                     });
                     if self.results.len() >= 10_000 {
@@ -127,13 +132,13 @@ impl Search {
                     }
                 }
             }
-            if hay[i] == '\n' {
+
+            if ch == '\n' {
                 line += 1;
                 col = 0;
             } else {
                 col += 1;
             }
-            i += 1;
         }
         self.results.clone()
     }
@@ -156,5 +161,40 @@ impl Search {
             self.current_index - 1
         };
         Some(&self.results[self.current_index])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_overlapping_matches_on_a_long_line_without_buffering_whole_text() {
+        let text = "x".repeat(20_000);
+        let mut search = Search::new();
+        let results = search.search_with(&text, "xxx", SearchOptions::default());
+        // 重叠命中 19998 处，但结果上限 10000。
+        assert_eq!(results.len(), 10_000);
+        assert_eq!((results[0].start, results[0].end), (0, 3));
+        assert_eq!((results[1].start, results[1].end), (1, 4));
+        assert_eq!(results[0].text, "xxx");
+    }
+
+    #[test]
+    fn whole_word_and_case_insensitive_still_work() {
+        let mut search = Search::new();
+        let text = "Foo foobar FOO\n";
+        let results = search.search_with(
+            text,
+            "foo",
+            SearchOptions {
+                case_sensitive: false,
+                whole_word: true,
+                regex: false,
+            },
+        );
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].line, 0);
+        assert_eq!(results[1].col, 11);
     }
 }

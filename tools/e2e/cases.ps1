@@ -1,6 +1,6 @@
-﻿# MyNova 窗口 E2E 冒烟用例（23 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（26 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
-# scissor / debug / wasm / notebook / ime / projectsearch / schemes；opt-in：debug-real / ssh）。
+# scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline；opt-in：debug-real / ssh）。
 #
 # 依赖（已构建好，脚本不会重新编译主应用）：
 #   target\debug\mynova-app.exe
@@ -477,6 +477,54 @@ function Assert-AltDragCase {
     return "Alt+拖拽 3 行矩形选区（STATE #$dragged），输入后 aZa/bZb/cZc（STATE #$typed）"
 }
 
+# 逐块对比：改一行后命令面板 hunks，底部面板显示 diff 块。
+function Assert-HunksCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    if ($states.Count -eq 0) { throw '没有收到 STATE 行（MYNOVA_DEBUG_STATE 没生效？）' }
+    $hit = -1
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $panel = $states[$i].panel
+        if ($null -eq $panel -or -not $panel.visible) { continue }
+        $joined = (@($panel.lines) -join "`n")
+        if ($joined -match 'Zdef|逐块对比') { $hit = $i; break }
+    }
+    if ($hit -lt 0) { throw '逐块对比面板没有出现 diff 内容' }
+    return "逐块对比：面板显示 diff（STATE #$hit，modified=$($states[$hit].modified)）"
+}
+
+# 三路合并：MYNOVA_MERGE_THEIRS 指定 theirs，结果进新标签。
+function Assert-MergeCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    if ($states.Count -eq 0) { throw '没有收到 STATE 行（MYNOVA_DEBUG_STATE 没生效？）' }
+    $hit = -1
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $lines = @($states[$i].lines)
+        if ($lines | Where-Object { $_ -match 'value = 99' }) { $hit = $i; break }
+    }
+    if ($hit -lt 0) { throw '三路合并结果里没有 theirs 的 value = 99' }
+    return "三路合并：结果含 theirs 的 value = 99（STATE #$hit）"
+}
+
+# 长行顶点压测：20000 字符单行，顶点数必须被右裁剪限制住（<= 20000）。
+function Assert-LonglineCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    if ($states.Count -eq 0) { throw '没有收到 STATE 行（MYNOVA_DEBUG_STATE 没生效？）' }
+    $hit = -1
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $vertices = [int]$states[$i].frame_vertices
+        $lineCount = @($states[$i].lines).Count
+        if ($vertices -gt 0 -and $vertices -le 20000 -and $lineCount -eq 1) { $hit = $i; break }
+    }
+    if ($hit -lt 0) {
+        $last = "vertices=$($states[-1].frame_vertices), lines=$(@($states[-1].lines).Count)"
+        throw "长行没有满足顶点上限或行数不对（最后：$last）"
+    }
+    return "长行：20000 字符单行，frame_vertices=$($states[$hit].frame_vertices)（STATE #$hit）"
+}
+
 # 项目搜索（侧栏）：打开 fixtures/project 文件夹 → Ctrl+Shift+F → 输入 def，
 # 断言命中 2 个文件，且后续字符走内容缓存（search.cached>=2）。
 function Assert-ProjectSearchCase {
@@ -678,6 +726,7 @@ function Assert-DebugCase {
         $debug = $states[$i].debug
         if (-not $debug.active) { continue }
         if ("$($debug.stopped_at)" -notmatch 'debug_demo\.py:2$') { continue }
+        if ([int]$debug.highlight_line -ne 2) { continue }
         if (@($debug.variables) -contains 'value = 42  (int)') {
             $stoppedAt = $i
             break
@@ -776,6 +825,13 @@ function Invoke-MyNovaCaseOnce {
         Write-Host "== 用例 $name =="
         Write-Host "   文件: $openFile"
         if ($Case['Expect']) { Write-Host "   期望: $($Case['Expect'])" }
+
+        # 每条用例开始前清空崩溃备份目录：上一条用例被强杀时可能留下 .bak，
+        # 新进程会弹「恢复最近备份」模态挡住按键（hunks/debug 曾因此偶发失败）。
+        if ($e2eBackupDir -and (Test-Path -LiteralPath $e2eBackupDir)) {
+            Get-ChildItem -LiteralPath $e2eBackupDir -Force -ErrorAction SilentlyContinue |
+                Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+        }
 
         # 重定向应用 stdout/stderr：留下启动日志，也作为 STATE 断言的来源。
         $proc = Start-Process -FilePath $AppExe -ArgumentList ('"' + $startTarget + '"') `
@@ -1340,6 +1396,49 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-SchemesCase $ctx }
         Expect = '方案面板：显示「演示方案」（来自 .mynova/schemes/demo.json）'
+    },
+    @{
+        # 逐块对比：先改一行（标题带 *），命令面板 hunks 打开底部 diff 面板。
+        Name          = 'hunks'
+        Fixture       = 'debug_demo.py'
+        AllowModified = $true
+        MinNonWhite   = 0.2
+        Steps         = @(
+            # 先 ESC：前一条用例被强杀时可能留下恢复提示模态，会吞掉按键。
+            @{ Keys = 'ESC,Z'; PostMs = 300; Png = 'hunks-edited.png' },
+            @{ Keys = 'CTRL+SHIFT+P,hunks,ENTER'; PostMs = 800; Png = 'hunks.png' }
+        )
+        Check  = { param($ctx) Assert-HunksCase $ctx }
+        Expect = '逐块对比：改一行后 hunks 面板显示 diff（Zdef 行）'
+    },
+    @{
+        # 三路合并：MYNOVA_MERGE_THEIRS 指定 theirs（绕过文件选择框），结果进新标签。
+        Name          = 'merge'
+        Fixture       = 'debug_demo.py'
+        AllowModified = $true
+        Env           = @{ MYNOVA_MERGE_THEIRS = (Join-Path $FixtureDir 'merge_theirs.py') }
+        MinNonWhite   = 0.2
+        Steps         = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,merge,ENTER'; PostMs = 900; Png = 'merge.png' }
+        )
+        Check  = { param($ctx) Assert-MergeCase $ctx }
+        Expect = '三路合并：结果里出现 theirs 的 value = 99'
+    },
+    @{
+        # 长行顶点压测：20000 字符单行，顶点数必须被右裁剪限制（<= 20000）。
+        Name        = 'longline'
+        MinNonWhite = 0.2
+        Prepare     = {
+            $path = Join-Path $env:TEMP 'mynova-longline-e2e.py'
+            $line = ('x' * 20000) + "`n"
+            [System.IO.File]::WriteAllText($path, $line, [System.Text.UTF8Encoding]::new($false))
+            return $path
+        }
+        Steps       = @(
+            @{ Keys = 'ESC'; PostMs = 600; Png = 'longline.png' }
+        )
+        Check  = { param($ctx) Assert-LonglineCase $ctx }
+        Expect = '长行：20000 字符单行，frame_vertices<=20000 且行数=1'
     },
     @{
         # 真实 debugpy 联调（opt-in，需 pip install debugpy）：默认套件不跑。

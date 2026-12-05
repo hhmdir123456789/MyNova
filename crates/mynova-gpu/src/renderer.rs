@@ -324,6 +324,8 @@ pub struct Frame {
     pub extra_cursors: Vec<usize>,
     /// IME 预编辑串（画在主光标处；None/空串表示没有预编辑）
     pub preedit: Option<String>,
+    /// 调试暂停的当前行（1-based）；画一层淡黄色高亮。
+    pub debug_line: Option<usize>,
     /// 额外选区（文档字符范围）
     pub extra_selections: Vec<(usize, usize)>,
     /// 顶部菜单栏（右侧对齐）
@@ -355,6 +357,8 @@ pub struct Renderer {
     /// `build_vertices` 里"正文层"占用的顶点区间（正文行循环之前/之后各记一次）。
     /// 渲染时只对这一段设 scissor，其余 UI（侧栏/顶栏/面板/状态栏/菜单）不受影响。
     body_range: (usize, usize),
+    /// 上一帧总顶点数（长行压测/STATE 用）。
+    last_vertices: usize,
     next_y: u32,
     row_height: u32,
     glyphs: HashMap<(char, u8), Glyph>,
@@ -543,6 +547,7 @@ impl Renderer {
             config,
             clip_right: f32::MAX,
             body_range: (0, 0),
+            last_vertices: 0,
             pipeline,
             bind_group,
             atlas,
@@ -578,6 +583,11 @@ impl Renderer {
         self.size
     }
 
+    /// 上一帧生成的顶点总数（长行压测/STATE 断言用）。
+    pub fn last_vertex_count(&self) -> usize {
+        self.last_vertices
+    }
+
     /// 窗口里能放下的正文行数（已扣掉顶栏、状态栏与上下边距）。
     pub fn visible_lines(&self) -> usize {
         self.visible_lines_with(false)
@@ -604,6 +614,7 @@ impl Renderer {
             );
         }
         let vertices = self.build_vertices(frame);
+        self.last_vertices = vertices.len();
         let (body_start, body_end) = self.body_range;
         let scissor = scissor_rect(self.clip_right, self.config.width, self.config.height);
         if std::env::var_os("MYNOVA_DEBUG_RENDER").is_some() {
@@ -1161,6 +1172,18 @@ impl Renderer {
                     width - gutter_x - gutter_w,
                     line_h,
                     self.color(frame.line_highlight, 0.6),
+                    &mut vertices,
+                );
+            }
+
+            // 调试暂停行：淡黄底，和当前行高亮叠加也能看出来。
+            if frame.debug_line == Some(line.number) {
+                self.push_rect(
+                    gutter_x + gutter_w,
+                    y_top,
+                    width - gutter_x - gutter_w,
+                    line_h,
+                    self.color([230, 200, 80], 0.22),
                     &mut vertices,
                 );
             }

@@ -52,6 +52,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   E2E 用 `tools/mock_dap.py`（协议级假适配器）验证：F9 第 2 行 → 暂停
   `debug_demo.py:2` 且 `value=42` → continue 后 terminated。
 - **Notebook 垂直切片**（2026-12-05 第六轮，按 `software-dev.md` 选角色：数据工程师为主、Rust 重构专家/测试自动化工程师为辅）：`mynova-notebook` 从 12 行占位变成 nbformat 4 文档模型（`Notebook::parse/to_json`，schema 契约 + 错误带 cell 下标）+ 持久 Python 内核（`tools/notebook_kernel.py`，行 JSON 协议、5s 超时、`Drop` 杀进程）；命令面板「Notebook 演示」跑内置 3 单元 demo，面板显示 `x = 21` 与 `stdout: hello notebook → 42`；`STATE.notebook` 暴露 `cells/outputs/visible`。6 条单测。
+- **逐块对比/三路合并 E2E、长行压测、调试行高亮、查找去分配**（2026-12-05 第十二轮，连续做 STATE 下一步 1–4）：
+  - `hunks`（改一行 → hunks 面板）与 `merge`（`MYNOVA_MERGE_THEIRS` 旁路文件对话框）两条 E2E。
+  - 长行压测：`Renderer.last_vertex_count()` → `STATE.frame_vertices`；20000 字符单行实测 **2256** 顶点（≤20000 上限）。
+  - 调试暂停行：`Frame.debug_line` 淡黄底 + `STATE.debug.highlight_line`，E2E `debug` 断言 `highlight_line=2`。
+  - 文件内查找：`Search` 改为滑窗，不再 `Vec<char>` 拷贝全文（重叠/整词/大小写照旧），+2 单测（20k 行 10k 上限、整词+忽略大小写）。
+  - E2E 稳定性：每条用例前清空崩溃备份目录（上一条被强杀留下的 `.bak` 会弹恢复模态吞按键，hunks 曾因此失败）。
 - **侧栏 E2E 补齐**（2026-12-05 第十一轮）：`cases.ps1` 支持 `Folder` 用例字段（文件夹启动，标题 `未命名 - MyNova 编辑器`）；新增 `projectsearch`（`Ctrl+Shift+F` 输入 `def`，断言 `STATE.search.hits=2/cached=2`，把 3.35 的缓存带进真实 UI）与 `schemes`（命令面板 `schemes` 打开方案面板，断言含「演示方案」）。fixture `tools/e2e/fixtures/project/`。
 - **项目搜索内容缓存**（2026-12-05 第十轮）：`explorer::SearchIndex` 按 `mtime+len` 缓存文件行，侧栏搜索跨键位复用；`STATE.search {hits,scanned,cached}` 暴露命中/读盘/缓存数；2 条单测（第二次全命中缓存、改文件后失效）。文件内查找仍全文扫描（正在编辑的文本建索引收益为负），靠防抖限频，作为已知限制保留。
 - **IME 内联预编辑**（2026-12-05 第九轮）：`Frame.preedit` + renderer 在主光标处画半透明紫底/文本/下划线（走正文 scissor）；命令面板「IME 预编辑演示」注入 `にほんご`（与 `Ime::Preedit` 同一渲染路径），`STATE.ime.preedit` + `docs/e2e/ime.png` 为证据。**诚实标注**：真实输入法事件没在 E2E 里合成，真机输入仍需手工确认。
@@ -72,23 +78,23 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   `DapClient::send_request` 不等待）；telemetry output 过滤；scopes 用真实 frame id。
   E2E 新增 opt-in 用例 `debug-real`（默认跳过，`-Only debug-real`）：停在
   `debug_demo.py:3` 且 `value=42`。
-- E2E：默认 **21/21 PASS（退出码 0，一次通过，2026-12-05 11:55–12:01）**，
+- E2E：默认 **24/24 PASS（退出码 0，一次通过，2026-12-05 12:21–12:27）**，
   opt-in **2/2 PASS**（`debug-real` 真实 debugpy、`ssh` 系统 OpenSSH 连本地 asyncssh fixture）：
   startup/menu/settings/find/terminal/panel + folding + git（模态分两步）+ multicursor
   + settingskeys + altclick + foldclick（含像素断言）+ gitdiff（git diff 面板）
   + altdrag（3 行矩形选区 + 三行同改）+ scissor（正文段 scissor + 4 段区域 ink）
-  + debug（mock 断点）+ wasm（沙箱）+ notebook（内核）+ ime（预编辑）+ projectsearch（侧栏搜索缓存）+ schemes（方案面板）；截图与 `*.app.log` 在 `docs/e2e/`。
+  + debug（断点+行高亮）+ wasm + notebook + ime + projectsearch + schemes + hunks（逐块对比）+ merge（三路合并）+ longline（长行压测）；截图与 `*.app.log` 在 `docs/e2e/`。
 - 崩溃恢复 E2E：`recovery.ps1` **3/3 PASS（2026-12-05 07:41，退出码 0）**——
   自动备份（`.bak` 68 B + meta 1 个）/ 恢复副本（标题带 `*`）/ 清空备份（4→0）。
-- 测试：**233 passed**（22 套件；LSP 7 + 终端 15 条随迁移归到对应 crate，
+- 测试：**235 passed**（22 套件；LSP 7 + 终端 15 条随迁移归到对应 crate，
   +2 项目搜索缓存），0 failed，0 warning；`tools/e2e-core` 13、`tools/e2e` CLI 3。
 
 ## 下一步（按顺序，别扩展）
 
 1. 已知限制：文件内查找仍全文扫描（防抖限频；索引在编辑场景收益为负）。项目搜索已加 mtime 缓存。
-2. 逐块对比 / 三路合并 的截图用例（若 UI 已实现）；菜单其余子项可继续补。
+2. 菜单其余子项可继续补截图用例（About、运行记录等）。
 3. 改了备份/恢复后重跑 `recovery.ps1`；改了窗口/按键/鼠标路径重跑 `cases.ps1`
-   （默认 21 条；`debug-real` 改了调试器路径时另跑 `-Only debug-real`，
+   （默认 24 条；`debug-real` 改了调试器路径时另跑 `-Only debug-real`，
    `ssh` 改了远端传输时另跑 `-Only ssh`）。
 4. 性能：scissor 后顶点数不再被正文右裁剪截断，长行（>1 万字符）需要测一次
    顶点缓冲上限；必要时恢复"超出可视区即跳过"的更早阈值。
