@@ -268,6 +268,8 @@ pub struct GuiApp {
     pub notebook_lines: Option<Vec<String>>,
     pub notebook_cells: usize,
     pub notebook_outputs: Vec<String>,
+    /// 最近一次 Notebook 源文本（用于另存为 .py / 导出 .ipynb）。
+    pub notebook_source: Option<String>,
     /// SSH 面板内容（`None` 表示没跑过）。
     pub remote_lines: Option<Vec<String>>,
     pub remote_target: String,
@@ -430,6 +432,7 @@ impl GuiApp {
             notebook_lines: None,
             notebook_cells: 0,
             notebook_outputs: Vec::new(),
+            notebook_source: None,
             remote_lines: None,
             remote_target: String::new(),
             remote_connected: false,
@@ -1564,6 +1567,8 @@ impl GuiApp {
             "WASM 沙箱" => self.run_wasm_demo(),
             "Notebook 演示" => self.run_notebook_demo(),
             "Notebook：打开" => self.run_notebook_open(),
+            "Notebook：另存为 .py" => self.save_notebook_as_py(),
+            "Notebook：导出 .ipynb" => self.export_notebook_ipynb(),
             "Notebook：编辑原始 JSON" => self.edit_notebook_raw(),
             "SSH 演示" => self.run_ssh_demo(),
             "SSH：读取远程文件" => self.read_remote_file(),
@@ -3242,6 +3247,63 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn notebook_cells(&self) -> Option<Vec<mynova_notebook::Cell>> {
+        let source = self.notebook_source.as_ref()?;
+        if source.trim_start().starts_with('{') {
+            mynova_notebook::Notebook::parse(source)
+                .ok()
+                .map(|notebook| notebook.cells)
+        } else {
+            Some(mynova_notebook::parse_percent(source))
+        }
+    }
+
+    fn notebook_output_path(&self, default_name: &str) -> Option<std::path::PathBuf> {
+        if let Ok(path) = std::env::var("MYNOVA_NOTEBOOK_OUT") {
+            if !path.trim().is_empty() {
+                return Some(std::path::PathBuf::from(path));
+            }
+        }
+        rfd::FileDialog::new()
+            .set_file_name(default_name)
+            .save_file()
+    }
+
+    fn save_notebook_as_py(&mut self) {
+        let Some(cells) = self.notebook_cells() else {
+            self.show_status("先执行一次「Notebook：打开」再另存为");
+            return;
+        };
+        let Some(path) = self.notebook_output_path("notebook.py") else {
+            return;
+        };
+        let text = mynova_notebook::serialize_percent(&cells);
+        match std::fs::write(&path, text) {
+            Ok(()) => self.show_status(&format!("Notebook 已另存为：{}", path.display())),
+            Err(err) => self.show_status(&format!("另存为失败：{err}")),
+        }
+        self.window.request_redraw();
+    }
+
+    fn export_notebook_ipynb(&mut self) {
+        let Some(cells) = self.notebook_cells() else {
+            self.show_status("先执行一次「Notebook：打开」再导出");
+            return;
+        };
+        let Some(path) = self.notebook_output_path("notebook.ipynb") else {
+            return;
+        };
+        let notebook = mynova_notebook::Notebook { cells };
+        match notebook.to_json().and_then(|text| {
+            std::fs::write(&path, text)
+                .map_err(|err| anyhow::anyhow!("写入失败：{err}"))
+        }) {
+            Ok(()) => self.show_status(&format!("Notebook 已导出：{}", path.display())),
+            Err(err) => self.show_status(&format!("导出失败：{err:#}")),
+        }
+        self.window.request_redraw();
+    }
+
     fn run_notebook_open(&mut self) {
         let source = match std::env::var("MYNOVA_NOTEBOOK") {
             Ok(path) if !path.trim().is_empty() => match std::fs::read_to_string(path) {
@@ -3279,6 +3341,7 @@ impl GuiApp {
     }
 
     fn run_notebook_source(&mut self, source: &str) {
+        self.notebook_source = Some(source.to_string());
         let mut lines: Vec<String> = Vec::new();
         let mut outputs: Vec<String> = Vec::new();
         let mut cells = 0usize;
@@ -7249,6 +7312,8 @@ const PALETTE_COMMANDS: &[&str] = &[
     "WASM 沙箱",
     "Notebook 演示",
     "Notebook：打开",
+    "Notebook：另存为 .py",
+    "Notebook：导出 .ipynb",
     "Notebook：编辑原始 JSON",
     "SSH 演示",
     "SSH：读取远程文件",
@@ -7421,6 +7486,8 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("wasm sandbox", "WASM 沙箱"),
         ("notebook demo", "Notebook 演示"),
         ("notebook open", "Notebook：打开"),
+        ("notebook save py", "Notebook：另存为 .py"),
+        ("notebook export ipynb", "Notebook：导出 .ipynb"),
         ("notebook edit", "Notebook：编辑原始 JSON"),
         ("ssh demo", "SSH 演示"),
         ("ssh read", "SSH：读取远程文件"),

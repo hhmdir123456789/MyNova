@@ -1,4 +1,4 @@
-﻿# MyNova 窗口 E2E 冒烟用例（50 类，含 4 条 opt-in：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（52 类，含 4 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
 # scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline / treeops / contentpanel / contentclick / tabclose / tabdrag / about / runs / debugcond / debugattach / sidebarmenu / debugthreads / debugcondclear / runsdelete / shortcuts / runsdetail / runsexport / schemeexport；opt-in：debug-real / ssh）。
 #
@@ -737,6 +737,29 @@ function Assert-SshReadCase {
         }
     }
     throw "没有读取远程文件（最后 status=$($states[-1].status)）"
+}
+
+# Notebook 另存 .py：输出文件含 # %% 与 cell 内容。
+function Assert-NotebookSavePyCase {
+    param($Ctx)
+    $path = $env:MYNOVA_NOTEBOOK_OUT
+    if (-not (Test-Path -LiteralPath $path)) { throw "另存 .py 没有生成文件：$path" }
+    $text = Get-Content -LiteralPath $path -Raw -Encoding UTF8
+    if ($text -notmatch '# %%') { throw '.py 输出里没有 # %% cell 标记' }
+    if ($text -notmatch 'hello notebook') { throw '.py 输出里没有 hello notebook' }
+    return "另存 .py：$path 含 cell 标记与内容"
+}
+
+# Notebook 导出 .ipynb：JSON 可解析、nbformat=4、3 个 cell。
+function Assert-NotebookExportCase {
+    param($Ctx)
+    $path = $env:MYNOVA_NOTEBOOK_OUT
+    if (-not (Test-Path -LiteralPath $path)) { throw "导出 .ipynb 没有生成文件：$path" }
+    $json = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ([int]$json.nbformat -ne 4) { throw "导出 nbformat=$($json.nbformat)" }
+    $count = @($json.cells).Count
+    if ($count -ne 3) { throw "导出 cells=$count" }
+    return "导出 .ipynb：nbformat=4、3 cells"
 }
 
 # 编码切换：GBK fixture 按 UTF-8 重开后 STATE.encoding 变化。
@@ -1737,6 +1760,40 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-NotebookCase $ctx }
         Expect = 'Notebook：py:percent cells.py，3 单元输出 42/hello notebook'
+    },
+    @{
+        # 文本 cell 源另存为 .py（MYNOVA_NOTEBOOK_OUT 指定输出路径）。
+        Name        = 'notebooksavepy'
+        Fixture     = 'debug_demo.py'
+        Env         = @{
+            MYNOVA_NOTEBOOK     = (Join-Path $FixtureDir 'cells.py')
+            MYNOVA_NOTEBOOK_OUT = (Join-Path $env:TEMP 'mynova-e2e-savepy.py')
+        }
+        Cleanup     = { Remove-Item (Join-Path $env:TEMP 'mynova-e2e-savepy.py') -Force -ErrorAction SilentlyContinue }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,notebook,SPACE,open,ENTER'; PostMs = 3000 },
+            @{ Keys = 'CTRL+SHIFT+P,notebook,SPACE,save,SPACE,py,ENTER'; PostMs = 800; Png = 'notebooksavepy.png' }
+        )
+        Check  = { param($ctx) Assert-NotebookSavePyCase $ctx }
+        Expect = 'Notebook：另存 .py 含 # %% 与内容'
+    },
+    @{
+        # ipynb 导出（MYNOVA_NOTEBOOK_OUT 指定输出路径）。
+        Name        = 'notebookexport'
+        Fixture     = 'debug_demo.py'
+        Env         = @{
+            MYNOVA_NOTEBOOK     = (Join-Path $FixtureDir 'demo.ipynb')
+            MYNOVA_NOTEBOOK_OUT = (Join-Path $env:TEMP 'mynova-e2e-export.ipynb')
+        }
+        Cleanup     = { Remove-Item (Join-Path $env:TEMP 'mynova-e2e-export.ipynb') -Force -ErrorAction SilentlyContinue }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,notebook,SPACE,open,ENTER'; PostMs = 3000 },
+            @{ Keys = 'CTRL+SHIFT+P,notebook,SPACE,export,SPACE,ipynb,ENTER'; PostMs = 800; Png = 'notebookexport.png' }
+        )
+        Check  = { param($ctx) Assert-NotebookExportCase $ctx }
+        Expect = 'Notebook：导出 .ipynb（nbformat 4、3 cells）'
     },
     @{
         # SSH 垂直切片（opt-in，需要 asyncssh 起本地 fixture 服务端）：

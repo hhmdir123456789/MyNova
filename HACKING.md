@@ -1202,3 +1202,17 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **249 passed / 22 套件 / 0 warning**；E2E 默认 46 条
 （+opt-in 4 条，共 50 条）。
+
+### 3.58 Notebook 文本源闭环：另存 .py / 导出 .ipynb（2026-12-06）
+
+- **`Notebook：另存为 .py`**（`notebook save py`）：用 `serialize_percent` 把当前
+  Notebook 的 cells 写成 `# %%` 文本；**`Notebook：导出 .ipynb`**（`notebook export ipynb`）
+  用 `Notebook::to_json` 写 nbformat 4.5。输出路径优先 `MYNOVA_NOTEBOOK_OUT`，否则文件对话框。
+- `notebook_source` 记录最近一次打开的源文本；`notebook_cells()` 按内容自动区分
+  ipynb/percent，两个命令共用。
+- E2E：`notebooksavepy`（输出文件含 `# %%` 与 `hello notebook`）、`notebookexport`
+  （读回 JSON：`nbformat=4`、3 cells），均一次通过。单测补 `to_json` roundtrip。
+- **仍未做**：sidecar 输出、cell UI、MCP cell API、把 `.py` 保存回原文件而不是另存。
+
+计数：`cargo test --workspace` **250 passed / 22 套件 / 0 warning**；E2E 默认 48 条
+（+opt-in 4 条，共 52 条）。

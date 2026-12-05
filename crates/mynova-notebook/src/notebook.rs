@@ -118,6 +118,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn to_json_roundtrips_parsed_cells() {
+        let notebook = Notebook::parse(DEMO_NOTEBOOK).unwrap();
+        let text = notebook.to_json().unwrap();
+        let again = Notebook::parse(&text).unwrap();
+        assert_eq!(again, notebook);
+    }
+
+    #[test]
     fn parses_demo_notebook() {
         let notebook = Notebook::parse(DEMO_NOTEBOOK).unwrap();
         assert_eq!(notebook.cells.len(), 3);
