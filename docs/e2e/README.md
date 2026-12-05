@@ -1,11 +1,11 @@
-# docs/e2e — 十九条窗口用例的截图证据（18 条默认 + 1 条 opt-in）
+# docs/e2e — 二十条窗口用例的截图证据（18 条默认 + 2 条 opt-in）
 
-由 `tools/e2e/cases.ps1` 生成（2026-12-05 07:35–07:40）。脚本只做 **tools/e2e*** 范围内的
+由 `tools/e2e/cases.ps1` 生成（2026-12-05 10:13–10:17）。脚本只做 **tools/e2e*** 范围内的
 自动化，不重新编译主应用，直接使用现有的 `target\debug\mynova-app.exe`。
 
 覆盖 16 类冒烟：`startup` / `menu` / `settings` / `find` / `terminal` / `panel` /
 `folding` / `git` / `multicursor` / `settingskeys` / `altclick` / `foldclick` /
-`gitdiff` / `altdrag` / `scissor` / `debug` / `wasm` / `notebook`；opt-in：`debug-real`（真实 debugpy）。
+`gitdiff` / `altdrag` / `scissor` / `debug` / `wasm` / `notebook`；opt-in：`debug-real`（真实 debugpy）、`ssh`（真实 OpenSSH 连本地 fixture）。
 
 ## 用例与期望
 
@@ -25,41 +25,62 @@
 | `foldclick` | 打开 `fixtures/fold.py` → 点第 6 行 `def second` 行号槽的 `-` → 再点同一位置 | `foldclick.png`（行号 1..6，`folded_starts=[6]`，像素区域 ink=0.0000）；`foldclick-open.png`（展开回 1..8，同一区域 ink=0.0306） |
 | `gitdiff` | `%TEMP%` 临时仓库（base 已提交 + 1 处未提交改动）→ `Ctrl+Shift+P` → `compare with disk` → `Enter` | 底部面板显示 `git diff` 的 patch（`diff --git` / `---` / `+++` / `@@` / `-print('base')` / `+print('changed')`），状态栏「git diff：+1 -1」 |
 | `altdrag` | 打开 `fixtures/multi.py` → `Alt`+拖拽：第 1 行第 1 列 → 第 3 行第 2 列 → 输入 `Z` | `STATE`：`cursors=[0,1,2]` + `extra_selections=2`；输入后 `aZa`/`bZb`/`cZc`（三行同改） |
-| `scissor` | 打开 README（右侧 Content 面板可见）；`MYNOVA_DEBUG_RENDER=1` | `SCISSOR body=186..8322 clip=1584/1882 applied=true`；区域 ink：正文 0.0693、面板空白 0.0000、面板文字 0.1010、状态栏 0.3649 |
+| `scissor` | 打开 README（右侧 Content 面板可见）；`MYNOVA_DEBUG_RENDER=1` | `SCISSOR body=186..8322 clip=1584/1882 applied=true`；区域 ink：正文 0.0693、面板空白 0.0000、面板文字 0.1011、状态栏 0.3641 |
 | `debug` | 打开 `fixtures/debug_demo.py` → `↓` → `F9`（第 2 行断点）→ `Ctrl+Shift+P` → `debug start` → 等 mock 停住 → `debug continue` | `STATE.debug.breakpoints=[2]`；`stopped_at=debug_demo.py:2`、`variables=[value = 42  (int)]`；continue 后 `active=false`；`debug.png` 显示「调试（DAP）」面板 |
 | `wasm` | 打开 README → `Ctrl+Shift+P` → `wasm sandbox` → Enter | `STATE.wasm.value=42`、`logs=["hello from wasm"]`、面板可见；`wasm.png` 显示「WASM 沙箱（fuel 上限 · 无 WASI）」 |
 | `notebook` | 打开任意文件 → `Ctrl+Shift+P` → `notebook demo` → Enter | `STATE.notebook.cells=3`、`outputs` 含 `42` 与 `hello notebook`、面板可见；`notebook.png` 显示「Notebook（nbformat 4 · Python 内核）」 |
+| `ssh`（opt-in） | 命令面板 `ssh demo`；`Prepare` 起本地 asyncssh fixture（127.0.0.1:2222）并生成 ed25519 私钥，`Cleanup` 收尾 | `STATE.remote.connected=true`、stdout 含 `mynova-ssh-ok`；`ssh.png` 显示 `目标：mynova@127.0.0.1:2222` |
 | `debug-real`（opt-in） | 同 `debug`，但 `MYNOVA_DAP="python -m debugpy.adapter"`，断点在第 3 行；需 `pip install debugpy` | 真实 debugpy 停在 `debug_demo.py:3`、`value = 42  (int)`；`debug-real.png` |
 
 `panel` 的按键串在脚本里写成
 `ESC,CTRL+SHIFT+P,toggle,SPACE,r,i,g,h,t,SPACE,p,a,n,e,l,ENTER`，原因见下文
 「命令面板输入 toggle right panel 的两个坑」。
 
-## 本次运行结果（2026-12-05 09:04–09:09）
+## 本次运行结果（2026-12-05 10:13–10:17）
 
 `powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1` 退出码 **0**，
 **18/18 PASS，一次通过（无重试）**，单次运行约 5 分钟：
 
 | 用例 | PNG | 大小 | 中心非白比例 | 画面 / 断言 |
 |---|---|---|---|---|
-| `startup` | `docs/e2e/startup.png` | 845,580 B | 1.0000 | README 正文 + 标签栏 + 菜单栏 + 右侧 Content 面板 |
-| `menu` | `docs/e2e/menu.png` | 870,982 B | 1.0000 | 右上角「编辑」下拉（撤销/重做/…/格式化文档），状态栏「已隐藏右侧面板」 |
-| `settings` | `docs/e2e/settings.png` | 789,035 B | 1.0000 | 居中「设置」模态：主题 深色、保存时格式化 关、三个按钮 |
-| `find` | `docs/e2e/find.png` | 847,242 B | 1.0000 | 查找栏「查找: MYNOVA  1/43」+ 正文黄色高亮；**全程无点击**，`STATE.find.total=43, pending=false` |
-| `terminal` | `docs/e2e/terminal.png` | 649,261 B | 1.0000 | 终端面板（PTY cmd.exe）+ `C:\...\MyNova>ECHO E2E` / `E2E` / 新提示符 |
-| `panel` | `docs/e2e/panel.png` | 847,114 B | 1.0000 | 右侧 Content 面板消失、只剩图标栏；状态栏「已隐藏右侧面板」 |
-| `folding` | `docs/e2e/folding.png` | 117,685 B | 1.0000 | 行号 `1,5,6,7,8`，`STATE.folded=1`，状态栏「已折叠」；行号槽显示 `-`/`+` |
-| `git` | `docs/e2e/git-modal.png` + `git.png` | 116,494 B | 1.0000 | 模态分两步打开/输入；`git log` 第 2 个提交 `e2e commit`、工作区干净、状态栏 `⎇ master` |
-| `multicursor` | `docs/e2e/multicursor-typed.png` + `multicursor.png` | 111,822 B | 1.0000 | `lines=Xaaa,Xbbb` + `cursors=2` → 一次 `Ctrl+Z` 回到 `aaa,bbb` 且 `modified=false` |
-| `settingskeys` | `docs/e2e/settingskeys-{open,swallow,format,closed}.png` | 845,738 B | 1.0000 | 模态期间 `modified=false`；`format_on_save` false→true；再 `↓+Enter` 关闭 |
-| `altclick` | `docs/e2e/altclick{,-before,-typed}.png` | 116,336 B | 1.0000 | `Alt`+点击 → `cursors=[0,2]`；输入 `Y` → 两行同改 |
-| `foldclick` | `docs/e2e/foldclick{,-before,-open}.png` | 126,051 B | 1.0000 | 点行号槽 `-` → 行号 1..6；再点 → 1..8；区域 ink 0.0000 / 0.0306 |
-| `gitdiff` | `docs/e2e/gitdiff.png` | 153,634 B | 1.0000 | 底部面板显示 `git diff` patch（`diff --git` / `+print('changed')`），状态栏「git diff：+1 -1」 |
-| `altdrag` | `docs/e2e/altdrag{,-before,-typed}.png` | 111,809 B | 1.0000 | 3 行矩形选区（`extra_selections=2`）；输入 `Z` → `aZa`/`bZb`/`cZc` |
-| `scissor` | `docs/e2e/scissor{,-body,-panel-empty,-panel-text,-status}.png` | 845,739 B | 1.0000 | `SCISSOR body=186..8322 clip=1584/1882 applied=true`；ink：正文 0.0693、面板空白 0.0000、面板文字 0.1010、状态栏 0.3649 |
-| `debug` | `docs/e2e/debug{,-breakpoint,-continued}.png` | 142,704 B | 1.0000 | `F9` 断点行 2；`debug start` 后 `stopped_at=debug_demo.py:2`、`variables=["value = 42  (int)"]`；`debug continue` 后 `active=false` |
-| `wasm` | `docs/e2e/wasm.png` | 158,472 B | 1.0000 | 命令面板「WASM 沙箱」→ `STATE.wasm.value=42`、`logs=["hello from wasm"]`、面板可见（fuel 上限/无 WASI） |
-| `notebook` | `docs/e2e/notebook.png` | 151,115 B | 1.0000 | 命令面板「Notebook 演示」→ `STATE.notebook.cells=3`、`outputs` 含 `42` 与 `hello notebook`、面板可见 |
+| `startup` | `docs/e2e/startup.png` | 845,499 B | 1.0000 | README 正文 + 标签栏 + 菜单栏 + 右侧 Content 面板 |
+| `menu` | `docs/e2e/menu.png` | 871,064 B | 1.0000 | 右上角「编辑」下拉（撤销/重做/…/格式化文档），状态栏「已隐藏右侧面板」 |
+| `settings` | `docs/e2e/settings.png` | 788,850 B | 1.0000 | 居中「设置」模态：主题 深色、保存时格式化 关、三个按钮 |
+| `find` | `docs/e2e/find.png` | 846,951 B | 1.0000 | 查找栏「查找: MYNOVA  1/43」+ 正文黄色高亮；**全程无点击**，`STATE.find.total=43, pending=false` |
+| `terminal` | `docs/e2e/terminal.png` | 649,161 B | 1.0000 | 终端面板（PTY cmd.exe）+ `C:\...\MyNova>ECHO E2E` / `E2E` / 新提示符 |
+| `panel` | `docs/e2e/panel.png` | 847,175 B | 1.0000 | 右侧 Content 面板消失、只剩图标栏；状态栏「已隐藏右侧面板」 |
+| `folding` | `docs/e2e/folding.png` | 121,033 B | 1.0000 | 行号 `1,5,6,7,8`，`STATE.folded=1`，状态栏「已折叠」；行号槽显示 `-`/`+` |
+| `git` | `docs/e2e/git-modal.png` + `git.png` | 116,386 B | 1.0000 | 模态分两步打开/输入；`git log` 第 2 个提交 `e2e commit`、工作区干净、状态栏 `⎇ master` |
+| `multicursor` | `docs/e2e/multicursor-typed.png` + `multicursor.png` | 111,677 B | 1.0000 | `lines=Xaaa,Xbbb` + `cursors=2` → 一次 `Ctrl+Z` 回到 `aaa,bbb` 且 `modified=false` |
+| `settingskeys` | `docs/e2e/settingskeys-{open,swallow,format,closed}.png` | 843,562 B | 1.0000 | 模态期间 `modified=false`；`format_on_save` false→true；再 `↓+Enter` 关闭 |
+| `altclick` | `docs/e2e/altclick{,-before,-typed}.png` | 114,317 B | 1.0000 | `Alt`+点击 → `cursors=[0,2]`；输入 `Y` → 两行同改 |
+| `foldclick` | `docs/e2e/foldclick{,-before,-open}.png` | 124,223 B | 1.0000 | 点行号槽 `-` → 行号 1..6；再点 → 1..8；区域 ink 0.0000 / 0.0306 |
+| `gitdiff` | `docs/e2e/gitdiff.png` | 151,371 B | 1.0000 | 底部面板显示 `git diff` patch（`diff --git` / `+print('changed')`），状态栏「git diff：+1 -1」 |
+| `altdrag` | `docs/e2e/altdrag{,-before,-typed}.png` | 109,581 B | 1.0000 | 3 行矩形选区（`extra_selections=2`）；输入 `Z` → `aZa`/`bZb`/`cZc` |
+| `scissor` | `docs/e2e/scissor{,-body,-panel-empty,-panel-text,-status}.png` | 844,217 B | 1.0000 | `SCISSOR body=186..8322 clip=1584/1882 applied=true`；ink：正文 0.0693、面板空白 0.0000、面板文字 0.1011、状态栏 0.3641 |
+| `debug` | `docs/e2e/debug{,-breakpoint,-continued}.png` | 137,784 B | 1.0000 | `F9` 断点行 2；`debug start` 后 `stopped_at=debug_demo.py:2`、`variables=["value = 42  (int)"]`；`debug continue` 后 `active=false` |
+| `wasm` | `docs/e2e/wasm.png` | 156,486 B | 1.0000 | 命令面板「WASM 沙箱」→ `STATE.wasm.value=42`、`logs=["hello from wasm"]`、面板可见（fuel 上限/无 WASI） |
+| `notebook` | `docs/e2e/notebook.png` | 149,129 B | 1.0000 | 命令面板「Notebook 演示」→ `STATE.notebook.cells=3`、`outputs` 含 `42` 与 `hello notebook`、面板可见 |
+
+### opt-in：`debug-real`（真实 debugpy，2026-12-05 08:12–08:16）
+
+`powershell -File tools\e2e\cases.ps1 -Only debug-real` 退出码 **0**，1/1 PASS：
+
+| 用例 | PNG | 大小 | 断言 |
+|---|---|---|---|
+| `debug-real` | `docs/e2e/debug-real{,-breakpoint,-continued}.png` | 141,017 B | 真实 `debugpy.adapter`（1.8.22）：F9 第 3 行 → 暂停 `debug_demo.py:3`、`value=42`（STATE #23）→ `debug continue` 后 terminated（STATE #38） |
+
+默认不跑（`OptIn`）：需要 `pip install debugpy`，且真实调试器启动比 mock 慢（`debug start` 后等 6s）。
+
+### opt-in：`ssh`（系统 OpenSSH 连本地 fixture，2026-12-05 10:08–10:12）
+
+`powershell -File tools\e2e\cases.ps1 -Only ssh` 退出码 **0**，1/1 PASS：
+
+| 用例 | PNG | 大小 | 断言 |
+|---|---|---|---|
+| `ssh` | `docs/e2e/ssh.png` | 158,346 B | 系统 `ssh` 连 `mynova@127.0.0.1:2222`（asyncssh fixture），`STATE.remote.connected=true`、输出 `mynova-ssh-ok echo mynova-ssh-ok`（STATE #15） |
+
+默认不跑：`Prepare` 会 `pip install asyncssh`（缺才装）、生成临时私钥并起 fixture 服务端；`Cleanup` 杀服务端、删私钥。
 
 截图均为 1900×1000（DPI 感知后的物理像素）。同目录 `.log` 是 e2e 的
 `center_nonwhite` / 退出码信息；`*.app.log` 是应用 stderr（含每帧 `STATE` JSON，
@@ -343,7 +364,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -File to
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -NoLock
 ```
 
-脚本输出 `docs/e2e/{startup,menu,settings,find,terminal,panel,folding,git,gitdiff,settingskeys-*,altclick*,foldclick*,altdrag*,scissor*,debug*,wasm,notebook}.png`
+脚本输出 `docs/e2e/{startup,menu,settings,find,terminal,panel,folding,git,gitdiff,settingskeys-*,altclick*,foldclick*,altdrag*,scissor*,debug*,wasm,notebook,ssh}.png`
 和 `multicursor-{typed,}.png`，以及同名 `.log`（e2e 的 `center_nonwhite` 与退出码）
 和 `<case>.app.log`（应用 stderr，含 `STATE` 行）。退出码：0 = 全部 PASS，
 1 = 有用例失败，2 = 没拿到桌面锁（未启动 GUI）。
@@ -357,7 +378,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -NoLock
 ## 工具单测
 
 `tools/e2e-core` 13 passed（含 3 条中心比例 + 3 条区域墨迹 + 拖拽解析断言）、`tools/e2e` 的 CLI 测试 3 passed
-（新增「坏修饰键在找窗口前就失败」）；`mynova-gpu` 4 passed（模态几何 + scissor 矩形 + 光标列边界 + 折叠标记范围）；`mynova-core` 67 passed（含 2 条列块选择）；`mynova-debug` 10 passed（分帧 / 断点 / 调用栈与变量解析）；`mynova-wasm` 7 passed（沙箱燃料/能力/解析）；`mynova-notebook` 6 passed（nbformat 解析/内核执行）；`cargo build` 0 warning。
+（新增「坏修饰键在找窗口前就失败」）；`mynova-gpu` 4 passed（模态几何 + scissor 矩形 + 光标列边界 + 折叠标记范围）；`mynova-core` 67 passed（含 2 条列块选择）；`mynova-debug` 10 passed（分帧 / 断点 / 调用栈与变量解析）；`mynova-wasm` 7 passed（沙箱燃料/能力/解析）；`mynova-notebook` 6 passed（nbformat 解析/内核执行）；`mynova-remote` 7 passed（SSH 目标/参数/假 ssh）；`cargo build` 0 warning。
 
 ## 崩溃恢复用例（`tools/e2e/recovery.ps1`）
 

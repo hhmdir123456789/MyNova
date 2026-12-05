@@ -1,8 +1,8 @@
-//! 远程开发（SSH / Docker / WSL）—— 占位 crate
+//! 远程开发（SSH）：复用系统 OpenSSH 客户端执行远端命令。
 //!
-//! 目前只有类型骨架，没有真实网络连接。不要把这里的 `SshSession`
-//! 当成可用的 SSH 实现。
+//! 不自己实现 SSH 加密；`MYNOVA_SSH` 可覆盖 ssh 可执行文件，
+//! `MYNOVA_SSH_TARGET` / `MYNOVA_SSH_KEY` 提供 GUI 演示用的目标与私钥。
 
 pub mod ssh_session;
 
-pub use ssh_session::SshSession;
+pub use ssh_session::{RemoteOutput, SshSession, SshTarget};

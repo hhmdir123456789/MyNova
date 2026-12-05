@@ -239,6 +239,11 @@ pub struct GuiApp {
     pub notebook_lines: Option<Vec<String>>,
     pub notebook_cells: usize,
     pub notebook_outputs: Vec<String>,
+    /// SSH 面板内容（`None` 表示没跑过）。
+    pub remote_lines: Option<Vec<String>>,
+    pub remote_target: String,
+    pub remote_connected: bool,
+    pub remote_stdout: String,
     pub completion: Option<CompletionState>,
     pub completion_rx: Option<Receiver<Vec<lsp::CompletionItem>>>,
     pub terminal: TerminalState,
@@ -369,6 +374,10 @@ impl GuiApp {
             notebook_lines: None,
             notebook_cells: 0,
             notebook_outputs: Vec::new(),
+            remote_lines: None,
+            remote_target: String::new(),
+            remote_connected: false,
+            remote_stdout: String::new(),
             completion: None,
             completion_rx: None,
             terminal: TerminalState::new(),
@@ -1352,6 +1361,7 @@ impl GuiApp {
             "调试停止" => self.stop_debug(true),
             "WASM 沙箱" => self.run_wasm_demo(),
             "Notebook 演示" => self.run_notebook_demo(),
+            "SSH 演示" => self.run_ssh_demo(),
             "Git 提交" => {
                 // 只在真实仓库里打开模态：没有 .git 时直接提示，避免提交到用户
                 // 没意识到的目录（E2E 也在临时仓库里跑）。
@@ -3208,6 +3218,71 @@ impl GuiApp {
                 self.notebook_outputs.clear();
                 self.notebook_lines = Some(vec![format!("Notebook 执行失败：{err:#}")]);
                 self.show_status("Notebook 执行失败");
+            }
+        }
+        self.panel.visible = true;
+        self.lsp.show_diagnostics = false;
+        self.terminal.active = false;
+        self.window.request_redraw();
+    }
+
+    /// SSH 演示：用系统 OpenSSH 客户端连 MYNOVA_SSH_TARGET，跑一条标记命令。
+    fn run_ssh_demo(&mut self) {
+        let spec = std::env::var("MYNOVA_SSH_TARGET").unwrap_or_default();
+        let key = std::env::var("MYNOVA_SSH_KEY")
+            .ok()
+            .filter(|value| !value.is_empty());
+        if spec.trim().is_empty() {
+            self.remote_target.clear();
+            self.remote_connected = false;
+            self.remote_stdout.clear();
+            self.remote_lines = Some(vec![
+                "未配置 MYNOVA_SSH_TARGET（格式 user@host:port）".to_string(),
+                "示例：MYNOVA_SSH_TARGET=mynova@127.0.0.1:2222".to_string(),
+            ]);
+            self.show_status("SSH：未配置目标");
+            self.panel.visible = true;
+            self.window.request_redraw();
+            return;
+        }
+        let mut target = match mynova_remote::SshTarget::parse(&spec) {
+            Ok(target) => target,
+            Err(err) => {
+                self.remote_target = spec.clone();
+                self.remote_connected = false;
+                self.remote_lines = Some(vec![format!("SSH 目标解析失败：{err}")]);
+                self.show_status("SSH：目标格式错误");
+                self.panel.visible = true;
+                self.window.request_redraw();
+                return;
+            }
+        };
+        if let Some(key) = key {
+            target = target.with_key(key);
+        }
+        let session = mynova_remote::SshSession::new(target);
+        let destination = format!("{}:{}", session.target.destination(), session.target.port);
+        match session.connect() {
+            Ok(output) => {
+                self.remote_target = destination;
+                self.remote_connected = true;
+                self.remote_stdout = output.stdout.trim().to_string();
+                self.remote_lines = Some(vec![
+                    format!("目标：{}", self.remote_target),
+                    "传输：系统 OpenSSH 客户端（BatchMode，超时 5s）".to_string(),
+                    format!("远端输出：{}", self.remote_stdout),
+                ]);
+                self.show_status("SSH：连接成功");
+            }
+            Err(err) => {
+                self.remote_target = destination;
+                self.remote_connected = false;
+                self.remote_stdout.clear();
+                self.remote_lines = Some(vec![
+                    format!("目标：{}", self.remote_target),
+                    format!("连接失败：{err:#}"),
+                ]);
+                self.show_status("SSH：连接失败");
             }
         }
         self.panel.visible = true;
@@ -6092,6 +6167,20 @@ impl GuiApp {
                     bg: self.theme.gutter_bg,
                     title_fg: self.theme.status_fg,
                 })
+            } else if let Some(lines) = &self.remote_lines {
+                let mut panel_lines = Vec::new();
+                for text in lines {
+                    panel_lines.push(PanelLine {
+                        text: format!("  {text}"),
+                        color: [180, 210, 180],
+                    });
+                }
+                Some(PanelView {
+                    title: "SSH（系统 OpenSSH 客户端）".to_string(),
+                    lines: panel_lines,
+                    bg: self.theme.gutter_bg,
+                    title_fg: self.theme.status_fg,
+                })
             } else if self.show_outline {
                 let mut lines: Vec<PanelLine> = self
                     .outline_items
@@ -7148,6 +7237,12 @@ impl GuiApp {
                     "outputs": &self.notebook_outputs,
                     "visible": self.notebook_lines.is_some(),
                 },
+                "remote": {
+                    "target": self.remote_target,
+                    "connected": self.remote_connected,
+                    "stdout": self.remote_stdout,
+                    "visible": self.remote_lines.is_some(),
+                },
                 "status": frame.status,
             });
             eprintln!("STATE {state}");
@@ -7480,6 +7575,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "调试停止",
     "WASM 沙箱",
     "Notebook 演示",
+    "SSH 演示",
     "取消方案验收",
     "切换方案状态",
     "保存并格式化",
@@ -7627,6 +7723,7 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("debug stop", "调试停止"),
         ("wasm sandbox", "WASM 沙箱"),
         ("notebook demo", "Notebook 演示"),
+        ("ssh demo", "SSH 演示"),
         ("cancel acceptance", "取消方案验收"),
         ("cycle scheme", "切换方案状态"),
         ("format and save", "保存并格式化"),

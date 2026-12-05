@@ -52,6 +52,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   E2E 用 `tools/mock_dap.py`（协议级假适配器）验证：F9 第 2 行 → 暂停
   `debug_demo.py:2` 且 `value=42` → continue 后 terminated。
 - **Notebook 垂直切片**（2026-12-05 第六轮，按 `software-dev.md` 选角色：数据工程师为主、Rust 重构专家/测试自动化工程师为辅）：`mynova-notebook` 从 12 行占位变成 nbformat 4 文档模型（`Notebook::parse/to_json`，schema 契约 + 错误带 cell 下标）+ 持久 Python 内核（`tools/notebook_kernel.py`，行 JSON 协议、5s 超时、`Drop` 杀进程）；命令面板「Notebook 演示」跑内置 3 单元 demo，面板显示 `x = 21` 与 `stdout: hello notebook → 42`；`STATE.notebook` 暴露 `cells/outputs/visible`。6 条单测。
+- **SSH 垂直切片**（2026-12-05 第七轮，按 `software-dev.md` 选角色：网络工程师为主、安全工程师/测试自动化工程师为辅）：`mynova-remote` 从 36 行占位变成 `SshTarget`（`user@host[:port]` 解析）+ `SshSession`（复用系统 OpenSSH：BatchMode、ConnectTimeout=5、accept-new 主机密钥、命令作为单个参数，不拼 shell；`MYNOVA_SSH` 可换可执行文件）；命令面板「SSH 演示」读 `MYNOVA_SSH_TARGET`/`MYNOVA_SSH_KEY`，`STATE.remote` 暴露 `target/connected/stdout`。7 条单测（目标/参数/假 ssh/缺程序报错）。
 - **WASM 沙箱垂直切片**（2026-12-05 第五轮，按 `software-dev.md` 选角色：WebAssembly
   工程师为主、Rust 重构专家/测试自动化工程师为辅）：`mynova-wasm` 从 12 行占位变成
   `Sandbox`（Wasmtime **29**，燃料上限 1e6、无 WASI、只暴露 `mynova.log`、单条日志
@@ -66,30 +67,31 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   `DapClient::send_request` 不等待）；telemetry output 过滤；scopes 用真实 frame id。
   E2E 新增 opt-in 用例 `debug-real`（默认跳过，`-Only debug-real`）：停在
   `debug_demo.py:3` 且 `value=42`。
-- E2E：默认 **18/18 PASS（退出码 0，一次通过，2026-12-05 09:04–09:09）**，
-  opt-in `debug-real` **1/1 PASS**：
+- E2E：默认 **18/18 PASS（退出码 0，一次通过，2026-12-05 10:13–10:17）**，
+  opt-in **2/2 PASS**（`debug-real` 真实 debugpy、`ssh` 系统 OpenSSH 连本地 asyncssh fixture）：
   startup/menu/settings/find/terminal/panel + folding + git（模态分两步）+ multicursor
   + settingskeys + altclick + foldclick（含像素断言）+ gitdiff（git diff 面板）
   + altdrag（3 行矩形选区 + 三行同改）+ scissor（正文段 scissor + 4 段区域 ink）
   + debug（mock 断点 + DAP 面板）+ wasm（沙箱 demo）+ notebook（nbformat + 内核）；截图与 `*.app.log` 在 `docs/e2e/`。
 - 崩溃恢复 E2E：`recovery.ps1` **3/3 PASS（2026-12-05 07:41，退出码 0）**——
   自动备份（`.bak` 68 B + meta 1 个）/ 恢复副本（标题带 `*`）/ 清空备份（4→0）。
-- 测试：**224 passed**（+10 mynova-debug、+7 mynova-wasm、+6 mynova-notebook），22 套件，
+- 测试：**231 passed**（+10 mynova-debug、+7 mynova-wasm、+6 mynova-notebook、+7 mynova-remote），22 套件，
   0 failed，0 warning；`tools/e2e-core` 13、`tools/e2e` CLI 3。
 
 ## 下一步（按顺序，别扩展）
 
-1. SSH（`mynova-remote`，36 行）是最后一个占位 crate：做垂直切片或明确不做。
-2. `mynova-lsp` / `mynova-terminal` 两个占位 crate 与 app 里的真实实现并存：
-   把 `app/src/lsp.rs`、`pty.rs`+`ansi.rs` 迁到 crate 层，保持测试全绿。
-3. 已知简化：12 IME 预编辑只显示在状态栏；23 不恢复窗口位置；19 搜索无索引
+1. 三个占位 crate（Notebook / WASM / SSH）都已有垂直切片；下一步把
+   `app/src/lsp.rs`、`pty.rs`+`ansi.rs` 迁到 `mynova-lsp` / `mynova-terminal` crate 层，
+   保持测试全绿。
+2. 已知简化：12 IME 预编辑只显示在状态栏；23 不恢复窗口位置；19 搜索无索引
    （大文件全文扫描 + 防抖）。
-4. 侧栏/菜单还没 E2E 的画面：逐块对比、三路合并、方案面板；补截图用例即可。
-5. 改了备份/恢复后重跑 `recovery.ps1`；改了窗口/按键/鼠标路径重跑 `cases.ps1`
-   （默认 18 条；`debug-real` 改了调试器路径时另跑 `-Only debug-real`）。
-6. 性能：scissor 后顶点数不再被正文右裁剪截断，长行（>1 万字符）需要测一次
+3. 侧栏/菜单还没 E2E 的画面：逐块对比、三路合并、方案面板；补截图用例即可。
+4. 改了备份/恢复后重跑 `recovery.ps1`；改了窗口/按键/鼠标路径重跑 `cases.ps1`
+   （默认 18 条；`debug-real` 改了调试器路径时另跑 `-Only debug-real`，
+   `ssh` 改了远端传输时另跑 `-Only ssh`）。
+5. 性能：scissor 后顶点数不再被正文右裁剪截断，长行（>1 万字符）需要测一次
    顶点缓冲上限；必要时恢复"超出可视区即跳过"的更早阈值。
-7. 调试增强：线程列表、单步后高亮当前行、条件/日志断点、`attach` 模式。
+6. 调试增强：线程列表、单步后高亮当前行、条件/日志断点、`attach` 模式。
 
 ## 已知坑
 
@@ -127,6 +129,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   `"source": "# 标题"` 含 `"#`，会提前终止 `r#"..."#`。
 - Notebook 内核是**持久子进程**：单元之间共享 globals；每次演示新起一个、`Drop` 杀掉，
   不要把它当成长驻服务（没有重启/断线重连）。
+- SSH 传输复用**系统 OpenSSH 客户端**（`MYNOVA_SSH` 可覆盖），不引 native 加密依赖；
+  命令永远作为一个独立参数传给 ssh，不要拼 shell 字符串。
+- E2E 的 `Prepare` 里跑 Python（asyncssh 会往 stderr 打弃用警告）必须临时
+  `$ErrorActionPreference='Continue'`，否则被脚本级 Stop 当终止错误。
+- 测试假 ssh 用 `SshSession::with_command(python, [fake_ssh.py])`：`with_program("python")`
+  会把 `-o BatchMode...` 当成 Python 自己的参数。
 - E2E 必须隔离 `MYNOVA_BACKUP_DIR`（`cases.ps1` 已指到 %TEMP%）：用户真实备份会弹
   「恢复最近备份」并吞掉按键，实测串到旧文件。
 - `cargo build --workspace` 会因 `mynova-mcp.exe` 被占用失败；用 `-p mynova-app`。

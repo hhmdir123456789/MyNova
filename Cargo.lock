@@ -1581,6 +1581,7 @@ dependencies = [
  "mynova-debug",
  "mynova-gpu",
  "mynova-notebook",
+ "mynova-remote",
  "mynova-wasm",
  "pollster 1.0.1",
  "portable-pty",
@@ -1663,8 +1664,6 @@ name = "mynova-remote"
 version = "0.6.0"
 dependencies = [
  "anyhow",
- "tokio",
- "tracing",
 ]
 
 [[package]]

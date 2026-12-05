@@ -1,6 +1,6 @@
-﻿# MyNova 窗口 E2E 冒烟用例（19 类，含 1 条 opt-in：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（20 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
-# scissor / debug / wasm / notebook；opt-in：debug-real）。
+# scissor / debug / wasm / notebook；opt-in：debug-real / ssh）。
 #
 # 依赖（已构建好，脚本不会重新编译主应用）：
 #   target\debug\mynova-app.exe
@@ -475,6 +475,28 @@ function Assert-AltDragCase {
     }
     if ($typed -lt 0) { throw '输入 Z 后三行没有同时替换（期望 aZa/bZb/cZc）' }
     return "Alt+拖拽 3 行矩形选区（STATE #$dragged），输入后 aZa/bZb/cZc（STATE #$typed）"
+}
+
+# SSH（opt-in）：系统 OpenSSH 客户端连本地 fixture 服务端（asyncssh），远端回标记。
+function Assert-SshCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    if ($states.Count -eq 0) { throw '没有收到 STATE 行（MYNOVA_DEBUG_STATE 没生效？）' }
+    $hit = -1
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $remote = $states[$i].remote
+        if ($null -eq $remote) { continue }
+        if (-not $remote.connected) { continue }
+        if ("$($remote.stdout)" -notmatch 'mynova-ssh-ok') { continue }
+        if (-not $states[$i].panel.visible) { continue }
+        $hit = $i
+        break
+    }
+    if ($hit -lt 0) {
+        $last = $states[-1].remote | ConvertTo-Json -Compress
+        throw "SSH 没有连接成功或缺少标记输出（最后：$last）"
+    }
+    return "SSH：连接 $($states[$hit].remote.target) 成功，远端输出含 mynova-ssh-ok（STATE #$hit）"
 }
 
 # Notebook：解析 nbformat 4 + Python 内核逐个执行代码单元，断言 3 单元/42/hello notebook。
@@ -1171,6 +1193,44 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-NotebookCase $ctx }
         Expect = 'Notebook 演示：3 个单元、代码单元输出 42 与 hello notebook、面板显示'
+    },
+    @{
+        # SSH 垂直切片（opt-in，需要 asyncssh 起本地 fixture 服务端）：
+        # 系统 OpenSSH 客户端 → 127.0.0.1:2222 → 远端回 mynova-ssh-ok。
+        #   powershell -File tools\e2e\cases.ps1 -Only ssh
+        Name        = 'ssh'
+        OptIn       = $true
+        Fixture     = 'debug_demo.py'
+        Env         = @{
+            MYNOVA_SSH_TARGET = 'mynova@127.0.0.1:2222'
+            MYNOVA_SSH_KEY    = (Join-Path $env:TEMP 'mynova-ssh-e2e-key')
+        }
+        Prepare     = {
+            $ErrorActionPreference = 'Continue'
+            $key = Join-Path $env:TEMP 'mynova-ssh-e2e-key'
+            python -c "import asyncssh" 2>$null
+            if ($LASTEXITCODE -ne 0) {
+                python -m pip install asyncssh 2>$null | Out-Null
+            }
+            Remove-Item $key -Force -ErrorAction SilentlyContinue
+            python -c "import asyncssh; open(r'$key','wb').write(asyncssh.generate_private_key('ssh-ed25519').export_private_key())"
+            $server = Start-Process -FilePath python -ArgumentList @('tools\ssh_fixture_server.py', '2222') `
+                -WorkingDirectory $Root -PassThru -WindowStyle Hidden
+            $script:sshServerPid = $server.Id
+            Start-Sleep -Seconds 2
+            return (Join-Path $Root 'tools\e2e\fixtures\debug_demo.py')
+        }
+        Cleanup     = {
+            $ErrorActionPreference = 'Continue'
+            if ($script:sshServerPid) { Stop-Process -Id $script:sshServerPid -Force -ErrorAction SilentlyContinue }
+            Remove-Item (Join-Path $env:TEMP 'mynova-ssh-e2e-key') -Force -ErrorAction SilentlyContinue
+        }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,ssh,SPACE,demo,ENTER'; PostMs = 2500; Png = 'ssh.png' }
+        )
+        Check  = { param($ctx) Assert-SshCase $ctx }
+        Expect = 'SSH 演示：连接 127.0.0.1:2222，远端输出 mynova-ssh-ok，面板显示'
     },
     @{
         # 真实 debugpy 联调（opt-in，需 pip install debugpy）：默认套件不跑。

@@ -4,9 +4,4 @@ version = "0.6.0"
 edition = "2021"
 
 [dependencies]
-# 暂时禁用 thrussh（Windows MSVC 编译问题）
-# thrussh = { workspace = true }
-# thrussh-keys = { workspace = true }
-tokio = { workspace = true }
 anyhow = { workspace = true }
-tracing = { workspace = true }

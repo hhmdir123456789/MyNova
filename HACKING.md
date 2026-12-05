@@ -662,3 +662,36 @@ WASI 资源耗尽一类老 advisories（我们本来就不用 WASI）。
 
 计数：`cargo test --workspace` **224 passed / 22 套件 / 0 warning**；E2E 默认 18 条
 （+opt-in `debug-real`）。
+
+### 3.32 SSH 垂直切片：复用系统 OpenSSH（2026-12-05）
+
+任务：最后一个占位 crate `mynova-remote`（36 行）。`agentctl route "SSH ..."` 仍把
+关键词匹配到 CEO，按 SKILL 用 `search` 人工收窄，取 **网络工程师（主）+ 安全工程师 +
+测试自动化工程师（辅）**。
+
+决策：**不自己实现 SSH 加密**（引入 libssh2/OpenSSL 或 russh 都是新 native/async 面），
+而是把 `ssh` 当传输层：
+
+- `SshTarget::parse("user@host[:port]")`，端口可选；`ssh_args()` 固定
+  `BatchMode=yes` / `ConnectTimeout=5` / `StrictHostKeyChecking=accept-new` /
+  `IdentitiesOnly=yes`，可选 `-i key`，**命令永远是最后一个独立参数**（不拼 shell）。
+- `SshSession::exec()` 起子进程收 stdout/stderr/状态；`connect()` 跑
+  `echo mynova-ssh-ok`，没有标记就算失败。`MYNOVA_SSH` 可换可执行文件。
+- 安全边界：主机密钥首次记录（accept-new），不做 `StrictHostKeyChecking=no`；
+  私钥路径由调用方给（`MYNOVA_SSH_KEY`），不读/打印私钥内容。
+- 单测 7 条：目标解析/拒绝非法目标/参数顺序与 `-i/-p`/假 ssh 执行/标记校验/
+  可执行文件缺失报错。
+- GUI：命令面板「SSH 演示」读 `MYNOVA_SSH_TARGET`/`MYNOVA_SSH_KEY`，面板显示目标、
+  传输方式、远端输出；`STATE.remote {target,connected,stdout,visible}`。
+- E2E：opt-in `ssh`——`Prepare` 里 `pip install asyncssh`（缺才装）+ 生成本地 ed25519
+  私钥 + 起 `tools/ssh_fixture_server.py`（127.0.0.1:2222，任意公钥都接受），
+  应用用系统 `ssh` 真连一次；断言 `STATE.remote.connected=true` 且 stdout 含
+  `mynova-ssh-ok`。`Cleanup` 杀服务端、删私钥。
+
+坑：测试里用 `python fake_ssh.py` 当假 ssh，`with_program("python")` 会把
+`-o BatchMode...` 当成 Python 参数；改用 `with_command(program, prefix_args)`。
+E2E 的 `Prepare` 跑 Python 会往 stderr 打 asyncssh 的 cryptography 弃用警告，
+必须在该 scriptblock 里临时 `$ErrorActionPreference='Continue'`（否则被 Stop 当错误）。
+
+计数：`cargo test --workspace` **231 passed / 22 套件 / 0 warning**；E2E 默认 18 条
+（+opt-in `debug-real` / `ssh`）。
