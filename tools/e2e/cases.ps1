@@ -601,14 +601,24 @@ function Assert-RunDetailCase {
     throw "没有看到运行详情（最后 lines=$(@($states[-1].panel.lines) -join ' | ')）"
 }
 
-# 导出方案：状态栏出现「已导出方案」。
+# 导出方案 + 导出目录：状态栏提示，随后面板列出 scheme-demo.json。
 function Assert-SchemeExportCase {
     param($Ctx)
     $states = @($Ctx.States)
+    $sawExport = $false
     for ($i = 0; $i -lt $states.Count; $i++) {
-        if ("$($states[$i].status)" -match '已导出方案') { return "已导出方案（STATE #$i）" }
+        if (-not $sawExport -and "$($states[$i].status)" -match '已导出方案') {
+            $sawExport = $true
+            continue
+        }
+        if ($sawExport -and "$($states[$i].panel.title)" -match '^导出目录') {
+            $lines = @($states[$i].panel.lines) -join "`n"
+            if ($lines -match 'scheme-demo\.json') {
+                return "导出方案 + 目录列表：scheme-demo.json（STATE #$i）"
+            }
+        }
     }
-    throw "没有看到导出方案提示（最后 status=$($states[-1].status)）"
+    throw "没有看到导出方案/导出目录（最后 title=$($states[-1].panel.title)）"
 }
 
 # 导出运行记录：状态栏出现「已导出运行记录」。
@@ -1647,10 +1657,11 @@ $cases = @(
         MinNonWhite = 0.2
         Steps       = @(
             @{ Keys = 'ESC,CTRL+SHIFT+P,schemes,ENTER'; PostMs = 500 },
-            @{ Keys = 'CTRL+SHIFT+P,export,SPACE,scheme,ENTER'; PostMs = 700; Png = 'schemeexport.png' }
+            @{ Keys = 'CTRL+SHIFT+P,export,SPACE,scheme,ENTER'; PostMs = 700 },
+            @{ Keys = 'CTRL+SHIFT+P,exports,ENTER'; PostMs = 600; Png = 'schemeexport.png' }
         )
         Check  = { param($ctx) Assert-SchemeExportCase $ctx }
-        Expect = '状态栏「已导出方案」'
+        Expect = '状态栏「已导出方案」+ 导出目录列出 scheme-demo.json'
     },
     @{
         # 逐块对比：先改一行（标题带 *），命令面板 hunks 打开底部 diff 面板。

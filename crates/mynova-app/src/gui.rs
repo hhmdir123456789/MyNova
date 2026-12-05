@@ -366,6 +366,8 @@ pub struct GuiApp {
     pub runs: Vec<crate::run::RunRecord>,
     pub run_selected: usize,
     pub show_runs: bool,
+    pub show_exports: bool,
+    pub export_files: Vec<String>,
     pub run_detail: bool,
     pub hunk_segments: Option<Vec<mynova_core::DiffSegment>>,
     pub hunk_choices: Vec<bool>,
@@ -509,6 +511,8 @@ impl GuiApp {
             runs: Vec::new(),
             run_selected: 0,
             show_runs: false,
+            show_exports: false,
+            export_files: Vec::new(),
             run_detail: false,
             hunk_segments: None,
             hunk_choices: Vec::new(),
@@ -1390,6 +1394,7 @@ impl GuiApp {
             "关闭标签" => self.close_tab(),
             "方案列表" => self.toggle_schemes(),
             "导出方案" => self.export_scheme_selected(),
+            "导出目录" => self.show_exports_panel(),
             "新建方案" => self.create_scheme(),
             "运行记录" => self.toggle_runs(),
             "删除运行记录" => self.remove_run_selected(),
@@ -3179,6 +3184,35 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn show_exports_panel(&mut self) {
+        let Some(root) = self.sidebar.root.clone() else {
+            self.show_status("先打开一个文件夹");
+            return;
+        };
+        let dir = root.join(".mynova").join("exports");
+        let mut files = Vec::new();
+        if let Ok(read_dir) = std::fs::read_dir(&dir) {
+            for entry in read_dir.flatten() {
+                if let Some(name) = entry.file_name().to_str() {
+                    files.push(name.to_string());
+                }
+            }
+        }
+        files.sort();
+        self.export_files = files;
+        self.show_exports = true;
+        self.panel.visible = true;
+        self.show_runs = false;
+        self.show_schemes = false;
+        self.show_outline = false;
+        self.show_conflicts = false;
+        self.diff_lines = None;
+        self.lsp.show_diagnostics = false;
+        self.terminal.active = false;
+        self.show_status(&format!("导出目录：{} 个文件（Esc 关闭）", self.export_files.len()));
+        self.window.request_redraw();
+    }
+
     fn export_scheme_selected(&mut self) {
         let Some(root) = self.sidebar.root.clone() else {
             return;
@@ -4667,6 +4701,16 @@ impl GuiApp {
                     return true;
                 }
                 _ => {}
+            }
+        }
+
+        // 导出目录：只响应 Esc（关闭）。
+        if self.panel.visible && self.show_exports {
+            if matches!(key_event.logical_key, Key::Named(NamedKey::Escape)) {
+                self.show_exports = false;
+                self.panel.visible = false;
+                self.window.request_redraw();
+                return true;
             }
         }
 
@@ -7138,6 +7182,27 @@ impl GuiApp {
                     bg: self.theme.gutter_bg,
                     title_fg: self.theme.status_fg,
                 })
+            } else if self.show_exports {
+                let lines: Vec<PanelLine> = if self.export_files.is_empty() {
+                    vec![PanelLine {
+                        text: "（导出目录为空：先执行「导出方案」或「导出运行记录」）".to_string(),
+                        color: self.theme.fg,
+                    }]
+                } else {
+                    self.export_files
+                        .iter()
+                        .map(|name| PanelLine {
+                            text: name.clone(),
+                            color: [120, 170, 230],
+                        })
+                        .collect()
+                };
+                Some(PanelView {
+                    title: format!("导出目录 ({})  Esc 关闭", self.export_files.len()),
+                    lines,
+                    bg: self.theme.gutter_bg,
+                    title_fg: self.theme.status_fg,
+                })
             } else if let Some(diff) = &self.diff_lines {
                 Some(PanelView {
                     title: "与磁盘比较  ← 接受磁盘版本 / → 保留编辑器版本 / Esc 关闭".to_string(),
@@ -8458,6 +8523,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "与磁盘比较",
     "方案列表",
     "导出方案",
+    "导出目录",
     "新建方案",
     "运行记录",
     "删除运行记录",
@@ -8618,6 +8684,7 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("compare with disk", "与磁盘比较"),
         ("schemes", "方案列表"),
         ("export scheme", "导出方案"),
+        ("exports", "导出目录"),
         ("new scheme", "新建方案"),
         ("runs", "运行记录"),
         ("delete run", "删除运行记录"),
@@ -8771,32 +8838,38 @@ fn signature_placeholders(detail: &str) -> Option<String> {
         return None;
     }
     let inner = &detail[start + 1..end];
-    let mut names = Vec::new();
+    let mut slots = Vec::new();
     for part in inner.split(',') {
         let part = part.trim().trim_start_matches('*');
         if part.is_empty() || part == "self" || part == "cls" {
             continue;
         }
-        let name = part
-            .split([':', '='])
+        let (declared, default) = match part.split_once('=') {
+            Some((declared, default)) => (declared, default.trim()),
+            None => (part, ""),
+        };
+        let name = declared
+            .split(':')
             .next()
             .unwrap_or("")
             .trim()
             .trim_end_matches('?');
-        if !name.is_empty()
-            && name.chars().next().is_some_and(|ch| ch.is_alphabetic() || ch == '_')
+        if name.is_empty() || !name.chars().next().is_some_and(|ch| ch.is_alphabetic() || ch == '_')
         {
-            names.push(name.to_string());
+            continue;
         }
+        // 有默认值时把默认值作为占位符文本，Tab 时可直接保留默认。
+        let label = if default.is_empty() { name } else { default };
+        slots.push(label.to_string());
     }
-    if names.is_empty() {
+    if slots.is_empty() {
         return None;
     }
     Some(
-        names
+        slots
             .iter()
             .enumerate()
-            .map(|(index, name)| format!("${{{}:{}}}", index + 1, name))
+            .map(|(index, label)| format!("${{{}:{}}}", index + 1, label))
             .collect::<Vec<_>>()
             .join(", "),
     )
@@ -8932,7 +9005,7 @@ mod tests {
         assert_eq!(
             super::signature_placeholders("def compute(value: int, count: int = 1) -> int")
                 .as_deref(),
-            Some("${1:value}, ${2:count}")
+            Some("${1:value}, ${2:1}")
         );
         assert_eq!(
             super::signature_placeholders("def method(self, x, *args)").as_deref(),

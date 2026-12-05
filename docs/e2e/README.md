@@ -46,7 +46,7 @@
 | `shortcuts` | 命令面板 `shortcuts` → Enter | `STATE.shortcuts=true`（快捷键模态）；`shortcuts.png` |
 | `runsdetail` | `runs` 面板 → Enter | 详情含 `id: run-demo` 与 `duration:`；`runsdetail.png` |
 | `runsexport` | `FolderCopy=project` → `runs` 面板 → 命令面板 `export run` | 状态栏「已导出运行记录」；`runsexport.png` |
-| `schemeexport` | `FolderCopy=project` → 命令面板 `schemes` → 再 `export scheme` | 状态栏「已导出方案」；`schemeexport.png` |
+| `schemeexport` | `FolderCopy=project` → `schemes` 面板 → `export scheme` → `exports` | 状态栏「已导出方案」+ 导出目录列出 `scheme-demo.json`；`schemeexport.png` |
 | `debugcond` | 打开 `debug_demo.py` → 命令面板 `breakpoint condition` → 输入 `x` → Enter | `STATE.debug.conditions["1"]=x`；`debugcond.png` |
 | `debugattach` | `MYNOVA_DAP_ATTACH=1` + mock 适配器 → 命令面板 `debug attach` | 暂停在 `:1`、`STATE.debug.active=true`；`debugattach.png` |
 | `debugthreads` | 打开 `debug_demo.py` → `debug start` → ↓ 选 Worker → Enter | `STATE.debug.thread_id=2`、帧名 `worker`；`debugthreads.png` |
@@ -64,7 +64,7 @@
 每次运行的逐用例结果在 [`RESULTS.md`](RESULTS.md)：由 `tools/e2e/summarize.ps1` 从日志生成，
 **不要手写**（以前每跑一轮重写字节数/ink，纯 churn）。
 
-当前结果：**41/41 PASS**（2026-12-05 18:25；`menu`/`tabdrag` 各重试 1 次后通过）。
+当前结果：**41/41 PASS**（2026-12-05 18:56；`folding`/`git` 各重试 1 次后通过）。
 
 截图策略：每轮都会重新生成 `docs/e2e/*.png`；**只有功能行为变化时才提交截图**，
 纯像素差异不提交（减少 30+ 张/提交的二进制噪音）。

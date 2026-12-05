@@ -1016,3 +1016,18 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **243 passed / 22 套件 / 0 warning**；E2E 默认 41 条
 （+opt-in 2 条，共 43 条）。
+
+### 3.48 签名默认值、导出目录面板、attach 探针记录（2026-12-05）
+
+- **签名默认值**：`signature_placeholders` 对 `b=1` 生成 `${2:1}`（默认值直接作为占位符
+  文本，Tab 可保留默认）；仍跳过 `self/cls`、支持 `*args`；单测同步。
+- **导出目录**：命令 `导出目录`（`exports`）读 `<root>/.mynova/exports`，底部面板标题
+  「导出目录 (N)」，列文件，Esc 关闭；`show_exports` 分支独立于 runs/schemes。
+  E2E `schemeexport` 扩成三步：导出方案 → 导出目录 → 断言列出 `scheme-demo.json`。
+- **attach 探针**：换 `debugpy.listen` 目标后仍只到 `debugpyWaitingForServer`；
+  `python -m debugpy.adapter --help` 只有 `--port`（debugServer 模式，DAP over TCP），
+  没有 connect 参数。结论：要跑真实 attach，需要“stdio↔DAP-TCP 桥”或让 adapter 走 server 模式，
+  当前 DapClient 只支持 stdio，暂不继续。
+
+计数：`cargo test --workspace` **243 passed / 22 套件 / 0 warning**；E2E 默认 41 条
+（+opt-in 2 条，共 43 条）。
