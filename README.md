@@ -32,7 +32,7 @@
 | LSP 定义跳转（F12） | ✅ | `docs/editor-lsp-definition.png` |
 | LSP 补全弹层（Ctrl+Space，↑↓ 选择、Enter/Tab 插入） | ✅ | `docs/editor-completion.png` |
 | **WASM 沙箱**（命令面板「WASM 沙箱」：Wasmtime 29 + 燃料上限 + 无 WASI，只暴露 mynova.log） | ✅ | `docs/e2e/wasm.png` |
-| **Notebook**（命令面板「Notebook 演示 / Notebook：打开」：解析 nbformat 4、持久 Python 内核；可打开真实 `.ipynb` 或 py:percent `.py`，面板列出 cell、↑/↓ 选择 + Enter 执行，F2 内联编辑后 Ctrl+S 写回，可增删 cell、另存 `.py` / 导出 `.ipynb`，外部修改自动重载，富输出走白名单（PNG 可导出查看、HTML 表格转文本、JS 丢弃），可启动本地内核服务供 MCP 共享；`MYNOVA_NOTEBOOK` 指定或文件对话框） | ✅ | `docs/e2e/notebook.png`、`notebookopen.png`、`notebookpercent.png`、`notebooksavepy.png`、`notebookexport.png`、`notebooksidecar.png`、`notebookcells.png` |
+| **Notebook**（命令面板「Notebook 演示 / Notebook：打开」：解析 nbformat 4、持久 Python 内核；可打开真实 `.ipynb` 或 py:percent `.py`，面板列出 cell、↑/↓ 选择 + Enter 执行，F2 内联编辑后 Ctrl+S 写回，可增删 cell、另存 `.py` / 导出 `.ipynb`，外部修改自动重载，富输出走白名单（PNG 可导出查看/字符缩略图、HTML 表格转等宽文本、JS 丢弃），可启动带 token 的本地内核服务供 MCP 共享；`MYNOVA_NOTEBOOK` 指定或文件对话框） | ✅ | `docs/e2e/notebook.png`、`notebookopen.png`、`notebookpercent.png`、`notebooksavepy.png`、`notebookexport.png`、`notebooksidecar.png`、`notebookcells.png` |
 | **SSH 远程**（命令面板「SSH 演示 / SSH：读取远程文件」：复用系统 OpenSSH 执行命令、把远程文件 cat 成本地副本编辑） | ✅ | `docs/e2e/ssh.png`、`docs/e2e/sshread.png` |
 | **DAP 调试**（F9 断点/断点列表、条件断点/清除、线程列表切换、调用栈/变量、Watch/Evaluate、异常过滤器、重启、`attach`（`MYNOVA_DAP_LISTEN` + 目标 `debugpy --connect`）+ `MYNOVA_DAP_TCP` TCP transport、`debug start/continue/step/stop`、底部调试面板） | ✅ launch 路径真实 debugpy；attach 仅 mock | `docs/e2e/debug-real.png`（debugpy 1.8.22）；mock 适配器 `tools/mock_dap.py` 用于默认套件 |
 | **PTY 终端**（F6 聚焦/退出；持久 shell，`cd`/环境变量跨命令保留） | ✅ | `docs/editor-pty.png` |
@@ -71,7 +71,7 @@
 cargo build --release --bin mynova-app
 cargo run --release --bin mynova-app -- README.md
 cargo run --release --bin mynova-app -- path/to/project   # 打开文件夹
-cargo test --workspace        # 256 passed（2026-12-06）
+cargo test --workspace        # 257 passed（2026-12-06）
 pwsh -File tools\docs_check.ps1 -Write   # 同步 README/STATE 的测试数与 E2E 用例数
 ```
 
@@ -129,7 +129,7 @@ powershell -ExecutionPolicy Bypass -File scripts\import-wsl-alpine.ps1
 
 ## 端到端验证记录（2026-12-04）
 
-- `cargo test --workspace` → **256 passed, 0 failed**（2026-12-06），0 warning
+- `cargo test --workspace` → **257 passed, 0 failed**（2026-12-06），0 warning
 - 启动窗口后键入 `abc`，Ctrl+S → 磁盘文件出现 `abc`
 - 键入 `abc`，Ctrl+Z，Ctrl+S → 磁盘文件回到原文，没有 `abc`
 - 打开 120 行文件，连按 3 次 PageDown → 窗口显示 `LINE 051`–`LINE 076`
@@ -349,7 +349,7 @@ target\debug\mynova-mcp.exe
 | notebook_edit_cell | root?, path, index, source | 改源码并按 `.py`/`.ipynb` 格式原子写回 |
 | notebook_run_cell | root?, path, index | 新内核顺序执行 0..=index 的 code cell（确定性前缀），输出写 sidecar |
 | notebook_run_all | root?, path | 新内核执行全部 code cell，输出写 sidecar（GUI 自动载入） |
-| notebook_outputs | root?, path | 读 `.mynova/notebook/<stem>/outputs.json` sidecar |\n| notebook_gui_run_cell | port, index | 连 GUI 本地内核服务（`Notebook：启动本地内核服务`），在 GUI 的持久内核里跑 cell |
+| notebook_outputs | root?, path | 读 `.mynova/notebook/<stem>/outputs.json` sidecar |\n| notebook_gui_run_cell | port, token, index | 连 GUI 本地内核服务（`Notebook：启动本地内核服务`），带 one-time token，在 GUI 的持久内核里跑 cell |
 
 说明：`path` 相对路径按 `root` 解析；`notebook_run_*` 使用 `MYNOVA_PYTHON`（默认 python）
 和 `tools/notebook_kernel.py`（可用 `MYNOVA_NOTEBOOK_KERNEL` 覆盖）；`notebook_edit_cell`
@@ -371,4 +371,4 @@ target\debug\mynova-mcp.exe
 - 多光标：状态栏显示 N 光标；Esc 清除额外光标；Tab/Shift+Tab、Enter、粘贴均支持全部光标（一步撤销）。
 - 新增 重新加载文件（别名 
 eload file）：按磁盘重读，保留编码/换行，可撤销。
-- 测试基线：256 passed，0 warnings（2026-12-05）。
+- 测试基线：257 passed，0 warnings（2026-12-05）。

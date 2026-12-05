@@ -6,3 +6,4 @@ edition = "2021"
 [dependencies]
 serde_json = { workspace = true }
 anyhow = { workspace = true }
+png = "0.17"

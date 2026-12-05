@@ -193,7 +193,7 @@ fn html_table_rows(html: &str) -> Vec<String> {
     if !lower.contains("<table") {
         return Vec::new();
     }
-    let mut rows = Vec::new();
+    let mut rows: Vec<Vec<String>> = Vec::new();
     let mut rest = html;
     while let Some(tr_start) = rest.to_lowercase().find("<tr") {
         let after = &rest[tr_start..];
@@ -218,11 +218,34 @@ fn html_table_rows(html: &str) -> Vec<String> {
             cell_rest = &content[close + 5..];
         }
         if !cells.is_empty() {
-            rows.push(cells.join(" | "));
+            rows.push(cells);
         }
         rest = &after[tr_end + 5..];
     }
-    rows
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let mut widths = vec![0usize; columns];
+    for row in &rows {
+        for (index, cell) in row.iter().enumerate() {
+            widths[index] = widths[index].max(cell.chars().count());
+        }
+    }
+    rows.into_iter()
+        .map(|row| {
+            let mut line = String::new();
+            for (index, cell) in row.iter().enumerate() {
+                line.push_str(cell);
+                if index + 1 < row.len() {
+                    let pad = widths[index].saturating_sub(cell.chars().count());
+                    line.extend(std::iter::repeat(' ').take(pad));
+                    line.push_str(" | ");
+                }
+            }
+            line.trim_end().to_string()
+        })
+        .collect()
 }
 
 /// 从 ipynb 提取白名单 PNG（base64 解码，单张上限 8MB）。
@@ -310,9 +333,75 @@ fn strip_html(html: &str) -> String {
         .join(" ")
 }
 
+/// 把 PNG 解码成字符缩略图（灰度），用于面板内嵌展示小图。最多 `max_w`×`max_h`。
+pub fn thumbnail_lines(bytes: &[u8], max_w: usize, max_h: usize) -> Vec<String> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let Ok(mut reader) = decoder.read_info() else {
+        return vec!["[image: 无法解码 PNG]".to_string()];
+    };
+    let mut buffer = vec![0; reader.output_buffer_size()];
+    let Ok(frame) = reader.next_frame(&mut buffer) else {
+        return vec!["[image: 无法解码 PNG]".to_string()];
+    };
+    let width = frame.width as usize;
+    let height = frame.height as usize;
+    if width == 0 || height == 0 {
+        return Vec::new();
+    }
+    let channels = match frame.color_type {
+        png::ColorType::Grayscale => 1,
+        png::ColorType::GrayscaleAlpha => 2,
+        png::ColorType::Rgb => 3,
+        png::ColorType::Rgba => 4,
+        png::ColorType::Indexed => 3,
+    };
+    let cols = max_w.min(width).max(1);
+    let rows = max_h.min(height).max(1);
+    let ramp = [' ', '.', ':', '-', '=', '+', '*', '#', '%', '@'];
+    let mut lines = Vec::with_capacity(rows);
+    for row in 0..rows {
+        let y = row * height / rows;
+        let mut line = String::with_capacity(cols);
+        for col in 0..cols {
+            let x = col * width / cols;
+            let offset = (y * width + x) * channels;
+            let luminance = if channels >= 3 {
+                (buffer[offset] as u32 * 30
+                    + buffer[offset + 1] as u32 * 59
+                    + buffer[offset + 2] as u32 * 11)
+                    / 100
+            } else {
+                buffer[offset] as u32
+            };
+            let index = ((luminance as usize * (ramp.len() - 1)) / 255).min(ramp.len() - 1);
+            line.push(ramp[index]);
+        }
+        lines.push(line.trim_end().to_string());
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thumbnail_decodes_png() {
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(std::io::Cursor::new(&mut bytes), 4, 2);
+            encoder.set_color(png::ColorType::Grayscale);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            writer
+                .write_image_data(&[0, 64, 128, 255, 255, 128, 64, 0])
+                .unwrap();
+        }
+        let lines = thumbnail_lines(&bytes, 4, 2);
+        assert_eq!(lines.len(), 2);
+        assert!(!lines[0].is_empty() && !lines[1].is_empty());
+    }
 
     #[test]
     fn safe_outputs_whitelist_and_strips_scripts() {

@@ -1298,7 +1298,7 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   `Notebook：查看已有输出` 展示。单测覆盖 rich-42 / image / html / javascript；E2E `notebookoutputs`。
 - **CI**：仍无 remote/gh，第 4 项**无法远端首跑**，只保留本地预检与 `docs/CI.md` 步骤。
 
-计数：`cargo test --workspace` **256 passed / 22 套件 / 0 warning**；E2E 默认 53 条
+计数：`cargo test --workspace` **257 passed / 22 套件 / 0 warning**；E2E 默认 53 条
 （+opt-in 4 条，共 57 条）。
 
 ### 3.64 共享内核 IPC、图片查看、表格富输出（2026-12-06）
@@ -1316,5 +1316,22 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   解析失败退回 `[html] ...`。E2E fixture `outputs.ipynb` 含表格，断言 `[table] a | b`。
 - **CI**：仍无 remote/gh，第 4 项无法远端首跑；本地预检已过。
 
-计数：`cargo test --workspace` **256 passed / 22 套件 / 0 warning**；E2E 默认 53 条
+计数：`cargo test --workspace` **257 passed / 22 套件 / 0 warning**；E2E 默认 53 条
+（+opt-in 4 条，共 57 条）。
+
+### 3.65 IPC token、表格对齐、PNG 字符缩略图（2026-12-06）
+
+- **IPC 握手**：启动内核服务时生成一次性 `ipc_token`（时间戳⊕pid），写进
+  `STATE.notebook.ipc_token` 和状态栏；服务端校验 `request["token"]`，不匹配回
+  `{"ok":false,"error":"unauthorized"}`。MCP `notebook_gui_run_cell` 增加必填 `token`，
+  单测假 server 断言 token 被带上。边界：token 在状态栏可见，同机进程仍可读 STATE
+  环境（调试开关 `MYNOVA_DEBUG_STATE` 才输出），不是跨用户安全边界。
+- **表格对齐**：`html_table_rows` 先收集二维 cells，按列宽补空格，再拼 ` | `；
+  多行表格输出等宽文本。单测仍覆盖单行，E2E `notebookoutputs` 断言 `[table] a | b`。
+- **PNG 缩略图**：新增 `png` 依赖与 `thumbnail_lines(bytes, max_w, max_h)`：解码 PNG
+  （EXPAND/STRIP_16）、按亮度映射 ` .:-=+*#%@`，最多 40×10；命令 `Notebook：图片缩略图`
+  把前两张图画进面板。**这是字符缩略图，不是 GPU 纹理内嵌**。
+- **CI**：无 remote/gh，仍无法远端首跑；本地 `ci_check -RunBuild` 已过。
+
+计数：`cargo test --workspace` **257 passed / 22 套件 / 0 warning**；E2E 默认 53 条
 （+opt-in 4 条，共 57 条）。

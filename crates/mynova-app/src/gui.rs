@@ -289,6 +289,8 @@ pub struct GuiApp {
     /// 本地内核服务（MCP 可连进来复用 GUI 的持久内核）。
     pub notebook_ipc: Option<std::net::TcpListener>,
     pub notebook_ipc_port: u16,
+    /// 一次性握手 token：只有拿到它的 MCP 客户端能跑 cell。
+    pub notebook_ipc_token: String,
     /// SSH 面板内容（`None` 表示没跑过）。
     pub remote_lines: Option<Vec<String>>,
     pub remote_target: String,
@@ -462,6 +464,7 @@ impl GuiApp {
             notebook_sidecar_at: None,
             notebook_ipc: None,
             notebook_ipc_port: 0,
+            notebook_ipc_token: String::new(),
             remote_lines: None,
             remote_target: String::new(),
             remote_connected: false,
@@ -1604,6 +1607,7 @@ impl GuiApp {
             "Notebook：编辑选中 cell" => self.notebook_edit_cell(),
             "Notebook：查看已有输出" => self.notebook_show_outputs(),
             "Notebook：打开图片输出" => self.notebook_open_images(),
+            "Notebook：图片缩略图" => self.notebook_thumbnail(),
             "Notebook：启动本地内核服务" => self.notebook_start_ipc(),
             "Notebook：编辑原始 JSON" => self.edit_notebook_raw(),
             "SSH 演示" => self.run_ssh_demo(),
@@ -3662,10 +3666,18 @@ impl GuiApp {
                     .local_addr()
                     .map(|addr| addr.port())
                     .unwrap_or(0);
+                let nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|duration| duration.as_nanos() as u64)
+                    .unwrap_or(0);
+                self.notebook_ipc_token = format!(
+                    "{:016x}",
+                    nanos ^ (std::process::id() as u64).rotate_left(17)
+                );
                 self.notebook_ipc = Some(listener);
                 self.show_status(&format!(
-                    "Notebook 内核服务已启动：127.0.0.1:{}",
-                    self.notebook_ipc_port
+                    "Notebook 内核服务已启动：127.0.0.1:{}（token={}）",
+                    self.notebook_ipc_port, self.notebook_ipc_token
                 ));
             }
             Err(err) => self.show_status(&format!("启动内核服务失败：{err}")),
@@ -3713,7 +3725,9 @@ impl GuiApp {
         }
         let reply = match serde_json::from_str::<serde_json::Value>(&line) {
             Ok(request) => {
-                if request["cmd"].as_str() == Some("run_cell") {
+                if request["token"].as_str() != Some(self.notebook_ipc_token.as_str()) {
+                    serde_json::json!({"ok": false, "error": "unauthorized"})
+                } else if request["cmd"].as_str() == Some("run_cell") {
                     let index = request["index"].as_u64().unwrap_or(0) as usize;
                     self.run_ipc_cell(index)
                 } else {
@@ -3819,6 +3833,36 @@ impl GuiApp {
                 dir.display()
             ));
         }
+        self.window.request_redraw();
+    }
+
+    /// 把 ipynb 里的 PNG 输出解成字符缩略图放进面板（不弹外部查看器）。
+    fn notebook_thumbnail(&mut self) {
+        let Some(doc) = self.notebook_doc.clone() else {
+            self.show_status("当前 Notebook 没有源文件");
+            return;
+        };
+        let Ok(text) = std::fs::read_to_string(&doc) else {
+            self.show_status("读取 Notebook 失败");
+            return;
+        };
+        let images = mynova_notebook::safe_images(&text);
+        if images.is_empty() {
+            self.show_status("这个 Notebook 没有图片输出");
+            return;
+        }
+        let mut lines = Vec::new();
+        for (index, bytes) in images.iter().enumerate().take(2) {
+            lines.push(format!("图片 {}：", index + 1));
+            lines.extend(mynova_notebook::thumbnail_lines(bytes, 40, 10));
+        }
+        self.notebook_outputs = lines;
+        self.refresh_notebook_panel();
+        self.panel.visible = true;
+        self.show_status(&format!(
+            "Notebook：{} 张图片的字符缩略图",
+            images.len().min(2)
+        ));
         self.window.request_redraw();
     }
 
@@ -7572,6 +7616,7 @@ impl GuiApp {
                         .map(|cells| cells.len())
                         .unwrap_or(0),
                     "ipc_port": self.notebook_ipc_port,
+                    "ipc_token": self.notebook_ipc_token,
                 },
                 "remote": {
                     "target": self.remote_target,
@@ -7949,6 +7994,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "Notebook：编辑选中 cell",
     "Notebook：查看已有输出",
     "Notebook：打开图片输出",
+    "Notebook：图片缩略图",
     "Notebook：启动本地内核服务",
     "Notebook：编辑原始 JSON",
     "SSH 演示",
@@ -8132,6 +8178,7 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("notebook edit cell", "Notebook：编辑选中 cell"),
         ("notebook show outputs", "Notebook：查看已有输出"),
         ("notebook images", "Notebook：打开图片输出"),
+        ("notebook thumbs", "Notebook：图片缩略图"),
         ("notebook serve", "Notebook：启动本地内核服务"),
         ("notebook edit", "Notebook：编辑原始 JSON"),
         ("ssh demo", "SSH 演示"),

@@ -8,4 +8,4 @@ pub mod notebook;
 pub use kernel::{CellOutput, Kernel, DEFAULT_TIMEOUT, PROTOCOL_VERSION};
 pub use cells::{parse_percent, serialize_percent};
 pub use sidecar::{sidecar_path, write_sidecar};
-pub use notebook::{safe_images, safe_outputs, Cell, CellKind, Notebook, DEMO_NOTEBOOK, SUPPORTED_NBFORMAT};
+pub use notebook::{safe_images, safe_outputs, thumbnail_lines, Cell, CellKind, Notebook, DEMO_NOTEBOOK, SUPPORTED_NBFORMAT};

@@ -197,15 +197,22 @@ fn notebook_run(path: &Path, limit: Option<usize>) -> anyhow::Result<String> {
     }))?)
 }
 
-fn notebook_gui_run_cell(port: u16, index: usize) -> anyhow::Result<String> {
+fn notebook_gui_run_cell(port: u16, token: &str, index: usize) -> anyhow::Result<String> {
     use std::io::{BufRead, BufReader, Write};
     if port == 0 {
         anyhow::bail!("需要 port（MyNova 的 Notebook：启动本地内核服务）");
     }
+    if token.is_empty() {
+        anyhow::bail!("需要 token（STATE.notebook.ipc_token）");
+    }
     let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))
         .map_err(|err| anyhow::anyhow!("连接 127.0.0.1:{port} 失败：{err}"))?;
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(15)));
-    writeln!(stream, "{}", json!({"cmd": "run_cell", "index": index}))?;
+    writeln!(
+        stream,
+        "{}",
+        json!({"cmd": "run_cell", "token": token, "index": index})
+    )?;
     stream.flush()?;
     let mut reply = String::new();
     BufReader::new(stream).read_line(&mut reply)?;
@@ -344,14 +351,15 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "notebook_gui_run_cell",
-            "description": "Run a cell in the MyNova GUI's persistent kernel (true shared session). Start it with the Notebook：启动本地内核服务 command; connect only to 127.0.0.1.",
+            "description": "Run a cell in the MyNova GUI's persistent kernel (true shared session). Start it with the Notebook：启动本地内核服务 command and pass its token; connect only to 127.0.0.1.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "port": { "type": "integer" },
+                    "token": { "type": "string" },
                     "index": { "type": "integer" }
                 },
-                "required": ["port", "index"]
+                "required": ["port", "token", "index"]
             }
         }
     ])
@@ -396,6 +404,7 @@ fn call_tool(params: &Value) -> Value {
         "notebook_outputs" => notebook_outputs(&notebook_tool_path(Path::new(root), args)),
         "notebook_gui_run_cell" => notebook_gui_run_cell(
             args["port"].as_u64().unwrap_or(0) as u16,
+            args["token"].as_str().unwrap_or(""),
             args["index"].as_u64().unwrap_or(0) as usize,
         ),
         other => Err(anyhow::anyhow!("unknown tool: {other}")),
@@ -767,11 +776,12 @@ mod tests {
                 .read_line(&mut line)
                 .unwrap();
             assert!(line.contains("run_cell"));
+            assert!(line.contains("\"token\":\"tok-1\""));
             writeln!(stream, "{{\"ok\":true,\"result\":\"7\"}}").unwrap();
         });
         let response = handle(&json!({
             "jsonrpc": "2.0", "id": 11, "method": "tools/call",
-            "params": {"name": "notebook_gui_run_cell", "arguments": {"port": port, "index": 0}}
+            "params": {"name": "notebook_gui_run_cell", "arguments": {"port": port, "token": "tok-1", "index": 0}}
         }))
         .unwrap();
         assert!(response_text(&response).contains("\"ok\":true"));
