@@ -1,4 +1,4 @@
-﻿# MyNova 窗口 E2E 冒烟用例（57 类，含 4 条 opt-in：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（58 类，含 4 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
 # scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline / treeops / contentpanel / contentclick / tabclose / tabdrag / about / runs / debugcond / debugattach / sidebarmenu / debugthreads / debugcondclear / runsdelete / shortcuts / runsdetail / runsexport / schemeexport；opt-in：debug-real / ssh）。
 #
@@ -755,6 +755,19 @@ function Assert-NotebookCellEditCase {
         }
     }
     throw "没有看到写回状态（最后 status=$($states[-1].status)）"
+}
+
+# 图片内嵌：STATE.notebook.image 记录像素尺寸。
+function Assert-NotebookImageCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $image = $states[$i].notebook.image
+        if ($null -ne $image -and [int]$image[0] -eq 8 -and [int]$image[1] -eq 4 -and "$($states[$i].status)" -match '内嵌图片') {
+            return "图片内嵌：8×4 RGB（STATE #$i）"
+        }
+    }
+    throw "没有看到内嵌图片（最后 image=$($states[-1].notebook.image)）"
 }
 
 # 富输出白名单：只显示 text/plain，JS 输出被省略。
@@ -1981,6 +1994,19 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-NotebookOutputsCase $ctx }
         Expect = 'Notebook 富输出白名单'
+    },
+    @{
+        # 图片内嵌：image.ipynb 里 8×4 PNG，命令后按像素内嵌。
+        Name        = 'notebookimage'
+        Fixture     = 'debug_demo.py'
+        Env         = @{ MYNOVA_NOTEBOOK = (Join-Path $FixtureDir 'image.ipynb') }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,notebook,SPACE,open,ENTER'; PostMs = 2000 },
+            @{ Keys = 'CTRL+SHIFT+P,notebook,SPACE,inline,SPACE,image,ENTER'; PostMs = 1000; Png = 'notebookimage.png' }
+        )
+        Check  = { param($ctx) Assert-NotebookImageCase $ctx }
+        Expect = 'Notebook 图片内嵌 8×4'
     },
     @{
         # SSH 垂直切片（opt-in，需要 asyncssh 起本地 fixture 服务端）：

@@ -1298,7 +1298,7 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   `Notebook：查看已有输出` 展示。单测覆盖 rich-42 / image / html / javascript；E2E `notebookoutputs`。
 - **CI**：仍无 remote/gh，第 4 项**无法远端首跑**，只保留本地预检与 `docs/CI.md` 步骤。
 
-计数：`cargo test --workspace` **257 passed / 22 套件 / 0 warning**；E2E 默认 53 条
+计数：`cargo test --workspace` **258 passed / 22 套件 / 0 warning**；E2E 默认 53 条
 （+opt-in 4 条，共 57 条）。
 
 ### 3.64 共享内核 IPC、图片查看、表格富输出（2026-12-06）
@@ -1316,7 +1316,7 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   解析失败退回 `[html] ...`。E2E fixture `outputs.ipynb` 含表格，断言 `[table] a | b`。
 - **CI**：仍无 remote/gh，第 4 项无法远端首跑；本地预检已过。
 
-计数：`cargo test --workspace` **257 passed / 22 套件 / 0 warning**；E2E 默认 53 条
+计数：`cargo test --workspace` **258 passed / 22 套件 / 0 warning**；E2E 默认 53 条
 （+opt-in 4 条，共 57 条）。
 
 ### 3.65 IPC token、表格对齐、PNG 字符缩略图（2026-12-06）
@@ -1333,5 +1333,22 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   把前两张图画进面板。**这是字符缩略图，不是 GPU 纹理内嵌**。
 - **CI**：无 remote/gh，仍无法远端首跑；本地 `ci_check -RunBuild` 已过。
 
-计数：`cargo test --workspace` **257 passed / 22 套件 / 0 warning**；E2E 默认 53 条
+计数：`cargo test --workspace` **258 passed / 22 套件 / 0 warning**；E2E 默认 53 条
 （+opt-in 4 条，共 57 条）。
+
+### 3.66 面板内嵌 RGB 图片、CJK 宽度、token 生命周期（2026-12-06）
+
+- **内嵌图片（真颜色）**：`Frame` 增加 `panel_image: Option<PanelImage>`（width/height/
+  行优先 RGB）。Renderer 在面板区域把每个像素画成 `scale×scale` 的矩形（复用
+  `push_rect` 颜色管线，不新增纹理/着色器），最多 96×48；面板标题变「图片预览（PNG）」。
+  `mynova_notebook::inline_image()` 用 `png` 解码并最近邻采样；命令 `Notebook：图片内嵌`
+  （`notebook inline image`）。E2E `notebookimage` 用 8×4 PNG，断言 `STATE.notebook.image`。
+- **CJK 表格对齐**：`display_width()` 把 CJK/全角/emoji 记 2 列，列宽与补齐都用它；
+  单测 `table_pads_cjk_display_width`（`中文` 与 `x` 对齐）。
+- **token 生命周期**：新增 `Notebook：关闭本地内核服务`（`notebook stop serve`）；
+  窗口 exiting 时 `stop_notebook_ipc()` 自动关；token 只写日志 + `STATE.ipc_token`，
+  不再出现在状态栏。
+- **CI**：无 remote/gh，第 4 项仍无法远端首跑。
+
+计数：`cargo test --workspace` **258 passed / 22 套件 / 0 warning**；E2E 默认 54 条
+（+opt-in 4 条，共 58 条）。

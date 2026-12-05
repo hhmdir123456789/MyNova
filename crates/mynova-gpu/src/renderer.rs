@@ -134,6 +134,15 @@ pub struct PanelLine {
     pub color: [u8; 3],
 }
 
+/// 底部面板内嵌图片（RGB，逐像素矩形绘制；仅小图用）。
+#[derive(Clone, Debug)]
+pub struct PanelImage {
+    pub width: u32,
+    pub height: u32,
+    /// 行优先 RGB。
+    pub pixels: Vec<[u8; 3]>,
+}
+
 /// 底部输出面板（运行结果/命令输出）。
 pub struct PanelView {
     pub title: String,
@@ -307,6 +316,8 @@ pub struct Frame {
     /// 侧栏宽度（像素）；`sidebar` 为 None 时忽略。
     pub sidebar_width: f32,
     pub panel: Option<PanelView>,
+    /// 面板内嵌图片（优先于文本行显示）。
+    pub panel_image: Option<PanelImage>,
     pub completion: Option<CompletionView>,
     /// 横向滚动的像素偏移（0 = 行首）
     pub scroll_x: f32,
@@ -1631,19 +1642,47 @@ impl Renderer {
             let max_lines = ((PANEL_H - PANEL_TITLE_H) / PANEL_LINE_H)
                 .floor()
                 .max(1.0) as usize;
-            let start = panel.lines.len().saturating_sub(max_lines);
-            for (index, line) in panel.lines[start..].iter().enumerate() {
-                let y = panel_top + PANEL_TITLE_H + index as f32 * PANEL_LINE_H;
-                let baseline = y + PANEL_LINE_H / 2.0 + self.ascent(PANEL_PX) / 2.0;
-                let text = self.fit_text(&line.text, PANEL_PX, width - 20.0);
-                self.push_text(
-                    &text,
-                    10.0,
-                    baseline,
-                    PANEL_PX,
-                    self.color(line.color, 1.0),
-                    &mut vertices,
-                );
+            if let Some(image) = &frame.panel_image {
+                let count = (image.width as usize) * (image.height as usize);
+                if image.width > 0 && image.height > 0 && image.pixels.len() >= count {
+                    let avail_w = (width - 20.0).max(1.0);
+                    let avail_h = (PANEL_H - PANEL_TITLE_H - 8.0).max(1.0);
+                    let scale = (avail_w / image.width as f32)
+                        .min(avail_h / image.height as f32)
+                        .max(1.0)
+                        .floor();
+                    let image_w = image.width as f32 * scale;
+                    let x0 = 10.0 + (avail_w - image_w) / 2.0;
+                    let y0 = panel_top + PANEL_TITLE_H + 4.0;
+                    for row in 0..image.height {
+                        for col in 0..image.width {
+                            let pixel = image.pixels[(row * image.width + col) as usize];
+                            self.push_rect(
+                                x0 + col as f32 * scale,
+                                y0 + row as f32 * scale,
+                                scale,
+                                scale,
+                                self.color(pixel, 1.0),
+                                &mut vertices,
+                            );
+                        }
+                    }
+                }
+            } else {
+                let start = panel.lines.len().saturating_sub(max_lines);
+                for (index, line) in panel.lines[start..].iter().enumerate() {
+                    let y = panel_top + PANEL_TITLE_H + index as f32 * PANEL_LINE_H;
+                    let baseline = y + PANEL_LINE_H / 2.0 + self.ascent(PANEL_PX) / 2.0;
+                    let text = self.fit_text(&line.text, PANEL_PX, width - 20.0);
+                    self.push_text(
+                        &text,
+                        10.0,
+                        baseline,
+                        PANEL_PX,
+                        self.color(line.color, 1.0),
+                        &mut vertices,
+                    );
+                }
             }
         }
 

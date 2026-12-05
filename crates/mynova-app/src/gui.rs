@@ -284,6 +284,8 @@ pub struct GuiApp {
     pub notebook_poll_at: Option<std::time::Instant>,
     /// 正在编辑器里编辑的 cell：`(源文件, cell 下标)`。
     pub notebook_edit_target: Option<(std::path::PathBuf, usize)>,
+    /// 面板内嵌图片（RGB 逐像素矩形）。
+    pub notebook_image: Option<mynova_gpu::PanelImage>,
     /// sidecar 输出最近读取时间（MCP run 写回后 GUI 载入）。
     pub notebook_sidecar_at: Option<std::time::SystemTime>,
     /// 本地内核服务（MCP 可连进来复用 GUI 的持久内核）。
@@ -461,6 +463,7 @@ impl GuiApp {
             notebook_doc_modified: None,
             notebook_poll_at: None,
             notebook_edit_target: None,
+            notebook_image: None,
             notebook_sidecar_at: None,
             notebook_ipc: None,
             notebook_ipc_port: 0,
@@ -1608,7 +1611,9 @@ impl GuiApp {
             "Notebook：查看已有输出" => self.notebook_show_outputs(),
             "Notebook：打开图片输出" => self.notebook_open_images(),
             "Notebook：图片缩略图" => self.notebook_thumbnail(),
+            "Notebook：图片内嵌" => self.notebook_inline_image(),
             "Notebook：启动本地内核服务" => self.notebook_start_ipc(),
+            "Notebook：关闭本地内核服务" => self.stop_notebook_ipc(),
             "Notebook：编辑原始 JSON" => self.edit_notebook_raw(),
             "SSH 演示" => self.run_ssh_demo(),
             "SSH：读取远程文件" => self.read_remote_file(),
@@ -3653,6 +3658,15 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    pub fn stop_notebook_ipc(&mut self) {
+        if self.notebook_ipc.take().is_some() {
+            self.notebook_ipc_port = 0;
+            self.notebook_ipc_token.clear();
+            self.show_status("Notebook 内核服务已关闭");
+            self.window.request_redraw();
+        }
+    }
+
     /// 启动本地 TCP 服务：MCP 连进来用 GUI 的持久内核跑 cell。
     fn notebook_start_ipc(&mut self) {
         if self.notebook_ipc.is_some() {
@@ -3675,9 +3689,10 @@ impl GuiApp {
                     nanos ^ (std::process::id() as u64).rotate_left(17)
                 );
                 self.notebook_ipc = Some(listener);
+                eprintln!("Notebook IPC token: {}", self.notebook_ipc_token);
                 self.show_status(&format!(
-                    "Notebook 内核服务已启动：127.0.0.1:{}（token={}）",
-                    self.notebook_ipc_port, self.notebook_ipc_token
+                    "Notebook 内核服务已启动：127.0.0.1:{}（token 见日志/STATE）",
+                    self.notebook_ipc_port
                 ));
             }
             Err(err) => self.show_status(&format!("启动内核服务失败：{err}")),
@@ -3866,6 +3881,35 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    /// 把第一张 PNG 解码后作为 RGB 像素内嵌到面板（逐像素矩形，最多 96×48）。
+    fn notebook_inline_image(&mut self) {
+        let Some(doc) = self.notebook_doc.clone() else {
+            self.show_status("当前 Notebook 没有源文件");
+            return;
+        };
+        let Ok(text) = std::fs::read_to_string(&doc) else {
+            self.show_status("读取 Notebook 失败");
+            return;
+        };
+        let images = mynova_notebook::safe_images(&text);
+        let Some(first) = images.first() else {
+            self.show_status("这个 Notebook 没有图片输出");
+            return;
+        };
+        let Some((width, height, pixels)) = mynova_notebook::inline_image(first, 96, 48) else {
+            self.show_status("PNG 解码失败");
+            return;
+        };
+        self.notebook_image = Some(mynova_gpu::PanelImage {
+            width,
+            height,
+            pixels,
+        });
+        self.panel.visible = true;
+        self.show_status(&format!("Notebook：内嵌图片 {width}×{height}"));
+        self.window.request_redraw();
+    }
+
     fn run_notebook_open(&mut self) {
         let env_notebook = std::env::var("MYNOVA_NOTEBOOK")
             .ok()
@@ -3904,6 +3948,7 @@ impl GuiApp {
         };
         self.notebook_doc = chosen.or_else(|| env_notebook.map(std::path::PathBuf::from));
         self.notebook_doc_modified = self.notebook_doc_mtime();
+        self.notebook_image = None;
         self.run_notebook_source(&source);
     }
 
@@ -7306,6 +7351,7 @@ impl GuiApp {
             } else {
                 panel_view
             },
+            panel_image: self.notebook_image.clone(),
             completion: completion_view,
             scroll_x: self.scroll_x,
             context_menu: context_view,
@@ -7617,6 +7663,10 @@ impl GuiApp {
                         .unwrap_or(0),
                     "ipc_port": self.notebook_ipc_port,
                     "ipc_token": self.notebook_ipc_token,
+                    "image": self
+                        .notebook_image
+                        .as_ref()
+                        .map(|image| [image.width, image.height]),
                 },
                 "remote": {
                     "target": self.remote_target,
@@ -7995,7 +8045,9 @@ const PALETTE_COMMANDS: &[&str] = &[
     "Notebook：查看已有输出",
     "Notebook：打开图片输出",
     "Notebook：图片缩略图",
+    "Notebook：图片内嵌",
     "Notebook：启动本地内核服务",
+    "Notebook：关闭本地内核服务",
     "Notebook：编辑原始 JSON",
     "SSH 演示",
     "SSH：读取远程文件",
@@ -8179,7 +8231,9 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("notebook show outputs", "Notebook：查看已有输出"),
         ("notebook images", "Notebook：打开图片输出"),
         ("notebook thumbs", "Notebook：图片缩略图"),
+        ("notebook inline image", "Notebook：图片内嵌"),
         ("notebook serve", "Notebook：启动本地内核服务"),
+        ("notebook stop serve", "Notebook：关闭本地内核服务"),
         ("notebook edit", "Notebook：编辑原始 JSON"),
         ("ssh demo", "SSH 演示"),
         ("ssh read", "SSH：读取远程文件"),

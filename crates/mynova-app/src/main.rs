@@ -242,10 +242,11 @@ impl ApplicationHandler for MyApp {
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
-        if let Some(app) = &self.app {
+        if let Some(app) = &mut self.app {
             if let Some(client) = &app.lsp.client {
                 client.shutdown();
             }
+            app.stop_notebook_ipc();
             app.save_session();
         }
     }

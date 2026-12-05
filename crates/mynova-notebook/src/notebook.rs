@@ -229,7 +229,7 @@ fn html_table_rows(html: &str) -> Vec<String> {
     let mut widths = vec![0usize; columns];
     for row in &rows {
         for (index, cell) in row.iter().enumerate() {
-            widths[index] = widths[index].max(cell.chars().count());
+            widths[index] = widths[index].max(display_width(cell));
         }
     }
     rows.into_iter()
@@ -238,7 +238,7 @@ fn html_table_rows(html: &str) -> Vec<String> {
             for (index, cell) in row.iter().enumerate() {
                 line.push_str(cell);
                 if index + 1 < row.len() {
-                    let pad = widths[index].saturating_sub(cell.chars().count());
+                    let pad = widths[index].saturating_sub(display_width(cell));
                     line.extend(std::iter::repeat(' ').take(pad));
                     line.push_str(" | ");
                 }
@@ -246,6 +246,27 @@ fn html_table_rows(html: &str) -> Vec<String> {
             line.trim_end().to_string()
         })
         .collect()
+}
+
+/// 终端显示宽度：CJK/全角字符按 2 列计算。
+fn display_width(text: &str) -> usize {
+    text.chars()
+        .map(|ch| if is_wide(ch) { 2 } else { 1 })
+        .sum()
+}
+
+fn is_wide(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x1100..=0x115F
+            | 0x2E80..=0xA4CF
+            | 0xAC00..=0xD7A3
+            | 0xF900..=0xFAFF
+            | 0xFE30..=0xFE4F
+            | 0xFF00..=0xFF60
+            | 0xFFE0..=0xFFE6
+            | 0x1F300..=0x1FAFF
+    )
 }
 
 /// 从 ipynb 提取白名单 PNG（base64 解码，单张上限 8MB）。
@@ -382,9 +403,61 @@ pub fn thumbnail_lines(bytes: &[u8], max_w: usize, max_h: usize) -> Vec<String> 
     lines
 }
 
+/// 把 PNG 解码成最大 `max_w`×`max_h` 的 RGB 像素（用于面板内嵌预览）。
+pub fn inline_image(bytes: &[u8], max_w: u32, max_h: u32) -> Option<(u32, u32, Vec<[u8; 3]>)> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().ok()?;
+    let mut buffer = vec![0; reader.output_buffer_size()];
+    let frame = reader.next_frame(&mut buffer).ok()?;
+    let width = frame.width as usize;
+    let height = frame.height as usize;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let channels = match frame.color_type {
+        png::ColorType::Grayscale => 1,
+        png::ColorType::GrayscaleAlpha => 2,
+        png::ColorType::Rgb => 3,
+        png::ColorType::Rgba => 4,
+        png::ColorType::Indexed => 3,
+    };
+    let out_w = max_w.max(1).min(width as u32);
+    let out_h = max_h.max(1).min(height as u32);
+    let mut pixels = Vec::with_capacity((out_w * out_h) as usize);
+    for row in 0..out_h as usize {
+        let y = row * height / out_h as usize;
+        for col in 0..out_w as usize {
+            let x = col * width / out_w as usize;
+            let offset = (y * width + x) * channels;
+            let rgb = if channels >= 3 {
+                [buffer[offset], buffer[offset + 1], buffer[offset + 2]]
+            } else {
+                [buffer[offset], buffer[offset], buffer[offset]]
+            };
+            pixels.push(rgb);
+        }
+    }
+    Some((out_w, out_h, pixels))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn table_pads_cjk_display_width() {
+        let text = r#"{
+            "nbformat": 4, "nbformat_minor": 5, "metadata": {},
+            "cells": [{"cell_type": "code", "metadata": {}, "source": "",
+                "outputs": [{"output_type": "display_data", "data": {
+                    "text/html": "<table><tr><td>中文</td><td>b</td></tr><tr><td>x</td><td>yy</td></tr></table>"
+                }}]}]
+        }"#;
+        let lines = safe_outputs(text);
+        assert!(lines.iter().any(|line| line == "[table] 中文 | b"), "{lines:?}");
+        assert!(lines.iter().any(|line| line == "[table] x    | yy"), "{lines:?}");
+    }
 
     #[test]
     fn thumbnail_decodes_png() {
@@ -401,6 +474,11 @@ mod tests {
         let lines = thumbnail_lines(&bytes, 4, 2);
         assert_eq!(lines.len(), 2);
         assert!(!lines[0].is_empty() && !lines[1].is_empty());
+        let (width, height, pixels) = inline_image(&bytes, 4, 2).unwrap();
+        assert_eq!((width, height), (4, 2));
+        assert_eq!(pixels.len(), 8);
+        assert_eq!(pixels[0], [0, 0, 0]);
+        assert_eq!(pixels[3], [255, 255, 255]);
     }
 
     #[test]

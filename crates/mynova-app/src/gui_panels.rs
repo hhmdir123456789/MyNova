@@ -100,7 +100,11 @@ impl GuiApp {
                         });
                     }
                     Some(PanelView {
-                        title: "Notebook（nbformat 4 · Python 内核）".to_string(),
+                        title: if self.notebook_image.is_some() {
+                            "图片预览（PNG）".to_string()
+                        } else {
+                            "Notebook（nbformat 4 · Python 内核）".to_string()
+                        },
                         lines: panel_lines,
                         bg: self.theme.gutter_bg,
                         title_fg: self.theme.status_fg,
