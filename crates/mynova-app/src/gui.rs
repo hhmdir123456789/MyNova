@@ -5631,11 +5631,7 @@ impl GuiApp {
                         let detail = if !item.detail.is_empty() {
                             item.detail.clone()
                         } else {
-                            item.documentation
-                                .lines()
-                                .next()
-                                .unwrap_or("")
-                                .to_string()
+                            plain_documentation(&item.documentation)
                         };
                         let label = item.label.clone();
                         if !detail.is_empty() {
@@ -6327,7 +6323,11 @@ impl GuiApp {
         }
         self.editor.selection.start = start;
         self.editor.selection.end = self.editor.cursor.pos;
-        self.editor.insert_text(&item.insert_text);
+        let (inserted, cursor_at) = expand_completion_text(&item.insert_text);
+        self.editor.insert_text(&inserted);
+        let end = self.editor.cursor.pos;
+        let begin = end.saturating_sub(inserted.chars().count());
+        self.editor.move_cursor_to(begin + cursor_at);
         self.is_modified = true;
         self.update_title();
     }
@@ -8533,6 +8533,85 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
     names
 }
 
+/// 展开 LSP snippet：去掉 `${1:label}`/`$1`/`$0` 标记，返回 (纯文本, 光标字符偏移)。
+fn expand_completion_text(raw: &str) -> (String, usize) {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut out = String::new();
+    let mut placeholder: Option<usize> = None;
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '$' {
+            if i + 1 < chars.len() && chars[i + 1] == '{' {
+                if let Some(close) = (i + 2..chars.len()).find(|&j| chars[j] == '}') {
+                    let inner: String = chars[i + 2..close].iter().collect();
+                    let (number, label) = if let Some((number, tail)) = inner.split_once(':') {
+                        (number, tail.split('|').next().unwrap_or("").to_string())
+                    } else if let Some((number, choices)) = inner.split_once('|') {
+                        let label = choices.trim_end_matches('|').split(',').next().unwrap_or("");
+                        (number, label.to_string())
+                    } else {
+                        (inner.as_str(), String::new())
+                    };
+                    if number.chars().all(|ch| ch.is_ascii_digit()) {
+                        if number == "0" {
+                            placeholder.get_or_insert(out.chars().count());
+                        } else {
+                            out.push_str(&label);
+                            placeholder.get_or_insert(out.chars().count());
+                        }
+                        i = close + 1;
+                        continue;
+                    }
+                }
+            } else if i + 1 < chars.len() && chars[i + 1].is_ascii_digit() {
+                let mut j = i + 1;
+                while j < chars.len() && chars[j].is_ascii_digit() {
+                    j += 1;
+                }
+                let number: String = chars[i + 1..j].iter().collect();
+                if number == "0" {
+                    placeholder.get_or_insert(out.chars().count());
+                }
+                i = j;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    let cursor = placeholder.unwrap_or_else(|| out.chars().count());
+    (out, cursor)
+}
+
+/// 文档首行的纯文本（去掉 Markdown 标记/链接语法），用于状态栏。
+fn plain_documentation(doc: &str) -> String {
+    let first = doc.lines().next().unwrap_or("").trim();
+    let mut text = String::new();
+    let mut i = 0;
+    let chars: Vec<char> = first.chars().collect();
+    while i < chars.len() {
+        match chars[i] {
+            '*' | '_' | '`' | '#' | '>' => {}
+            '[' => {
+                if let Some(close) = (i + 1..chars.len()).find(|&j| chars[j] == ']') {
+                    text.extend(chars[i + 1..close].iter());
+                    i = close + 1;
+                    if i < chars.len() && chars[i] == '(' {
+                        if let Some(end) = (i + 1..chars.len()).find(|&j| chars[j] == ')') {
+                            i = end + 1;
+                        }
+                    }
+                    continue;
+                }
+                text.push('[');
+            }
+            other => text.push(other),
+        }
+        i += 1;
+    }
+    text.trim().to_string()
+}
+
 /// 光标前的标识符前缀（字母/数字/下划线）；补全过滤用。
 fn identifier_prefix(editor: &mynova_core::Editor) -> String {
     let mut start = editor.cursor.pos;
@@ -8609,6 +8688,34 @@ mod tests {
         parse_goto_line, scroll_for_drag, selection_text, setting_step, sidebar_divider_hit,
         word_bounds,
     };
+
+    #[test]
+    fn completion_snippet_strips_placeholders() {
+        let (text, cursor) = super::expand_completion_text("print(${1:value})$0");
+        assert_eq!(text, "print(value)");
+        assert_eq!(cursor, 11);
+
+        let (text, cursor) = super::expand_completion_text("${1:name}(${2:args})");
+        assert_eq!(text, "name(args)");
+        assert_eq!(cursor, 4);
+
+        let (text, cursor) = super::expand_completion_text("${1|a,b|}");
+        assert_eq!(text, "a");
+        assert_eq!(cursor, 1);
+
+        let (text, cursor) = super::expand_completion_text("plain");
+        assert_eq!(text, "plain");
+        assert_eq!(cursor, 5);
+    }
+
+    #[test]
+    fn documentation_markdown_is_stripped() {
+        assert_eq!(
+            super::plain_documentation("**bold** `code` [link](http://x)"),
+            "bold code link"
+        );
+        assert_eq!(super::plain_documentation("# 标题\n第二行"), "标题");
+    }
 
     #[test]
     fn every_alias_target_exists_in_palette() {

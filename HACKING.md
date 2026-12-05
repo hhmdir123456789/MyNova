@@ -945,3 +945,17 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **238 passed / 22 套件 / 0 warning**；E2E 默认 36 条
 （+opt-in 2 条，共 38 条）。
+
+### 3.44 补全 snippet/文档清洗、运行记录删除 E2E（2026-12-05）
+
+- **snippet 展开**：`expand_completion_text` 去掉 `${n:label}`、`${n|a,b|}`、`$0` 标记，
+  返回 (纯文本, 光标字符偏移)；`accept_completion` 插入后把光标放到首个占位符之后
+  （不实现 Tab 跳转/多占位符选择）。
+- **文档清洗**：`plain_documentation` 取首行并去掉 `* _ ` # >` 和 `[label](url)` 语法，
+  状态栏不再显示原始 Markdown。
+- **运行记录删除 E2E**：`cases.ps1` 新增 `FolderCopy` —— 把 fixture 文件夹复制到临时目录再启动，
+  跑完删除副本；`runsdelete` 在副本里 Delete 唯一记录，断言标题变「运行记录 (0)」。
+- 三个新单测：snippet 展开（含 `$0`/`${n|a,b|}`）、Markdown 清洗。
+
+计数：`cargo test --workspace` **240 passed / 22 套件 / 0 warning**；E2E 默认 37 条
+（+opt-in 2 条，共 39 条）。

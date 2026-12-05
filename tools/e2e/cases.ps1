@@ -1,6 +1,6 @@
-﻿# MyNova 窗口 E2E 冒烟用例（38 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（39 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
-# scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline / treeops / contentpanel / contentclick / tabclose / tabdrag / about / runs / debugcond / debugattach / sidebarmenu / debugthreads / debugcondclear；opt-in：debug-real / ssh）。
+# scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline / treeops / contentpanel / contentclick / tabclose / tabdrag / about / runs / debugcond / debugattach / sidebarmenu / debugthreads / debugcondclear / runsdelete；opt-in：debug-real / ssh）。
 #
 # 依赖（已构建好，脚本不会重新编译主应用）：
 #   target\debug\mynova-app.exe
@@ -578,6 +578,18 @@ function Assert-RunsCase {
     throw "没有打开运行记录面板（最后 title=$($states[-1].panel.title)）"
 }
 
+# 运行记录删除：临时副本里删除唯一一条记录，标题应变成「运行记录 (0)」。
+function Assert-RunsDeleteCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        if ("$($states[$i].panel.title)" -match '^运行记录 \(0\)') {
+            return "运行记录删除：标题变为 $($states[$i].panel.title)（STATE #$i）"
+        }
+    }
+    throw "没有观察到运行记录被删除（最后 title=$($states[-1].panel.title)）"
+}
+
 # 条件断点：输入 x 后 STATE.debug.conditions["2"] == "x"。
 function Assert-ConditionCase {
     param($Ctx)
@@ -972,9 +984,18 @@ function Invoke-MyNovaCaseOnce {
             }
             $startTarget = (Resolve-Path -LiteralPath $folder).Path
         }
+        # 可选：把 fixture 文件夹复制到临时目录再启动（会改文件的用例，如删除运行记录）。
+        $script:caseCopyDir = $null
+        if ($Case['FolderCopy']) {
+            $source = Join-Path $FixtureDir ([string]$Case['FolderCopy'])
+            $copy = Join-Path $env:TEMP ("mynova-e2e-copy-" + [System.IO.Path]::GetRandomFileName())
+            Copy-Item -LiteralPath $source -Destination $copy -Recurse -Force
+            $script:caseCopyDir = $copy
+            $startTarget = $copy
+        }
         $windowTitle = if ($Case['Title']) {
             [string]$Case['Title']
-        } elseif ($Case['Folder']) {
+        } elseif ($Case['Folder'] -or $Case['FolderCopy']) {
             '未命名 - MyNova 编辑器'
         } else {
             ([System.IO.Path]::GetFileName($openFile)) + ' - MyNova 编辑器'
@@ -1153,6 +1174,10 @@ function Invoke-MyNovaCaseOnce {
             Start-Sleep -Milliseconds 400
         }
         if ($Case['Cleanup']) { & $Case['Cleanup'] }
+        if ($script:caseCopyDir -and (Test-Path -LiteralPath $script:caseCopyDir)) {
+            Remove-Item -LiteralPath $script:caseCopyDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        $script:caseCopyDir = $null
         foreach ($key in @($envBackup.Keys)) {
             [Environment]::SetEnvironmentVariable($key, $envBackup[$key])
         }
@@ -1668,6 +1693,19 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-RunsCase $ctx }
         Expect = '底部「运行记录」面板打开'
+    },
+    @{
+        # 运行记录删除：fixture 复制到临时目录，面板里 Delete 删除唯一一条。
+        Name        = 'runsdelete'
+        FolderCopy  = 'project'
+        Prepare     = { return (Join-Path $FixtureDir 'project\a.py') }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,runs,ENTER'; PostMs = 700 },
+            @{ Keys = 'DELETE'; PostMs = 800; Png = 'runsdelete.png' }
+        )
+        Check  = { param($ctx) Assert-RunsDeleteCase $ctx }
+        Expect = '运行记录 (0)：删除成功'
     },
     @{
         # 条件断点：命令面板 breakpoint condition → 输入 x → Enter。

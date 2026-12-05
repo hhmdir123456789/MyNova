@@ -72,7 +72,7 @@
 cargo build --release --bin mynova-app
 cargo run --release --bin mynova-app -- README.md
 cargo run --release --bin mynova-app -- path/to/project   # 打开文件夹
-cargo test --workspace        # 238 passed（2026-12-05）
+cargo test --workspace        # 240 passed（2026-12-05）
 ```
 
 字体：优先用系统 `simhei.ttf` / `msyh.ttc` / `consola.ttf`；都不存在时启动会报错退出。
@@ -129,7 +129,7 @@ powershell -ExecutionPolicy Bypass -File scripts\import-wsl-alpine.ps1
 
 ## 端到端验证记录（2026-12-04）
 
-- `cargo test --workspace` → **238 passed, 0 failed**（2026-12-05），0 warning
+- `cargo test --workspace` → **240 passed, 0 failed**（2026-12-05），0 warning
 - 启动窗口后键入 `abc`，Ctrl+S → 磁盘文件出现 `abc`
 - 键入 `abc`，Ctrl+Z，Ctrl+S → 磁盘文件回到原文，没有 `abc`
 - 打开 120 行文件，连按 3 次 PageDown → 窗口显示 `LINE 051`–`LINE 076`
@@ -216,9 +216,10 @@ crates/
   也可右键文件树条目打开同样操作的菜单
 - 项目搜索只搜常见文本扩展名、最多 200 条命中、不支持正则/大小写/全词；结果列表不显示上下文
 - 侧栏文件树最多 2000 行，超出的条目不会显示
-- 补全：弹层显示 `label + detail`（签名/类型），选择时状态栏显示 detail/文档首行；
-  按前缀过滤；Ctrl+Space 手动触发，`.` 或标识符 ≥2 字符后 250ms 自动触发
-  （无 snippet/参数占位）
+- 补全：弹层显示 `label + detail`（签名/类型），选择时状态栏显示 detail/文档首行
+  （去掉 Markdown 标记）；按前缀过滤；Ctrl+Space 手动触发，`.` 或标识符 ≥2 字符后
+  250ms 自动触发；snippet 会展开 `${n:label}`/`${n|a,b|}`，光标落在首个占位符
+  （Tab 不会跳到下一个占位符）
 - 调试线程面板支持 ↑↓ 选择、Enter 切换线程；运行记录支持 Delete 删除单条
 - 调试 `attach` 依赖适配器支持，目标用 `MYNOVA_DAP_ATTACH=<pid 或 host:port>` 指定
 - 没有 LSP 补全弹层之外的代码操作（重命名、格式化、hint 等）
@@ -355,4 +356,4 @@ target\debug\mynova-mcp.exe
 - 菜单项右侧显示快捷键；禁用项灰显，点击/悬停显示原因。
 - 多光标：状态栏显示 N 光标；Esc 清除额外光标；Tab/Shift+Tab、Enter、粘贴均支持全部光标（一步撤销）。
 - 新增 重新加载文件（别名 eload file）：按磁盘重读，保留编码/换行，可撤销。
-- 测试基线：238 passed，0 warnings（2026-12-05）。
+- 测试基线：240 passed，0 warnings（2026-12-05）。
