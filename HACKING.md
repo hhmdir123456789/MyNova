@@ -925,3 +925,23 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **237 passed / 22 套件 / 0 warning**；E2E 默认 34 条
 （+opt-in 2 条，共 36 条），新用例 6/6 通过。
+
+### 3.43 调试线程切换、清除条件、运行记录删除（2026-12-05）
+
+- **线程切换**：`DebugUi.thread_id/thread_selected`；暂停后 `threads` 列表里当前线程标 `▸`；
+  面板可见且调试暂停时 ↑↓ 选线程、Enter 用 `stackTrace(threadId)` 换帧（`switch_debug_thread`）。
+  `STATE.debug.thread_id/thread_selected/frame_names`；E2E `debugthreads` 切到 Worker，帧名 `worker`。
+- **清除条件断点**：命令 `调试：清除条件断点`（`breakpoint clear condition`）清当前行条件并同步适配器；
+  E2E `debugcondclear` 先设 `x` 再清除，断言条件空、断点行保留。
+- **运行记录删除**：`run::remove` + 面板 Delete 键/命令 `删除运行记录`（`delete run`），删除后重载列表；
+  单测覆盖“删掉再删返回 false”。UI 删除未做 E2E（会改动 fixture 仓库），只测了函数层。
+- **回归守卫**：新增单测「每个 `PALETTE_ALIASES` 目标都必须在 `PALETTE_COMMANDS` 里」——
+  本轮就踩了 `breakpoint clear condition` 命令存在但没进面板列表，输入后显示「没有匹配的命令」。
+- **踩坑**：线程切换的 ↑↓/Enter 分支最初没排除命令面板，导致 `debug` 用例第三次 Enter 被
+  当成「切换线程」（面板停在「已切换线程：MainThread」）。现在该分支要求
+  `palette/completion/condition_input` 都为空才生效。
+- **CI**：本机没有 git remote，也没有 `gh` CLI，无法观察 GitHub Actions 首跑；YAML 结构已本地
+  `yaml.safe_load` 校验，远端结果待有 remote/CI 权限时补。
+
+计数：`cargo test --workspace` **238 passed / 22 套件 / 0 warning**；E2E 默认 36 条
+（+opt-in 2 条，共 38 条）。

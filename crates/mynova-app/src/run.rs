@@ -103,6 +103,15 @@ pub fn load_all(root: &Path) -> Vec<RunRecord> {
     records
 }
 
+pub fn remove(root: &Path, id: &str) -> std::io::Result<bool> {
+    let path = dir(root).join(format!("{}.json", safe_id(id)));
+    if !path.exists() {
+        return Ok(false);
+    }
+    std::fs::remove_file(path)?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,6 +130,9 @@ mod tests {
         assert_eq!(loaded[0].id, "run-1");
         assert_eq!(loaded[0].scheme_id, "scheme-1");
         assert_eq!(loaded[0].output, "+2 -1");
+        assert!(remove(&root, "run-1").unwrap());
+        assert!(load_all(&root).is_empty());
+        assert!(!remove(&root, "run-1").unwrap());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

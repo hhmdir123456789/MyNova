@@ -107,16 +107,26 @@ def main():
             event("output", {"category": "stdout", "output": "mock 调试器已连接\n"})
             stopped("breakpoint", stop_line)
         elif command == "threads":
-            respond(request, {"threads": [{"id": 1, "name": "MainThread"}]})
+            respond(
+                request,
+                {
+                    "threads": [
+                        {"id": 1, "name": "MainThread"},
+                        {"id": 2, "name": "Worker"},
+                    ]
+                },
+            )
         elif command == "stackTrace":
             name = os.path.basename(program) if program else "mock.py"
+            thread_id = arguments.get("threadId", 1)
+            frame_name = "worker" if thread_id == 2 else "compute"
             respond(
                 request,
                 {
                     "stackFrames": [
                         {
                             "id": 1,
-                            "name": "compute",
+                            "name": frame_name,
                             "source": {"name": name, "path": program},
                             "line": stop_line,
                             "column": 1,

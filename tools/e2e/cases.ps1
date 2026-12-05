@@ -1,6 +1,6 @@
-﻿# MyNova 窗口 E2E 冒烟用例（36 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（38 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
-# scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline / treeops / contentpanel / contentclick / tabclose / tabdrag / about / runs / debugcond / debugattach / sidebarmenu；opt-in：debug-real / ssh）。
+# scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline / treeops / contentpanel / contentclick / tabclose / tabdrag / about / runs / debugcond / debugattach / sidebarmenu / debugthreads / debugcondclear；opt-in：debug-real / ssh）。
 #
 # 依赖（已构建好，脚本不会重新编译主应用）：
 #   target\debug\mynova-app.exe
@@ -608,6 +608,38 @@ function Assert-SidebarMenuCase {
         if (@($states[$i].sidebar.rows) -contains 'untitled.txt') { return "侧栏右键菜单：新建文件成功（STATE #$i）" }
     }
     throw '侧栏右键菜单没有创建 untitled.txt'
+}
+
+# 调试线程切换：↓ 选中 Worker 线程，Enter 切换后 stackTrace 返回 worker。
+function Assert-DebugThreadCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $debug = $states[$i].debug
+        if ([int]$debug.thread_id -eq 2 -and (@($debug.frame_names) -contains 'worker')) {
+            return "调试线程切换：thread_id=2，帧=$(@($debug.frame_names) -join ',')（STATE #$i）"
+        }
+    }
+    throw "没有切到 Worker 线程（最后 thread_id=$($states[-1].debug.thread_id)，帧=$(@($states[-1].debug.frame_names) -join ',')）"
+}
+
+# 清除条件断点：先设置条件 x，再执行 breakpoint clear condition，条件清空。
+function Assert-ConditionClearCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    $sawCondition = $false
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $debug = $states[$i].debug
+        if (-not $sawCondition) {
+            if ("$($debug.conditions.'1')" -match '^(?i)x$') { $sawCondition = $true }
+            continue
+        }
+        $count = @($debug.conditions.PSObject.Properties).Count
+        if ($count -eq 0 -and (@($debug.breakpoints) -contains 1)) {
+            return "条件断点已清除、断点行仍保留（STATE #$i）"
+        }
+    }
+    throw "没有观察到条件被清除（最后 conditions=$($states[-1].debug.conditions | ConvertTo-Json -Compress)）"
 }
 
 # 逐块对比：改一行后命令面板 hunks，底部面板显示 diff 块。
@@ -1662,6 +1694,32 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-AttachCase $ctx }
         Expect = '调试附加：暂停 mock.py:1'
+    },
+    @{
+        # 调试线程切换：debug start 后 ↓ 选 Worker、Enter 切换。
+        Name        = 'debugthreads'
+        Fixture     = 'debug_demo.py'
+        Env         = @{ MYNOVA_DAP = ("python " + (Join-Path $Root 'tools\mock_dap.py')) }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,debug,SPACE,start,ENTER'; PostMs = 2000 },
+            @{ Keys = 'DOWN,ENTER'; PostMs = 800; Png = 'debugthreads.png' }
+        )
+        Check  = { param($ctx) Assert-DebugThreadCase $ctx }
+        Expect = '调试线程切换：Worker 帧'
+    },
+    @{
+        # 清除条件断点：设置 x 后，再执行 breakpoint clear condition。
+        Name        = 'debugcondclear'
+        Fixture     = 'debug_demo.py'
+        Env         = @{ MYNOVA_DAP = ("python " + (Join-Path $Root 'tools\mock_dap.py')) }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,breakpoint,SPACE,condition,ENTER,x,ENTER'; PostMs = 600 },
+            @{ Keys = 'CTRL+SHIFT+P,breakpoint,SPACE,clear,SPACE,condition,ENTER'; PostMs = 800; Png = 'debugcondclear.png' }
+        )
+        Check  = { param($ctx) Assert-ConditionClearCase $ctx }
+        Expect = '清除条件断点：条件空、断点行保留'
     },
     @{
         # 侧栏右键菜单：右键 a.py 行 → 点「新建文件」。

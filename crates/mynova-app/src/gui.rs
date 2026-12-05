@@ -199,6 +199,9 @@ pub struct DebugUi {
     pub output: Vec<String>,
     /// 调试线程（DAP threads 请求）。
     pub threads: Vec<(i64, String)>,
+    /// 当前选中的线程 id 与列表下标。
+    pub thread_id: Option<i64>,
+    pub thread_selected: usize,
 }
 
 impl DebugUi {
@@ -212,6 +215,8 @@ impl DebugUi {
             variables: Vec::new(),
             output: Vec::new(),
             threads: Vec::new(),
+            thread_id: None,
+            thread_selected: 0,
         }
     }
 }
@@ -1379,6 +1384,7 @@ impl GuiApp {
             "方案列表" => self.toggle_schemes(),
             "新建方案" => self.create_scheme(),
             "运行记录" => self.toggle_runs(),
+            "删除运行记录" => self.remove_run_selected(),
             "三路合并" => self.three_way_merge(),
             "冲突块" => self.open_conflicts(),
             "大纲" => self.open_outline(),
@@ -1428,6 +1434,15 @@ impl GuiApp {
             "调试单步" => self.debug_command("next", "单步"),
             "调试停止" => self.stop_debug(true),
             "调试：条件断点" => self.start_condition_input(),
+            "调试：清除条件断点" => {
+                if let Some(path) = self.editor.file_path.clone() {
+                    let line = self.editor.cursor.line + 1;
+                    self.debug.breakpoints.set_condition(&path, line, "");
+                    self.sync_breakpoints_to_adapter();
+                    self.show_status(&format!("已清除第 {line} 行断点条件"));
+                }
+                self.window.request_redraw();
+            }
             "调试：附加" => self.start_debug_attach(),
             "WASM 沙箱" => self.run_wasm_demo(),
             "Notebook 演示" => self.run_notebook_demo(),
@@ -3106,8 +3121,52 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
-    fn commit_condition_input(&mut self) {
-        let Some((line, input)) = self.condition_input.take() else {
+    /// 切换当前调试线程：重新请求该线程的 stackTrace。
+    fn switch_debug_thread(&mut self) {
+        let Some((id, name)) = self.debug.threads.get(self.debug.thread_selected).cloned() else {
+            return;
+        };
+        let result = match self.debug.client.as_mut() {
+            Some(client) => client.request(
+                "stackTrace",
+                serde_json::json!({ "threadId": id }),
+                std::time::Duration::from_secs(2),
+            ),
+            None => return,
+        };
+        match result {
+            Ok(stack) => {
+                self.debug.frames = mynova_debug::parse_stack_frames(&stack);
+                self.debug.variables.clear();
+                self.debug.thread_id = Some(id);
+                self.debug.status = format!("已切换线程：{name} ({id})");
+            }
+            Err(err) => self.debug.status = format!("切换线程失败：{err}"),
+        }
+        self.window.request_redraw();
+    }
+
+    fn remove_run_selected(&mut self) {
+        let Some(root) = self.sidebar.root.clone() else {
+            return;
+        };
+        let Some(run) = self.runs.get(self.run_selected).cloned() else {
+            return;
+        };
+        match crate::run::remove(&root, &run.id) {
+            Ok(true) => {
+                self.runs = crate::run::load_all(&root);
+                self.run_selected = self.run_selected.min(self.runs.len().saturating_sub(1));
+                self.run_detail = false;
+                self.show_status(&format!("已删除运行记录：{}", run.id));
+            }
+            Ok(false) => self.show_status("运行记录已不存在"),
+            Err(err) => self.show_status(&format!("删除运行记录失败：{err}")),
+        }
+        self.window.request_redraw();
+    }
+
+    fn commit_condition_input(&mut self) {        let Some((line, input)) = self.condition_input.take() else {
             return;
         };
         let Some(path) = self.editor.file_path.clone() else {
@@ -3348,6 +3407,13 @@ impl GuiApp {
                         .get("threadId")
                         .and_then(|value| value.as_i64())
                         .unwrap_or(1);
+                    self.debug.thread_id = Some(thread_id);
+                    self.debug.thread_selected = self
+                        .debug
+                        .threads
+                        .iter()
+                        .position(|(id, _)| *id == thread_id)
+                        .unwrap_or(0);
                     match client.request(
                         "stackTrace",
                         serde_json::json!({ "threadId": thread_id }),
@@ -3408,6 +3474,12 @@ impl GuiApp {
                                             .collect()
                                     })
                                     .unwrap_or_default();
+                                self.debug.thread_selected = self
+                                    .debug
+                                    .threads
+                                    .iter()
+                                    .position(|(id, _)| Some(*id) == self.debug.thread_id)
+                                    .unwrap_or(0);
                             }
                         }
                         Err(err) => self.debug.status = format!("stackTrace 失败：{err}"),
@@ -4501,6 +4573,39 @@ impl GuiApp {
             }
         }
 
+        // 调试线程：面板里 ↑↓ 选择线程，Enter 切换（只在调试暂停且多线程时生效）。
+        if self.panel.visible
+            && self.debug.active
+            && self.debug.threads.len() > 1
+            && self.palette.is_none()
+            && self.completion.is_none()
+            && self.condition_input.is_none()
+            && !self.show_runs
+            && !self.show_outline
+            && !self.show_conflicts
+            && self.diff_lines.is_none()
+        {
+            match &key_event.logical_key {
+                Key::Named(NamedKey::ArrowUp) => {
+                    self.debug.thread_selected = self.debug.thread_selected.saturating_sub(1);
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::ArrowDown) => {
+                    if self.debug.thread_selected + 1 < self.debug.threads.len() {
+                        self.debug.thread_selected += 1;
+                    }
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    self.switch_debug_thread();
+                    return true;
+                }
+                _ => {}
+            }
+        }
+
         if self.panel.visible && self.show_outline {
             match &key_event.logical_key {
                 Key::Named(NamedKey::ArrowUp) => {
@@ -4577,6 +4682,10 @@ impl GuiApp {
                         self.run_selected += 1;
                     }
                     self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Delete) => {
+                    self.remove_run_selected();
                     return true;
                 }
                 Key::Named(NamedKey::Enter) => {
@@ -6672,9 +6781,18 @@ impl GuiApp {
                     });
                 }
                 for (id, name) in self.debug.threads.iter().take(4) {
+                    let marker = if Some(*id) == self.debug.thread_id {
+                        "▸"
+                    } else {
+                        " "
+                    };
                     lines.push(PanelLine {
-                        text: format!("线程：{name} ({id})"),
-                        color: [190, 170, 220],
+                        text: format!("{marker}线程：{name} ({id})"),
+                        color: if Some(*id) == self.debug.thread_id {
+                            [235, 200, 120]
+                        } else {
+                            [190, 170, 220]
+                        },
                     });
                 }
                 for variable in self.debug.variables.iter().take(8) {
@@ -7813,6 +7931,13 @@ impl GuiApp {
                     "stopped_at": self.debug.frames.first().map(|frame| frame.location()),
                     "highlight_line": self.debug.frames.first().map(|frame| frame.line),
                     "frames": self.debug.frames.len(),
+                    "frame_names": self
+                        .debug
+                        .frames
+                        .iter()
+                        .take(6)
+                        .map(|frame| frame.name.clone())
+                        .collect::<Vec<_>>(),
                     "variables": &self.debug.variables,
                     "threads": self
                         .debug
@@ -7820,6 +7945,8 @@ impl GuiApp {
                         .iter()
                         .map(|(id, name)| format!("{name} ({id})"))
                         .collect::<Vec<_>>(),
+                    "thread_id": self.debug.thread_id,
+                    "thread_selected": self.debug.thread_selected,
                     "conditions": self
                         .editor
                         .file_path
@@ -8188,6 +8315,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "方案列表",
     "新建方案",
     "运行记录",
+    "删除运行记录",
     "三路合并",
     "冲突块",
     "大纲",
@@ -8215,6 +8343,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "调试单步",
     "调试停止",
     "调试：条件断点",
+    "调试：清除条件断点",
     "调试：附加",
     "WASM 沙箱",
     "Notebook 演示",
@@ -8338,12 +8467,12 @@ fn formatter_candidates() -> Vec<(String, Vec<String>)> {
     ]
 }
 
-fn palette_commands(query: &str) -> Vec<&'static str> {
-    const ALIASES: &[(&str, &str)] = &[
+const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("compare with disk", "与磁盘比较"),
         ("schemes", "方案列表"),
         ("new scheme", "新建方案"),
         ("runs", "运行记录"),
+        ("delete run", "删除运行记录"),
         ("about", "关于 MyNova"),
         ("merge", "三路合并"),
         ("conflicts", "冲突块"),
@@ -8372,6 +8501,7 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("debug step", "调试单步"),
         ("debug stop", "调试停止"),
         ("breakpoint condition", "调试：条件断点"),
+        ("breakpoint clear condition", "调试：清除条件断点"),
         ("debug attach", "调试：附加"),
         ("wasm sandbox", "WASM 沙箱"),
         ("notebook demo", "Notebook 演示"),
@@ -8382,14 +8512,16 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("format and save", "保存并格式化"),
         ("format on save", "切换保存时格式化"),
         ("add cursor", "添加光标向下"),
-    ];
+];
+
+fn palette_commands(query: &str) -> Vec<&'static str> {
     let query = query.to_lowercase();
     let mut names: Vec<&'static str> = PALETTE_COMMANDS
         .iter()
         .copied()
         .filter(|name| query.is_empty() || name.to_lowercase().contains(&query))
         .collect();
-    for (alias, command) in ALIASES {
+    for (alias, command) in PALETTE_ALIASES {
         if !query.is_empty() && alias.contains(&query) {
             if let Some(found) = PALETTE_COMMANDS.iter().copied().find(|name| name == command) {
                 if !names.contains(&found) {
@@ -8477,6 +8609,16 @@ mod tests {
         parse_goto_line, scroll_for_drag, selection_text, setting_step, sidebar_divider_hit,
         word_bounds,
     };
+
+    #[test]
+    fn every_alias_target_exists_in_palette() {
+        for (alias, command) in super::PALETTE_ALIASES {
+            assert!(
+                super::PALETTE_COMMANDS.contains(command),
+                "别名 {alias} -> {command} 不在命令面板列表里"
+            );
+        }
+    }
 
     #[test]
     fn identifier_prefix_stops_at_non_word_chars() {
