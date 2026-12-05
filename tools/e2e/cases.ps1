@@ -1,6 +1,6 @@
-﻿# MyNova 窗口 E2E 冒烟用例（30 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（36 类，含 2 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
-# scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline / treeops / contentpanel / contentclick / tabclose；opt-in：debug-real / ssh）。
+# scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline / treeops / contentpanel / contentclick / tabclose / tabdrag / about / runs / debugcond / debugattach / sidebarmenu；opt-in：debug-real / ssh）。
 #
 # 依赖（已构建好，脚本不会重新编译主应用）：
 #   target\debug\mynova-app.exe
@@ -545,6 +545,71 @@ function Assert-TabCloseCase {
     return "标签关闭按钮：点击 × 后回到未命名（STATE #$hit）"
 }
 
+# 标签拖拽：两个标签交换顺序。
+function Assert-TabDragCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    $hit = -1
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $tabs = @($states[$i].tabs)
+        if ($tabs.Count -eq 2 -and $tabs[0] -match '^未命名' -and $tabs[1] -eq 'debug_demo.py') { $hit = $i; break }
+    }
+    if ($hit -lt 0) { throw "标签拖拽后顺序不对（最后 $(@($states[-1].tabs) -join ', ')）" }
+    return "标签拖拽：顺序变为「未命名, debug_demo.py」（STATE #$hit）"
+}
+
+# 关于模态。
+function Assert-AboutCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        if ($states[$i].about -eq $true) { return "关于模态已打开（STATE #$i）" }
+    }
+    throw '没有观察到 about=true'
+}
+
+# 运行记录面板。
+function Assert-RunsCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        if ("$($states[$i].panel.title)" -match '^运行记录') { return "运行记录面板：$($states[$i].panel.title)（STATE #$i）" }
+    }
+    throw "没有打开运行记录面板（最后 title=$($states[-1].panel.title)）"
+}
+
+# 条件断点：输入 x 后 STATE.debug.conditions["2"] == "x"。
+function Assert-ConditionCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $debug = $states[$i].debug
+        if ("$($debug.conditions.'1')" -match '^(?i)x$') { return "条件断点：第 1 行条件为 x（STATE #$i）" }
+    }
+    throw "没有设置条件断点（最后 conditions=$($states[-1].debug.conditions | ConvertTo-Json -Compress)）"
+}
+
+# 调试附加：mock 适配器停在 mock.py:1。
+function Assert-AttachCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $debug = $states[$i].debug
+        if ($debug.active -and "$($debug.stopped_at)" -match ':1$') { return "调试附加：暂停在 $($debug.stopped_at)（STATE #$i）" }
+    }
+    throw "没有观察到附加后的暂停（最后 status=$($states[-1].debug.status)）"
+}
+
+# 侧栏右键菜单 → 新建文件。
+function Assert-SidebarMenuCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        if (@($states[$i].sidebar.rows) -contains 'untitled.txt') { return "侧栏右键菜单：新建文件成功（STATE #$i）" }
+    }
+    throw '侧栏右键菜单没有创建 untitled.txt'
+}
+
 # 逐块对比：改一行后命令面板 hunks，底部面板显示 diff 块。
 function Assert-HunksCase {
     param($Ctx)
@@ -795,6 +860,7 @@ function Assert-DebugCase {
         if (-not $debug.active) { continue }
         if ("$($debug.stopped_at)" -notmatch 'debug_demo\.py:2$') { continue }
         if ([int]$debug.highlight_line -ne 2) { continue }
+        if (@($debug.threads) -notcontains 'MainThread (1)') { continue }
         if (@($debug.variables) -contains 'value = 42  (int)') {
             $stoppedAt = $i
             break
@@ -955,6 +1021,7 @@ function Invoke-MyNovaCaseOnce {
                 })
             }
             if ($drag) { $e2eArgs += @('--drag', [string]$drag) }
+            if ($step['RightClick']) { $e2eArgs += @('--right-click', [string]$step['RightClick']) }
             if ($step['DragModifiers']) {
                 $e2eArgs += @('--drag-modifiers', [string]$step['DragModifiers'])
             }
@@ -1535,6 +1602,87 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-TreeCreateCase $ctx }
         Expect = '侧栏新建文件：命令后出现 untitled.txt'
+    },
+    @{
+        # 标签拖拽重排：Ctrl+N 开第二个标签，把第一个拖到第二个位置。
+        Name        = 'tabdrag'
+        Fixture     = 'debug_demo.py'
+        AllowModified = $true
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+N'; PostMs = 500 },
+            @{ Drag = '91,16,261,16'; PostMs = 500; Png = 'tabdrag.png' }
+        )
+        Check  = { param($ctx) Assert-TabDragCase $ctx }
+        Expect = '标签拖拽：顺序变为 未命名, debug_demo.py'
+    },
+    @{
+        # 关于模态。
+        Name        = 'about'
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,about,ENTER'; PostMs = 400; Png = 'about.png' }
+        )
+        Check  = { param($ctx) Assert-AboutCase $ctx }
+        Expect = '「关于」模态打开'
+    },
+    @{
+        # 运行记录面板（fixtures/project 里有 .mynova/runs/run-demo.json）。
+        Name        = 'runs'
+        Folder      = 'project'
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,runs,ENTER'; PostMs = 600; Png = 'runs.png' }
+        )
+        Check  = { param($ctx) Assert-RunsCase $ctx }
+        Expect = '底部「运行记录」面板打开'
+    },
+    @{
+        # 条件断点：命令面板 breakpoint condition → 输入 x → Enter。
+        Name        = 'debugcond'
+        Fixture     = 'debug_demo.py'
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,breakpoint,SPACE,condition,ENTER,x,ENTER'; PostMs = 600; Png = 'debugcond.png' }
+        )
+        Check  = { param($ctx) Assert-ConditionCase $ctx }
+        Expect = '条件断点：第 2 行条件 x'
+    },
+    @{
+        # 调试附加（mock 适配器接受 attach，停在第 1 行）。
+        Name        = 'debugattach'
+        Fixture     = 'debug_demo.py'
+        Env         = @{
+            MYNOVA_DAP_ATTACH = '1'
+            MYNOVA_DAP        = ("python " + (Join-Path $Root 'tools\mock_dap.py'))
+        }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,debug,SPACE,attach,ENTER'; PostMs = 2500; Png = 'debugattach.png' }
+        )
+        Check  = { param($ctx) Assert-AttachCase $ctx }
+        Expect = '调试附加：暂停 mock.py:1'
+    },
+    @{
+        # 侧栏右键菜单：右键 a.py 行 → 点「新建文件」。
+        Name        = 'sidebarmenu'
+        Folder      = 'project'
+        Prepare     = {
+            Get-ChildItem (Join-Path $FixtureDir 'project') -Filter 'untitled*' -File -ErrorAction SilentlyContinue |
+                Remove-Item -Force -ErrorAction SilentlyContinue
+            return (Join-Path $FixtureDir 'project\a.py')
+        }
+        Cleanup     = {
+            Get-ChildItem (Join-Path $FixtureDir 'project') -Filter 'untitled*' -File -ErrorAction SilentlyContinue |
+                Remove-Item -Force -ErrorAction SilentlyContinue
+        }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ RightClick = '60,97'; PostMs = 400 },
+            @{ Click = '130,112'; PostMs = 700; Png = 'sidebarmenu.png' }
+        )
+        Check  = { param($ctx) Assert-SidebarMenuCase $ctx }
+        Expect = '侧栏右键菜单 → 新建文件成功'
     },
     @{
         # 右侧 Content 面板：文件 → 命令面板 content outline。

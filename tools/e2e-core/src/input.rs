@@ -3,10 +3,10 @@ use std::time::Duration;
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
+    GetKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
     KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, MOUSEINPUT, MOUSEEVENTF_LEFTDOWN,
-    MOUSEEVENTF_LEFTUP, MOUSE_EVENT_FLAGS, VIRTUAL_KEY, VK_CONTROL,
-    VK_LWIN, VK_MENU, VK_SHIFT,
+    MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSE_EVENT_FLAGS, VIRTUAL_KEY,
+    VK_CAPITAL, VK_CONTROL, VK_LWIN, VK_MENU, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::SetCursorPos;
 
@@ -322,8 +322,7 @@ pub fn drag(hwnd: HWND, spec: &str, modifiers: &str) -> Result<()> {
 }
 
 pub fn click_at(hwnd: HWND, x: i32, y: i32, modifiers: &str) -> Result<()> {
-    ensure_foreground(hwnd)?;
-    let modifiers = parse_click_modifiers(modifiers)?;
+    ensure_foreground(hwnd)?;    let modifiers = parse_click_modifiers(modifiers)?;
     for modifier in &modifiers {
         send(&[key_input(*modifier, false)])?;
         std::thread::sleep(Duration::from_millis(MODIFIER_HOLD_MS));
@@ -361,6 +360,35 @@ pub fn click_at(hwnd: HWND, x: i32, y: i32, modifiers: &str) -> Result<()> {
         send(&[key_input(*modifier, true)])?;
         std::thread::sleep(Duration::from_millis(STEP_MS));
     }
+    Ok(())
+}
+
+/// 确保 CapsLock 关闭。CapsLock 开着会让所有字母变成大写，导致搜索/大小写断言
+/// 莫名其妙失败（实际见过一次整轮 `projectsearch` 全红）。
+pub fn ensure_capslock_off() -> Result<()> {
+    let state = unsafe { GetKeyState(VK_CAPITAL.0 as i32) };
+    if state & 1 != 0 {
+        send(&[key_input(VK_CAPITAL, false)])?;
+        std::thread::sleep(Duration::from_millis(STEP_MS));
+        send(&[key_input(VK_CAPITAL, true)])?;
+        std::thread::sleep(Duration::from_millis(STEP_MS));
+    }
+    Ok(())
+}
+
+/// 右键点击（侧栏上下文菜单等）。
+pub fn right_click_at(hwnd: HWND, x: i32, y: i32) -> Result<()> {
+    ensure_foreground(hwnd)?;
+    let mut point = POINT { x, y };
+    unsafe { ClientToScreen(hwnd, &mut point) }.ok()?;
+    unsafe {
+        let _ = SetCursorPos(point.x, point.y);
+    }
+    std::thread::sleep(Duration::from_millis(80));
+    send(&[mouse_input(point.x, point.y, MOUSEEVENTF_RIGHTDOWN)])?;
+    std::thread::sleep(Duration::from_millis(STEP_MS));
+    send(&[mouse_input(point.x, point.y, MOUSEEVENTF_RIGHTUP)])?;
+    std::thread::sleep(Duration::from_millis(STEP_MS));
     Ok(())
 }
 

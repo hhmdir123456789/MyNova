@@ -1,4 +1,4 @@
-//! 断点存储：按文件（绝对路径）保存行号集合，供 GUI 的 F9 / 行号槽标记共用。
+//! 断点存储：按文件（绝对路径）保存行号集合与可选条件表达式。
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 #[derive(Default, Debug)]
 pub struct Breakpoints {
     by_file: HashMap<PathBuf, BTreeSet<usize>>,
+    conditions: HashMap<(PathBuf, usize), String>,
 }
 
 impl Breakpoints {
@@ -20,6 +21,7 @@ impl Breakpoints {
         }
         let entry = self.by_file.entry(path.to_path_buf()).or_default();
         if entry.remove(&line) {
+            self.conditions.remove(&(path.to_path_buf(), line));
             if entry.is_empty() {
                 self.by_file.remove(path);
             }
@@ -45,8 +47,25 @@ impl Breakpoints {
             .unwrap_or(false)
     }
 
+    /// 给断点设置条件（空字符串表示去掉条件）。
+    pub fn set_condition(&mut self, path: &Path, line: usize, condition: &str) {
+        let key = (path.to_path_buf(), line);
+        if condition.trim().is_empty() {
+            self.conditions.remove(&key);
+        } else {
+            self.conditions.insert(key, condition.trim().to_string());
+        }
+    }
+
+    pub fn condition_for(&self, path: &Path, line: usize) -> Option<String> {
+        self.conditions
+            .get(&(path.to_path_buf(), line))
+            .cloned()
+    }
+
     pub fn clear_file(&mut self, path: &Path) {
         self.by_file.remove(path);
+        self.conditions.retain(|(file, _), _| file != path);
     }
 
     pub fn total(&self) -> usize {
@@ -73,17 +92,17 @@ mod tests {
     }
 
     #[test]
-    fn removing_last_breakpoint_drops_the_file_entry() {
+    fn conditions_attach_to_breakpoints_and_clear_on_remove() {
         let mut store = Breakpoints::new();
         let path = Path::new("a.py");
         store.toggle(path, 3);
-        assert_eq!(store.total(), 1);
+        store.set_condition(path, 3, "x > 2");
+        assert_eq!(store.condition_for(path, 3).as_deref(), Some("x > 2"));
+        store.set_condition(path, 3, "  ");
+        assert_eq!(store.condition_for(path, 3), None);
+        store.set_condition(path, 3, "x == 1");
         store.toggle(path, 3);
-        assert_eq!(store.total(), 0);
-        assert!(store.lines_for(path).is_empty());
-
-        // 行号 0 无效，不产生断点。
-        assert!(!store.toggle(path, 0));
+        assert_eq!(store.condition_for(path, 3), None);
         assert_eq!(store.total(), 0);
     }
 

@@ -898,3 +898,30 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **237 passed / 22 套件 / 0 warning**；E2E 默认 28 条
 （Fast 10/10 通过）。
+
+### 3.42 标签拖拽、侧栏右键菜单、调试线程/条件断点/attach、About/Runs 用例（2026-12-05）
+
+- **通用右键菜单**：`context_items`/`context_kind` 替换硬编码 `CONTEXT_ITEMS`；编辑器右键
+  仍复制/剪切/粘贴/全选，侧栏右键改为「新建文件/新建文件夹/重命名/删除/刷新」
+  （`run_sidebar_action`）。箭头/Enter 选择数量也改用动态条目。
+- **标签拖拽重排**：`tab_drag` 记录按下标签，移动时按 `TAB_START_X/TAB_WIDTH` 计算目标并
+  `swap`（同步 `active` 下标），松手清除；E2E `tabdrag`（Ctrl+N 后把第一个标签拖到第二个位置）。
+- **调试增强**：
+  - 线程：stopped 后请求 DAP `threads`，面板显示「线程：名字 (id)」，`STATE.debug.threads`；
+    `debug` 用例断言含 `MainThread (1)`。
+  - 条件断点：`Breakpoints` 增加 `set_condition/condition_for`（toggle 移除时清条件）；
+    命令 `调试：条件断点`（`breakpoint condition`）在当前行弹内联输入，Enter 提交并
+    `setBreakpoints` 带 `condition`；`STATE.debug.conditions`。
+  - attach：`调试：附加`（`debug attach`）读 `MYNOVA_DAP_ATTACH=<pid 或 host:port>`，
+    initialize → attach → configurationDone；`debugattach` 用例用 mock 断言暂停在 `:1`。
+- **E2E 工具**：`e2e-core` 新增 `right_click_at` + `--right-click`，用于侧栏菜单；
+  每次运行前 `ensure_capslock_off()`——CapsLock 开着会让字母全变大写，曾导致整轮
+  `projectsearch`（查询 `DEF` 命中 0）莫名全红。
+- **About/Runs**：`关于 MyNova` 现在打开真正的 `about_modal`（原来只有状态栏提示）；
+  fixture 增加 `.mynova/runs/run-demo.json`，`runs` 用例断言「运行记录 (1)」标题。
+- **CI**（第 4 项）：本地 `yaml.safe_load` 验证 jobs/steps、无 job 级 `if`、
+  `continue-on-error=false`、timeout 40；GitHub 实跑仍需在远端观察（本地无法复现
+  hosted runner 桌面）。
+
+计数：`cargo test --workspace` **237 passed / 22 套件 / 0 warning**；E2E 默认 34 条
+（+opt-in 2 条，共 36 条），新用例 6/6 通过。

@@ -9,7 +9,7 @@ pub use capture::{
 };
 pub use error::{E2eError, Result};
 pub use input::{
-    click_at, drag, parse_drag, parse_xy, send_key_sequence, send_keys,
+    click_at, drag, ensure_capslock_off, parse_drag, parse_xy, right_click_at, send_key_sequence, send_keys,
     validate_click_modifiers,
 };
 pub use window::{

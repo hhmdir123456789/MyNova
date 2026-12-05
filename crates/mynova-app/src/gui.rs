@@ -31,6 +31,7 @@ const TEXT_FILTERS: &[&str] = &[
 ];
 
 const CONTEXT_ITEMS: [&str; 4] = ["复制", "剪切", "粘贴", "全选"];
+const SIDEBAR_MENU_ITEMS: [&str; 5] = ["新建文件", "新建文件夹", "重命名", "删除", "刷新"];
 
 /// 非活动标签的快照。
 ///
@@ -196,6 +197,8 @@ pub struct DebugUi {
     pub frames: Vec<mynova_debug::DebugFrame>,
     pub variables: Vec<String>,
     pub output: Vec<String>,
+    /// 调试线程（DAP threads 请求）。
+    pub threads: Vec<(i64, String)>,
 }
 
 impl DebugUi {
@@ -208,6 +211,7 @@ impl DebugUi {
             frames: Vec::new(),
             variables: Vec::new(),
             output: Vec::new(),
+            threads: Vec::new(),
         }
     }
 }
@@ -276,6 +280,13 @@ pub struct GuiApp {
     pub alt_drag: Option<(usize, usize)>,
     pub scroll_x: f32,
     pub context_menu: Option<ContextMenuState>,
+    /// 右键菜单的条目与来源（0=编辑器，1=侧栏）。
+    pub context_items: Vec<String>,
+    pub context_kind: u8,
+    /// 正在拖拽的标签下标（标签拖拽重排）。
+    pub tab_drag: Option<usize>,
+    /// 条件断点输入：(行号, 已输入文本)。
+    pub condition_input: Option<(usize, String)>,
     pub last_click: Option<(std::time::Instant, f32, f32)>,
     pub click_count: u8,
     pub sidebar_width: f32,
@@ -413,6 +424,10 @@ impl GuiApp {
             alt_drag: None,
             scroll_x: 0.0,
             context_menu: None,
+            context_items: Vec::new(),
+            context_kind: 0,
+            tab_drag: None,
+            condition_input: None,
             last_click: None,
             click_count: 0,
             sidebar_width: 230.0,
@@ -1412,6 +1427,8 @@ impl GuiApp {
             "调试继续" => self.debug_command("continue", "继续"),
             "调试单步" => self.debug_command("next", "单步"),
             "调试停止" => self.stop_debug(true),
+            "调试：条件断点" => self.start_condition_input(),
+            "调试：附加" => self.start_debug_attach(),
             "WASM 沙箱" => self.run_wasm_demo(),
             "Notebook 演示" => self.run_notebook_demo(),
             "SSH 演示" => self.run_ssh_demo(),
@@ -1484,7 +1501,10 @@ impl GuiApp {
                 self.show_status("已清除多光标");
                 self.window.request_redraw();
             }
-            "关于 MyNova" => self.show_status("MyNova 0.6.0 · Rust 单文件编辑器原型"),
+            "关于 MyNova" => {
+                self.about_modal = true;
+                self.show_status("MyNova 0.6.0 · Rust 单文件编辑器原型");
+            }
             "与磁盘比较" => self.compare_with_disk(),
             _ => {}
         }
@@ -2102,6 +2122,8 @@ impl GuiApp {
                         self.switch_tab(index);
                         self.close_tab();
                     } else {
+                        // 标签拖拽重排：按下记录，移动时交换。
+                        self.tab_drag = Some(index);
                         self.switch_tab(index);
                     }
                 }
@@ -2187,6 +2209,31 @@ impl GuiApp {
     }
 
     pub fn on_mouse_right_down(&mut self, x: f32, y: f32) -> bool {
+        // 侧栏文件树右键：新建/重命名/删除/刷新
+        if self.sidebar.visible
+            && x >= ACTIVITY_BAR_WIDTH
+            && x < ACTIVITY_BAR_WIDTH + self.sidebar_width
+            && y >= SIDEBAR_ROWS_TOP
+        {
+            let row = ((y - SIDEBAR_ROWS_TOP) / TREE_ROW_HEIGHT).floor();
+            let max_rows = ((self.renderer.size().height as f32
+                - STATUS_BAR_HEIGHT
+                - SIDEBAR_ROWS_TOP)
+                / TREE_ROW_HEIGHT)
+                .floor();
+            if row >= 0.0 && row < max_rows && (row as usize) < self.sidebar.entries.len() {
+                self.sidebar.selected = Some(row as usize);
+                self.context_items = SIDEBAR_MENU_ITEMS.iter().map(|item| item.to_string()).collect();
+                self.context_kind = 1;
+                self.context_menu = Some(ContextMenuState {
+                    x,
+                    y,
+                    selected: 0,
+                });
+                self.window.request_redraw();
+                return true;
+            }
+        }
         if let Some(pos) = self.editor_hit(x, y) {
             // 右键点在已有选区内时保留选区，否则收起菜单前会先清掉要复制的内容
             let (start, end) = self.editor.selection.get_range();
@@ -2195,6 +2242,8 @@ impl GuiApp {
             if !inside_selection {
                 self.editor.move_cursor_to(pos);
             }
+            self.context_items = CONTEXT_ITEMS.iter().map(|item| item.to_string()).collect();
+            self.context_kind = 0;
             self.context_menu = Some(ContextMenuState {
                 x,
                 y,
@@ -2211,7 +2260,7 @@ impl GuiApp {
         let width = 140.0;
         let row_h = 24.0;
         let pad = 3.0;
-        let height = CONTEXT_ITEMS.len() as f32 * row_h + pad * 2.0;
+        let height = self.context_items.len().max(1) as f32 * row_h + pad * 2.0;
         let panel_h = if self.panel.visible { PANEL_HEIGHT } else { 0.0 };
         let bottom = self.renderer.size().height as f32 - STATUS_BAR_HEIGHT - panel_h;
         let max_x = self.renderer.size().width as f32 - width - 4.0;
@@ -2229,8 +2278,12 @@ impl GuiApp {
             let row_h = 24.0;
             let pad = 3.0;
             let index = ((y - menu_y - pad) / row_h).floor().max(0.0) as usize;
-            if index < CONTEXT_ITEMS.len() {
-                self.run_context_action(index);
+            if index < self.context_items.len() {
+                if self.context_kind == 1 {
+                    self.run_sidebar_action(index);
+                } else {
+                    self.run_context_action(index);
+                }
             }
             return true;
         }
@@ -2238,8 +2291,7 @@ impl GuiApp {
         false
     }
 
-    fn run_context_action(&mut self, index: usize) {
-        match index {
+    fn run_context_action(&mut self, index: usize) {        match index {
             0 => {
                 self.clipboard = self.editor.get_selected_text();
                 if !self.clipboard.is_empty() {
@@ -2271,7 +2323,30 @@ impl GuiApp {
         self.context_menu = None;
     }
 
+    fn run_sidebar_action(&mut self, index: usize) {
+        match index {
+            0 => self.tree_create(true),
+            1 => self.tree_create(false),
+            2 => {
+                self.context_menu = None;
+                self.start_rename();
+            }
+            3 => {
+                self.context_menu = None;
+                self.start_delete();
+            }
+            4 => {
+                self.rebuild_tree();
+                self.show_status("侧栏已刷新");
+            }
+            _ => {}
+        }
+        self.context_menu = None;
+        self.window.request_redraw();
+    }
+
     pub fn on_mouse_up(&mut self) {
+        self.tab_drag = None;
         self.mouse_dragging = false;
         self.mouse_anchor = None;
         self.alt_drag = None;
@@ -2290,6 +2365,25 @@ impl GuiApp {
     }
 
     pub fn on_mouse_move(&mut self, x: f32, y: f32) {
+        if let Some(from) = self.tab_drag {
+            if y <= TOP_BAR_HEIGHT {
+                let target = ((x - TAB_START_X) / TAB_WIDTH).floor();
+                if target >= 0.0 {
+                    let to = target as usize;
+                    if to < self.tabs.len() && to != from {
+                        self.tabs.swap(from, to);
+                        if self.active == from {
+                            self.active = to;
+                        } else if self.active == to {
+                            self.active = from;
+                        }
+                        self.tab_drag = Some(to);
+                        self.window.request_redraw();
+                    }
+                }
+                return;
+            }
+        }
         if self.menu_open.is_some() {
             self.update_menu_hover(x, y);
             return;
@@ -2965,6 +3059,70 @@ impl GuiApp {
     // ── 调试（DAP）──────────────────────────────────────────────
 
     /// F9：切换光标所在行的断点；调试中同步给适配器。
+    fn breakpoint_arguments(&self, path: &std::path::Path) -> serde_json::Value {
+        let lines = self.debug.breakpoints.lines_for(path);
+        serde_json::json!({
+            "source": { "path": path.to_string_lossy() },
+            "breakpoints": lines
+                .iter()
+                .map(|line| {
+                    let mut item = serde_json::json!({ "line": line });
+                    if let Some(condition) = self.debug.breakpoints.condition_for(path, *line) {
+                        item["condition"] = serde_json::json!(condition);
+                    }
+                    item
+                })
+                .collect::<Vec<_>>(),
+        })
+    }
+
+    /// 调试中把当前文件断点（含条件）同步给适配器。
+    fn sync_breakpoints_to_adapter(&mut self) {
+        let Some(path) = self.editor.file_path.clone() else {
+            return;
+        };
+        let args = self.breakpoint_arguments(&path);
+        if let Some(client) = self.debug.client.as_mut() {
+            let _ = client.request(
+                "setBreakpoints",
+                args,
+                std::time::Duration::from_millis(800),
+            );
+        }
+    }
+
+    fn start_condition_input(&mut self) {
+        let Some(path) = self.editor.file_path.clone() else {
+            self.show_status("当前文件没有路径，无法设置条件断点");
+            return;
+        };
+        let line = self.editor.cursor.line + 1;
+        if !self.debug.breakpoints.is_set(&path, line) {
+            self.debug.breakpoints.toggle(&path, line);
+        }
+        let current = self.debug.breakpoints.condition_for(&path, line).unwrap_or_default();
+        self.condition_input = Some((line, current));
+        self.show_status("条件断点：输入表达式，Enter 确认 / Esc 取消");
+        self.window.request_redraw();
+    }
+
+    fn commit_condition_input(&mut self) {
+        let Some((line, input)) = self.condition_input.take() else {
+            return;
+        };
+        let Some(path) = self.editor.file_path.clone() else {
+            return;
+        };
+        self.debug.breakpoints.set_condition(&path, line, &input);
+        self.sync_breakpoints_to_adapter();
+        if input.trim().is_empty() {
+            self.show_status(&format!("已清除第 {line} 行断点条件"));
+        } else {
+            self.show_status(&format!("第 {line} 行断点条件：{}", input.trim()));
+        }
+        self.window.request_redraw();
+    }
+
     fn toggle_breakpoint(&mut self) {
         let Some(path) = self.editor.file_path.clone() else {
             self.show_status("当前文件没有路径，无法设置断点");
@@ -2972,23 +3130,7 @@ impl GuiApp {
         };
         let line = self.editor.cursor.line + 1;
         let added = self.debug.breakpoints.toggle(&path, line);
-        if self.debug.client.is_some() {
-            let lines = self.debug.breakpoints.lines_for(&path);
-            if let Some(client) = self.debug.client.as_mut() {
-                let args = serde_json::json!({
-                    "source": { "path": path.to_string_lossy() },
-                    "breakpoints": lines
-                        .iter()
-                        .map(|line| serde_json::json!({ "line": line }))
-                        .collect::<Vec<_>>(),
-                });
-                let _ = client.request(
-                    "setBreakpoints",
-                    args,
-                    std::time::Duration::from_millis(800),
-                );
-            }
-        }
+        self.sync_breakpoints_to_adapter();
         if added {
             self.show_status(&format!("已设置断点：第 {line} 行"));
         } else {
@@ -3044,14 +3186,7 @@ impl GuiApp {
                     "console": "internalConsole",
                 }),
             );
-            let lines = self.debug.breakpoints.lines_for(&path);
-            let breakpoints = serde_json::json!({
-                "source": { "path": path.to_string_lossy() },
-                "breakpoints": lines
-                    .iter()
-                    .map(|line| serde_json::json!({ "line": line }))
-                    .collect::<Vec<_>>(),
-            });
+            let breakpoints = self.breakpoint_arguments(&path);
             let _ = client.request(
                 "setBreakpoints",
                 breakpoints,
@@ -3075,6 +3210,79 @@ impl GuiApp {
             self.lsp.show_diagnostics = false;
             self.terminal.active = false;
             self.show_status("调试已启动（F9 断点；命令面板 debug continue/step/stop）");
+            self.window.request_redraw();
+            return;
+        }
+        self.show_status(&last_error);
+        self.window.request_redraw();
+    }
+
+    /// 附加到已有进程：`MYNOVA_DAP_ATTACH=<pid>` 或 `<host:port>`。
+    fn start_debug_attach(&mut self) {
+        let Some(target) = std::env::var("MYNOVA_DAP_ATTACH")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+        else {
+            self.show_status("设置 MYNOVA_DAP_ATTACH=<pid 或 host:port> 后再附加");
+            return;
+        };
+        self.stop_debug(false);
+        let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut last_error = String::from("没有可用的调试适配器（可用 MYNOVA_DAP 指定）");
+        for (program, args) in debug_adapter_candidates() {
+            let mut client = match mynova_debug::DapClient::spawn(&program, &args, &root) {
+                Ok(client) => client,
+                Err(err) => {
+                    last_error = format!("{program}: {err}");
+                    continue;
+                }
+            };
+            let initialize = client.request(
+                "initialize",
+                serde_json::json!({
+                    "clientID": "mynova",
+                    "adapterID": "python",
+                    "linesStartAt1": true,
+                    "columnsStartAt1": true,
+                    "pathFormat": "path",
+                }),
+                std::time::Duration::from_secs(5),
+            );
+            if let Err(err) = initialize {
+                last_error = format!("{program}: {err}");
+                continue;
+            }
+            let attach_args = if let Ok(process_id) = target.trim().parse::<i64>() {
+                serde_json::json!({ "processId": process_id })
+            } else {
+                let mut parts = target.splitn(2, ':');
+                let host = parts.next().unwrap_or("").to_string();
+                let port = parts.next().and_then(|value| value.parse::<u16>().ok());
+                serde_json::json!({ "host": host, "port": port })
+            };
+            if let Err(err) = client.request(
+                "attach",
+                attach_args,
+                std::time::Duration::from_secs(5),
+            ) {
+                last_error = format!("{program}: attach 失败: {err}");
+                continue;
+            }
+            let _ = client.request(
+                "configurationDone",
+                serde_json::json!({}),
+                std::time::Duration::from_secs(3),
+            );
+            self.debug.client = Some(client);
+            self.debug.active = true;
+            self.debug.frames.clear();
+            self.debug.variables.clear();
+            self.debug.threads.clear();
+            self.debug.status = format!("已附加：{target}");
+            self.panel.visible = true;
+            self.lsp.show_diagnostics = false;
+            self.terminal.active = false;
+            self.show_status("调试已附加（debug continue/step/stop）");
             self.window.request_redraw();
             return;
         }
@@ -3107,6 +3315,7 @@ impl GuiApp {
         self.debug.active = false;
         self.debug.frames.clear();
         self.debug.variables.clear();
+        self.debug.threads.clear();
         self.debug.status = "调试已停止".to_string();
         if notify && was_active {
             self.show_status("调试已停止");
@@ -3178,6 +3387,28 @@ impl GuiApp {
                                 self.debug.variables = variables;
                             }
                             self.debug.frames = frames;
+                            // 线程列表（DAP threads）；失败不影响暂停状态。
+                            if let Ok(threads) = client.request(
+                                "threads",
+                                serde_json::json!({}),
+                                std::time::Duration::from_secs(1),
+                            ) {
+                                self.debug.threads = threads
+                                    .get("threads")
+                                    .and_then(|value| value.as_array())
+                                    .map(|items| {
+                                        items
+                                            .iter()
+                                            .filter_map(|item| {
+                                                Some((
+                                                    item.get("id")?.as_i64()?,
+                                                    item.get("name")?.as_str()?.to_string(),
+                                                ))
+                                            })
+                                            .collect()
+                                    })
+                                    .unwrap_or_default();
+                            }
                         }
                         Err(err) => self.debug.status = format!("stackTrace 失败：{err}"),
                     }
@@ -4564,6 +4795,39 @@ impl GuiApp {
             return true;
         }
 
+        if let Some((line, input)) = self.condition_input.clone() {
+            match &key_event.logical_key {
+                Key::Character(ch) if !self.modifiers.control_key() && !ch.is_empty() => {
+                    self.condition_input = Some((line, format!("{input}{ch}")));
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Space) => {
+                    self.condition_input = Some((line, format!("{input} ")));
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Backspace) => {
+                    let mut next = input;
+                    next.pop();
+                    self.condition_input = Some((line, next));
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    self.commit_condition_input();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.condition_input = None;
+                    self.show_status("已取消条件断点输入");
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => {}
+            }
+        }
+
         if let Some((path, input)) = self.rename_target.clone() {
             match &key_event.logical_key {
                 Key::Character(ch) if !self.modifiers.control_key() && !ch.is_empty() => {
@@ -4898,15 +5162,15 @@ impl GuiApp {
         // 右键菜单按键
         if self.context_menu.is_some() {
             let mut action = 0u8;
+            let count = self.context_items.len().max(1);
             if let Some(menu) = self.context_menu.as_mut() {
                 match &key_event.logical_key {
                     Key::Named(NamedKey::ArrowDown) => {
-                        menu.selected = (menu.selected + 1) % CONTEXT_ITEMS.len();
+                        menu.selected = (menu.selected + 1) % count;
                         action = 1;
                     }
                     Key::Named(NamedKey::ArrowUp) => {
-                        menu.selected =
-                            (menu.selected + CONTEXT_ITEMS.len() - 1) % CONTEXT_ITEMS.len();
+                        menu.selected = (menu.selected + count - 1) % count;
                         action = 1;
                     }
                     Key::Named(NamedKey::Enter) => {
@@ -6407,6 +6671,12 @@ impl GuiApp {
                         color: [120, 170, 230],
                     });
                 }
+                for (id, name) in self.debug.threads.iter().take(4) {
+                    lines.push(PanelLine {
+                        text: format!("线程：{name} ({id})"),
+                        color: [190, 170, 220],
+                    });
+                }
                 for variable in self.debug.variables.iter().take(8) {
                     lines.push(PanelLine {
                         text: format!("  {variable}"),
@@ -7275,7 +7545,7 @@ impl GuiApp {
             })
         } else {
             self.context_menu.as_ref().map(|menu| ContextMenuView {
-                items: CONTEXT_ITEMS.iter().map(|item| item.to_string()).collect(),
+                items: self.context_items.clone(),
                 shortcuts: Vec::new(),
                 disabled: Vec::new(),
                 selected: menu.selected,
@@ -7544,6 +7814,28 @@ impl GuiApp {
                     "highlight_line": self.debug.frames.first().map(|frame| frame.line),
                     "frames": self.debug.frames.len(),
                     "variables": &self.debug.variables,
+                    "threads": self
+                        .debug
+                        .threads
+                        .iter()
+                        .map(|(id, name)| format!("{name} ({id})"))
+                        .collect::<Vec<_>>(),
+                    "conditions": self
+                        .editor
+                        .file_path
+                        .as_ref()
+                        .map(|path| {
+                            let mut map = serde_json::Map::new();
+                            for line in self.debug.breakpoints.lines_for(path) {
+                                if let Some(condition) =
+                                    self.debug.breakpoints.condition_for(path, line)
+                                {
+                                    map.insert(line.to_string(), serde_json::json!(condition));
+                                }
+                            }
+                            serde_json::Value::Object(map)
+                        })
+                        .unwrap_or(serde_json::Value::Null),
                     "breakpoints": self
                         .editor
                         .file_path
@@ -7553,6 +7845,7 @@ impl GuiApp {
                 },
                 "panel": {
                     "visible": frame.panel.is_some(),
+                    "title": frame.panel.as_ref().map(|panel| panel.title.clone()),
                     "lines": frame
                         .panel
                         .as_ref()
@@ -7585,6 +7878,7 @@ impl GuiApp {
                 "ime": {
                     "preedit": self.preedit,
                 },
+                "about": self.about_modal,
                 "status": frame.status,
             });
             eprintln!("STATE {state}");
@@ -7920,6 +8214,8 @@ const PALETTE_COMMANDS: &[&str] = &[
     "调试继续",
     "调试单步",
     "调试停止",
+    "调试：条件断点",
+    "调试：附加",
     "WASM 沙箱",
     "Notebook 演示",
     "SSH 演示",
@@ -8048,6 +8344,7 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("schemes", "方案列表"),
         ("new scheme", "新建方案"),
         ("runs", "运行记录"),
+        ("about", "关于 MyNova"),
         ("merge", "三路合并"),
         ("conflicts", "冲突块"),
         ("outline", "大纲"),
@@ -8074,6 +8371,8 @@ fn palette_commands(query: &str) -> Vec<&'static str> {
         ("debug continue", "调试继续"),
         ("debug step", "调试单步"),
         ("debug stop", "调试停止"),
+        ("breakpoint condition", "调试：条件断点"),
+        ("debug attach", "调试：附加"),
         ("wasm sandbox", "WASM 沙箱"),
         ("notebook demo", "Notebook 演示"),
         ("ssh demo", "SSH 演示"),

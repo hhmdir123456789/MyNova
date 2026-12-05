@@ -34,7 +34,7 @@
 | **WASM 沙箱**（命令面板「WASM 沙箱」：Wasmtime 29 + 燃料上限 + 无 WASI，只暴露 mynova.log） | ✅ | `docs/e2e/wasm.png` |
 | **Notebook**（命令面板「Notebook 演示」：解析 nbformat 4 + 持久 Python 内核执行代码单元） | ✅ | `docs/e2e/notebook.png` |
 | **SSH 远程**（命令面板「SSH 演示」：复用系统 OpenSSH 客户端执行远端命令） | ✅ | `docs/e2e/ssh.png` |
-| **DAP 调试**（F9 断点、`debug start/continue/step/stop`、底部调试面板：状态/调用栈/变量/输出） | ✅ 真实 debugpy | `docs/e2e/debug-real.png`（debugpy 1.8.22）；mock 适配器 `tools/mock_dap.py` 用于默认套件 |
+| **DAP 调试**（F9 断点、条件断点、线程/调用栈/变量、`attach`、`debug start/continue/step/stop`、底部调试面板） | ✅ 真实 debugpy | `docs/e2e/debug-real.png`（debugpy 1.8.22）；mock 适配器 `tools/mock_dap.py` 用于默认套件 |
 | 终端命令面板（F6 聚焦，Enter 执行 shell 命令，Esc 退出） | ✅ | `docs/editor-terminal.png` |
 | **PTY 终端**（持久 shell，`cd`/环境变量跨命令保留） | ✅ | `docs/editor-pty.png` |
 | 鼠标编辑（点击定位、拖拽选择、滚轮滚动） | ✅ | `docs/editor-mouse-select.png`、`docs/editor-mouse-scroll.png` |
@@ -212,12 +212,15 @@ crates/
 - 超过 20MB 或含 NUL 的文件拒绝打开；关闭时"保存并退出"对没有路径的新文件会报错并取消
 - 撤销记录区间 diff（`Edit { start, removed, inserted }`），不再是整篇快照；
   预算按旧/新文本字节数累计（200 步 / 64MB），大文件仍受这两个上限约束
-- 标签不支持拖拽重排（有 × 关闭按钮）；侧栏可拖宽；文件树可新建/重命名/删除/刷新（命令面板 / Delete）
+- 标签支持拖拽重排与 × 关闭；侧栏可拖宽；文件树可新建/重命名/删除/刷新，
+  也可右键文件树条目打开同样操作的菜单
 - 项目搜索只搜常见文本扩展名、最多 200 条命中、不支持正则/大小写/全词；结果列表不显示上下文
 - 侧栏文件树最多 2000 行，超出的条目不会显示
 - 补全：弹层显示 `label + detail`（签名/类型），选择时状态栏显示 detail/文档首行；
   按前缀过滤；Ctrl+Space 手动触发，`.` 或标识符 ≥2 字符后 250ms 自动触发
   （无 snippet/参数占位）
+- 调试 `attach` 依赖适配器支持，目标用 `MYNOVA_DAP_ATTACH=<pid 或 host:port>` 指定；
+  线程列表只显示名字/ID，暂不支持切换线程
 - 没有 LSP 补全弹层之外的代码操作（重命名、格式化、hint 等）
 - 默认不会自带 LSP 服务端：需自行安装 `pyright` / `pylsp`，或用 `MYNOVA_LSP="命令 参数"`
   指定；`tools/mock_lsp.py` 只用于验证协议，不是真的语言服务器

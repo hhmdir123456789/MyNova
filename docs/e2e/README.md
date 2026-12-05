@@ -1,4 +1,4 @@
-# docs/e2e — 三十条窗口用例的截图证据（28 条默认 + 2 条 opt-in）
+# docs/e2e — 三十六条窗口用例的截图证据（34 条默认 + 2 条 opt-in）
 
 由 `tools/e2e/cases.ps1` 生成（最近一次 2026-12-05 12:47–12:55）。脚本只做 **tools/e2e*** 范围内的
 自动化，不重新编译主应用，直接使用现有的 `target\debug\mynova-app.exe`。
@@ -39,6 +39,12 @@
 | `contentpanel` | 打开 `debug_demo.py` → 命令面板 `content outline` → Enter | `STATE.right_panel.mode=outline`、`lines` 含 `compute`；`contentpanel.png` |
 | `contentclick` | 同上，再点击面板第一行（客户区 `1700,90`） | 状态栏「跳到 def compute」，光标到定义处；`contentclick.png` |
 | `tabclose` | 打开文件 → 点击标签右侧 `×`（客户区 `166,16`） | `STATE.tabs=[未命名]`；`tabclose.png` |
+| `tabdrag` | 打开文件 → Ctrl+N 新标签 → 把第一个标签拖到第二个位置 | `STATE.tabs` 顺序变为 `未命名, debug_demo.py`；`tabdrag.png` |
+| `about` | 命令面板 `about` → Enter | `STATE.about=true`（关于模态）；`about.png` |
+| `runs` | 打开 `fixtures/project`（含 `.mynova/runs/run-demo.json`）→ 命令面板 `runs` | `STATE.panel.title` 以「运行记录」开头；`runs.png` |
+| `debugcond` | 打开 `debug_demo.py` → 命令面板 `breakpoint condition` → 输入 `x` → Enter | `STATE.debug.conditions["1"]=x`；`debugcond.png` |
+| `debugattach` | `MYNOVA_DAP_ATTACH=1` + mock 适配器 → 命令面板 `debug attach` | 暂停在 `:1`、`STATE.debug.active=true`；`debugattach.png` |
+| `sidebarmenu` | 文件夹启动 → 右键 `a.py` 行（`60,97`）→ 点「新建文件」 | 侧栏出现 `untitled.txt`；`sidebarmenu.png` |
 | `ssh`（opt-in） | 命令面板 `ssh demo`；`Prepare` 起本地 asyncssh fixture（127.0.0.1:2222）并生成 ed25519 私钥，`Cleanup` 收尾 | `STATE.remote.connected=true`、stdout 含 `mynova-ssh-ok`；`ssh.png` 显示 `目标：mynova@127.0.0.1:2222` |
 | `debug-real`（opt-in） | 同 `debug`，但 `MYNOVA_DAP="python -m debugpy.adapter"`，断点在第 3 行；需 `pip install debugpy` | 真实 debugpy 停在 `debug_demo.py:3`、`value = 42  (int)`；`debug-real.png` |
 
@@ -51,7 +57,7 @@
 每次运行的逐用例结果在 [`RESULTS.md`](RESULTS.md)：由 `tools/e2e/summarize.ps1` 从日志生成，
 **不要手写**（以前每跑一轮重写字节数/ink，纯 churn）。
 
-当前结果：**28/28 PASS**（2026-12-05 13:31；`settingskeys` 重试 1 次后通过）。
+当前结果：**34/34 PASS**（2026-12-05 14:15，一次通过）。
 
 截图策略：每轮都会重新生成 `docs/e2e/*.png`；**只有功能行为变化时才提交截图**，
 纯像素差异不提交（减少 30+ 张/提交的二进制噪音）。
@@ -348,7 +354,7 @@ cargo build --manifest-path tools\e2e\Cargo.toml
 
 # 快档：只跑 Fast 标记的 10 条语义用例（约 2 分钟，日常用）
 #   pwsh -File tools\e2e\cases.ps1 -Fast
-# 默认全量 28 条（本地里程碑 / CI；opt-in 的 debug-real / ssh 仍跳过）
+# 默认全量 34 条（本地里程碑 / CI；opt-in 的 debug-real / ssh 仍跳过）
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1
 
 # 只跑某几条 / 临时换文件
@@ -359,7 +365,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -File to
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -NoLock
 ```
 
-脚本输出 `docs/e2e/{startup,menu,settings,find,terminal,panel,folding,git,gitdiff,settingskeys-*,altclick*,foldclick*,altdrag*,scissor*,debug*,wasm,notebook,ime,projectsearch,schemes,hunks,merge,longline,treeops,contentpanel,contentclick,tabclose,ssh}.png`
+脚本输出 `docs/e2e/{startup,menu,settings,find,terminal,panel,folding,git,gitdiff,settingskeys-*,altclick*,foldclick*,altdrag*,scissor*,debug*,wasm,notebook,ime,projectsearch,schemes,hunks,merge,longline,treeops,contentpanel,contentclick,tabclose,tabdrag,about,runs,debugcond,debugattach,sidebarmenu,ssh}.png`
 和 `multicursor-{typed,}.png`，以及同名 `.log`（e2e 的 `center_nonwhite` 与退出码）
 和 `<case>.app.log`（应用 stderr，含 `STATE` 行）。退出码：0 = 全部 PASS，
 1 = 有用例失败，2 = 没拿到桌面锁（未启动 GUI）。

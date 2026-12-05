@@ -33,6 +33,10 @@ struct Cli {
     #[arg(long)]
     click: Option<String>,
 
+    /// 右键点击客户区坐标 "x,y"（侧栏上下文菜单用）。
+    #[arg(long = "right-click")]
+    right_click: Option<String>,
+
     /// 点击时按住的修饰键（逗号分隔：ALT/CTRL/SHIFT），例如 "ALT"。
     /// Alt+点击用于验证"点击处添加光标"。
     #[arg(long = "click-modifiers", default_value = "")]
@@ -141,6 +145,9 @@ fn main() -> anyhow::Result<()> {
     if let Some(spec) = &cli.drag {
         e2e_core::parse_drag(spec).context("--drag 无效")?;
     }
+    if let Some(spec) = &cli.right_click {
+        e2e_core::parse_xy(spec).context("--right-click 无效")?;
+    }
     if let Some(spec) = &cli.region {
         parse_rect(spec)?;
     }
@@ -182,6 +189,8 @@ fn main() -> anyhow::Result<()> {
     e2e_core::ensure_foreground(hwnd)
         .context("目标窗口未处于前台，拒绝把按键/截图发到可能错误的窗口")?;
 
+    // CapsLock 会让所有字母变大写；先关掉，避免大小写相关断言随机失败。
+    e2e_core::ensure_capslock_off()?;
     if let Some(keys) = &cli.keys {
         e2e_core::send_key_sequence(hwnd, keys, cli.key_delay_ms)?;
         std::thread::sleep(Duration::from_millis(cli.key_delay_ms));
@@ -189,6 +198,10 @@ fn main() -> anyhow::Result<()> {
     if let Some(click) = &cli.click {
         let (x, y) = e2e_core::parse_xy(click)?;
         e2e_core::click_at(hwnd, x, y, &cli.click_modifiers)?;
+    }
+    if let Some(spec) = &cli.right_click {
+        let (x, y) = e2e_core::parse_xy(spec)?;
+        e2e_core::right_click_at(hwnd, x, y)?;
     }
     if let Some(spec) = &cli.drag {
         e2e_core::drag(hwnd, spec, &cli.drag_modifiers)?;
