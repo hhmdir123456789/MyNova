@@ -1618,3 +1618,14 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - E2E：`tshighlight`（debug_demo.py）、`jsonsyntax`（syntax.json）通过，截图
   `docs/e2e/tshighlight.png` / `docs/e2e/jsonsyntax.png`；单测 `python_marks_def_name_and_number`、
   `json_marks_string_number_and_bool`；测试 **264 passed**，E2E **70（默认 66 + opt-in 4）**。
+### 3.92 B4-2：Minimap（2026-12-07）
+
+- `MinimapView { colors, total, view_start, view_end }`：每行取该行首个 Tree-sitter token 的颜色
+  （没有语法树时退化为前景色），最多绘制全部行。
+- Renderer：在编辑区右侧绘制 60px 缩略条（`clip_right` 左移 64px，正文先被 scissor 裁掉，
+  不再被 minimap 覆盖），半透明视口矩形。
+- 点击 minimap：y → 行号，设置 `scroll_offset` 并把光标移到该行（`Minimap 跳到第 N 行`）。
+- E2E `minimap`：打开 README（412 行），点 1570,600，断言光标行 > 50，通过；
+  截图 `docs/e2e/minimap.png`（右侧缩略条 + 视口）。
+- 限制：缩略条按“行首 token 色”单色绘制，不是逐字重建；Markdown 无 grammar 时全是前景色。
+- E2E **71（默认 67 + opt-in 4）**，单测 **264**。

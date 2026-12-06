@@ -166,6 +166,13 @@ pub struct HoverView {
     pub lines: Vec<String>,
 }
 
+pub struct MinimapView {
+    pub colors: Vec<[u8; 3]>,
+    pub total: usize,
+    pub view_start: usize,
+    pub view_end: usize,
+}
+
 /// 补全候选浮层。
 pub struct CompletionView {
     pub items: Vec<String>,
@@ -337,6 +344,7 @@ pub struct Frame {
     pub panel_image: Option<PanelImage>,
     pub completion: Option<CompletionView>,
     pub hover: Option<HoverView>,
+    pub minimap: Option<MinimapView>,
     /// 横向滚动的像素偏移（0 = 行首）
     pub scroll_x: f32,
     pub context_menu: Option<ContextMenuView>,
@@ -2251,6 +2259,58 @@ impl Renderer {
                 button_x += bw + 16.0;
             }
             let _ = button_x;
+        }
+
+        if let Some(minimap) = &frame.minimap {
+            let right = if self.clip_right.is_finite() {
+                self.clip_right
+            } else {
+                width
+            };
+            let x = right.max(0.0);
+            let y = EDITOR_TOP;
+            let height = (content_bottom - y).max(1.0);
+            if minimap.total > 0 {
+                self.push_rect(
+                    x,
+                    y,
+                    60.0,
+                    height,
+                    self.color(frame.gutter_bg, 0.92),
+                    &mut vertices,
+                );
+                let row_h = (height / minimap.total as f32).max(1.0);
+                for (index, color) in minimap.colors.iter().take(minimap.total).enumerate() {
+                    let cy = y + index as f32 * row_h;
+                    if cy + row_h > content_bottom {
+                        break;
+                    }
+                    self.push_rect(
+                        x + 4.0,
+                        cy,
+                        52.0,
+                        row_h.max(1.0),
+                        self.color(*color, 0.75),
+                        &mut vertices,
+                    );
+                }
+                let view_h = ((minimap.view_end.saturating_sub(minimap.view_start))
+                    as f32
+                    / minimap.total as f32
+                    * height)
+                    .max(8.0);
+                let view_y = y
+                    + (minimap.view_start as f32 / minimap.total as f32 * height)
+                        .min(height - view_h);
+                self.push_rect(
+                    x,
+                    view_y,
+                    60.0,
+                    view_h,
+                    self.color(frame.selection_bg, 0.45),
+                    &mut vertices,
+                );
+            }
         }
 
         if let Some(hover) = &frame.hover {

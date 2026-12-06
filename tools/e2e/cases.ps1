@@ -1574,6 +1574,20 @@ $cases = @(
         Expect = 'Tree-sitter JSON：key 字符串/数字/布尔着色'
     },
     @{
+        Name   = 'minimap'
+        Fast        = $true
+        Keys   = 'ESC'
+        Click  = '1570,600'
+        PostMs = 600
+        Png    = 'minimap.png'
+        Check  = {
+            param($ctx)
+            $line = [int](@(@($ctx.States)[-1].cursors)[0])
+            if ($line -lt 50) { throw "点击 minimap 后光标仍在第 $line 行" }
+        }
+        Expect = 'Minimap：右侧缩略条 + 点击跳到大文件后段'
+    },
+    @{
         Name   = 'menu'
         Fast        = $true
         Keys   = 'ESC,CTRL+SHIFT+P,toggle,ENTER,ALT+E'

@@ -2166,6 +2166,40 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn minimap_rect(&self) -> (f32, f32, f32, f32) {
+        let width = self.renderer.size().width as f32;
+        let right = if self.right_panel_visible {
+            mynova_gpu::RIGHT_PANEL_WIDTH + mynova_gpu::RIGHT_RAIL_WIDTH
+        } else {
+            mynova_gpu::RIGHT_RAIL_WIDTH
+        };
+        let x = (width - right - 64.0).max(0.0);
+        (x, EDITOR_TOP, 60.0, (self.content_bottom() - EDITOR_TOP).max(1.0))
+    }
+
+    fn minimap_view(&self) -> Option<mynova_gpu::MinimapView> {
+        let total = self.editor.rope.line_count();
+        if total < 30 {
+            return None;
+        }
+        let colors = (0..total)
+            .map(|index| {
+                self.ts_spans
+                    .get(index)
+                    .and_then(|spans| spans.first())
+                    .map(|(_, _, kind)| self.syntax_color(*kind))
+                    .unwrap_or(self.theme.fg)
+            })
+            .collect();
+        let visible = self.visible_lines().max(1);
+        Some(mynova_gpu::MinimapView {
+            colors,
+            total,
+            view_start: self.editor.scroll_offset,
+            view_end: (self.editor.scroll_offset + visible).min(total),
+        })
+    }
+
     fn update_hover(&mut self, x: f32, y: f32) {
         if self.mouse_dragging || self.tab_drag.is_some() {
             self.hover = None;
@@ -2312,6 +2346,23 @@ impl GuiApp {
                 self.editor.move_cursor_to(start);
                 self.editor.scroll_to_cursor();
                 self.show_status(&format!("已跳到第 {} 行", line + 1));
+                self.window.request_redraw();
+                return true;
+            }
+        }
+        // Minimap：点击/拖拽跳到大致行
+        let (map_x, map_y, map_w, map_h) = self.minimap_rect();
+        if x >= map_x && x <= map_x + map_w && y >= map_y && y < map_y + map_h {
+            let total = self.editor.rope.line_count();
+            if total > 0 {
+                let ratio = ((y - map_y) / map_h).clamp(0.0, 1.0);
+                let line = (ratio * total as f32).floor() as usize;
+                let line = line.min(total - 1);
+                self.editor.scroll_offset = line.saturating_sub(self.visible_lines() / 2);
+                let start = self.editor.rope.line_start_of(line);
+                self.editor.move_cursor_to(start);
+                self.editor.scroll_to_cursor();
+                self.show_status(&format!("Minimap 跳到第 {} 行", line + 1));
                 self.window.request_redraw();
                 return true;
             }
@@ -8068,6 +8119,7 @@ impl GuiApp {
                 y: *y,
                 lines: lines.clone(),
             }),
+            minimap: self.minimap_view(),
             breadcrumbs: self.breadcrumb_items(),
             active_tab: if self.active >= self.tab_scroll
                 && self.active < self.tab_scroll + self.tab_capacity()
@@ -8116,15 +8168,20 @@ impl GuiApp {
                 ],
                 active: Some(self.activity_active),
             }),
-            clip_right: if self.right_panel_visible {
-                Some(
-                    self.renderer.size().width as f32
-                        - RIGHT_PANEL_WIDTH
-                        - RIGHT_RAIL_WIDTH
-                        - 4.0,
-                )
-            } else {
-                None
+            clip_right: {
+                let width = self.renderer.size().width as f32;
+                let base = if self.right_panel_visible {
+                    width - RIGHT_PANEL_WIDTH - RIGHT_RAIL_WIDTH - 4.0
+                } else {
+                    width - RIGHT_RAIL_WIDTH
+                };
+                if self.editor.rope.line_count() >= 30 {
+                    Some(base - 64.0)
+                } else if self.right_panel_visible {
+                    Some(base)
+                } else {
+                    None
+                }
             },
             fold_starts: self
                 .fold_ranges
