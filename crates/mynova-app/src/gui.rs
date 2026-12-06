@@ -305,6 +305,8 @@ pub struct GuiApp {
     pub remote_stdout: String,
     pub completion: Option<CompletionState>,
     pub hover: Option<(Vec<String>, f32, f32)>,
+    quick_fixes: Option<Vec<lsp::CodeActionItem>>,
+    quick_fix_selected: usize,
     hover_track: Option<(usize, std::time::Instant)>,
     hover_tried: Option<usize>,
     pub completion_rx: Option<Receiver<Vec<lsp::CompletionItem>>>,
@@ -488,6 +490,8 @@ impl GuiApp {
             remote_stdout: String::new(),
             completion: None,
             hover: None,
+            quick_fixes: None,
+            quick_fix_selected: 0,
             hover_track: None,
             hover_tried: None,
             completion_rx: None,
@@ -2037,6 +2041,78 @@ impl GuiApp {
         self.tab_scroll = self
             .tab_scroll
             .min(self.tabs.len().saturating_sub(cap));
+    }
+
+    fn open_quick_fixes(&mut self) {
+        let Some(path) = self.editor.file_path.clone() else {
+            self.show_status("先保存文件再使用 Quick Fix");
+            return;
+        };
+        let Some(client) = self.lsp.client.clone() else {
+            self.show_status("LSP 不可用：安装 pyright 或设置 MYNOVA_LSP");
+            return;
+        };
+        let line = self.editor.cursor.line;
+        let col = self.editor.cursor.col;
+        let actions = client.code_actions(&path, line, col);
+        let count = actions.len();
+        self.quick_fixes = Some(actions);
+        self.quick_fix_selected = 0;
+        self.refresh_quick_fix_popup();
+        self.show_status(&format!(
+            "快速修复：{count} 项（↑/↓ 选择，Enter 应用，Esc 关闭）"
+        ));
+        self.window.request_redraw();
+    }
+
+    fn refresh_quick_fix_popup(&mut self) {
+        let Some(actions) = self.quick_fixes.as_ref() else {
+            return;
+        };
+        let mut lines = vec!["快速修复（Enter 应用 / Esc 关闭）".to_string()];
+        for (index, action) in actions.iter().enumerate() {
+            let marker = if index == self.quick_fix_selected { ">" } else { " " };
+            lines.push(format!("{marker} {}", action.title));
+        }
+        if actions.is_empty() {
+            lines.push("  （这个位置没有可用的 code action）".to_string());
+        }
+        self.hover = Some((lines, 420.0, 120.0));
+    }
+
+    fn apply_quick_fix(&mut self) {
+        let Some(actions) = self.quick_fixes.as_ref() else {
+            return;
+        };
+        let Some(action) = actions.get(self.quick_fix_selected) else {
+            self.quick_fixes = None;
+            self.hover = None;
+            return;
+        };
+        if action.edits.is_empty() {
+            self.show_status("这个 Quick Fix 只是命令（没有可应用的编辑）");
+            self.quick_fixes = None;
+            self.hover = None;
+            return;
+        }
+        let Some(current) = self.editor.file_path.clone() else {
+            self.show_status("当前文件没有路径");
+            return;
+        };
+        if action.edits.iter().any(|edit| edit.path != current) {
+            self.show_status("Quick Fix 涉及其他文件：拒绝静默写入（需要审批流程）");
+            self.quick_fixes = None;
+            self.hover = None;
+            return;
+        }
+        let updated = apply_rename_edits(&self.editor.rope.to_string(), &action.edits);
+        self.editor.set_text(&updated);
+        self.is_modified = true;
+        self.update_title();
+        self.show_status(&format!("已应用：{}", action.title));
+        self.quick_fixes = None;
+        self.hover = None;
+        self.window.request_redraw();
     }
 
     fn show_signature_help(&mut self) {
@@ -5319,6 +5395,37 @@ impl GuiApp {
         if key_event.state != ElementState::Pressed {
             return false;
         }
+        if self.quick_fixes.is_some() {
+            match &key_event.logical_key {
+                Key::Named(NamedKey::ArrowUp) => {
+                    self.quick_fix_selected = self.quick_fix_selected.saturating_sub(1);
+                    self.refresh_quick_fix_popup();
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::ArrowDown) => {
+                    let count = self.quick_fixes.as_ref().map(|items| items.len()).unwrap_or(0);
+                    if self.quick_fix_selected + 1 < count {
+                        self.quick_fix_selected += 1;
+                    }
+                    self.refresh_quick_fix_popup();
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    self.apply_quick_fix();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.quick_fixes = None;
+                    self.hover = None;
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => return true,
+            }
+        }
+
         // snippet 占位符：Tab 依次跳到下一个；其他按键结束跳转状态。
         let is_tab = matches!(key_event.logical_key, Key::Named(NamedKey::Tab));
         if is_tab && !self.modifiers.control_key() && !self.snippet_nav.is_empty() {
@@ -6830,6 +6937,10 @@ impl GuiApp {
                         self.toggle_problems();
                         return true;
                     }
+                    "k" if shift => {
+                        self.open_quick_fixes();
+                        return true;
+                    }
                     "i" if shift => {
                         self.show_signature_help();
                         return true;
@@ -6848,6 +6959,10 @@ impl GuiApp {
                     }
                     "`" => {
                         self.toggle_panel();
+                        return true;
+                    }
+                    "." => {
+                        self.open_quick_fixes();
                         return true;
                     }
                     " " if shift => {

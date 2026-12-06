@@ -23,7 +23,10 @@ use serde_json::{json, Value};
 pub struct Diagnostic {
     pub line: usize,
     pub col: usize,
+    pub end_line: usize,
+    pub end_col: usize,
     pub severity: u8,
+    pub code: Option<String>,
     pub message: String,
 }
 
@@ -99,7 +102,21 @@ impl LspClient {
             "rootUri": path_to_uri(root),
             "capabilities": {
                 "textDocument": {
-                    "definition": { "linkSupport": true }
+                    "definition": { "linkSupport": true },
+                    "hover": { "contentFormat": ["markdown", "plaintext"] },
+                    "signatureHelp": {
+                        "signatureInformation": {
+                            "parameterInformation": { "labelOffsetSupport": true },
+                            "activeParameterSupport": true
+                        }
+                    },
+                    "codeAction": {
+                        "codeActionLiteralSupport": {
+                            "codeActionKind": {
+                                "valueSet": ["quickfix", "refactor", "source"]
+                            }
+                        }
+                    }
                 }
             }
         });
@@ -356,6 +373,71 @@ impl LspClient {
         ""
     }
 
+    /// `textDocument/codeAction`：返回标题 + WorkspaceEdit（没有 edit 的 command 先跳过）。
+    pub fn code_actions(
+        &self,
+        path: &Path,
+        line: usize,
+        col_chars: usize,
+    ) -> Vec<CodeActionItem> {
+        let character = {
+            let docs = self.documents.lock().unwrap();
+            let text = docs
+                .get(path)
+                .and_then(|lines| lines.get(line))
+                .cloned()
+                .unwrap_or_default();
+            chars_to_utf16(&text, col_chars)
+        };
+        let diagnostics: Vec<Value> = self
+            .diagnostics_for(path)
+            .into_iter()
+            .map(|diag| {
+                json!({
+                    "range": {
+                        "start": { "line": diag.line, "character": diag.col },
+                        "end": { "line": diag.end_line, "character": diag.end_col }
+                    },
+                    "severity": diag.severity,
+                    "source": "pyright",
+                    "message": diag.message
+                })
+            })
+            .collect();
+        let params = json!({
+            "textDocument": { "uri": path_to_uri(path) },
+            "range": {
+                "start": { "line": line, "character": character },
+                "end": { "line": line, "character": character }
+            },
+            "context": { "diagnostics": diagnostics }
+        });
+        let Some(response) = self.request("textDocument/codeAction", params, Duration::from_secs(4))
+        else {
+            return Vec::new();
+        };
+        let Some(result) = response.get("result").and_then(|value| value.as_array()) else {
+            return Vec::new();
+        };
+        let mut actions = Vec::new();
+        for action in result {
+            let title = action
+                .get("title")
+                .and_then(|value| value.as_str())
+                .unwrap_or("")
+                .to_string();
+            if title.is_empty() {
+                continue;
+            }
+            let edits = action
+                .get("edit")
+                .map(parse_workspace_edit)
+                .unwrap_or_default();
+            actions.push(CodeActionItem { title, edits });
+        }
+        actions
+    }
+
     pub fn completion(&self, path: &Path, line: usize, col_chars: usize) -> Vec<CompletionItem> {
         let character = {
             let docs = self.documents.lock().unwrap();
@@ -570,11 +652,19 @@ fn store_diagnostics(
         for item in items {
             let line = item["range"]["start"]["line"].as_u64().unwrap_or(0) as usize;
             let character = item["range"]["start"]["character"].as_u64().unwrap_or(0) as usize;
+            let end_line = item["range"]["end"]["line"].as_u64().unwrap_or(0) as usize;
+            let end_character = item["range"]["end"]["character"]
+                .as_u64()
+                .unwrap_or(character as u64) as usize;
             let text = lines.get(line).cloned().unwrap_or_default();
+            let end_text = lines.get(end_line).cloned().unwrap_or_default();
             parsed.push(Diagnostic {
                 line,
                 col: utf16_to_chars(&text, character),
+                end_line,
+                end_col: utf16_to_chars(&end_text, end_character),
                 severity: item["severity"].as_u64().unwrap_or(1) as u8,
+                code: item["code"].as_str().map(|value| value.to_string()),
                 message: sanitize_message(item["message"].as_str().unwrap_or("")),
             });
         }
@@ -852,6 +942,12 @@ pub struct RenameEdit {
     pub end_line: usize,
     pub end_character: usize,
     pub new_text: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct CodeActionItem {
+    pub title: String,
+    pub edits: Vec<RenameEdit>,
 }
 
 pub fn parse_workspace_edit(result: &Value) -> Vec<RenameEdit> {

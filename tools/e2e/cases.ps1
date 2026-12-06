@@ -2605,6 +2605,21 @@ $cases = @(
         Expect = 'LSP Signature Help：compute( 的参数签名与当前参数'
     },
     @{
+        Name = 'quickfix'
+        Fast = $true
+        Fixture = 'debug_demo.py'
+        MinNonWhite = 0.2
+        Steps = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+K'; PostMs = 2500; Png = 'quickfix.png' }
+        )
+        Check = {
+            param($ctx)
+            $status = @($ctx.States)[-1].status
+            if ($status -notmatch '快速修复') { throw "没有触发 Quick Fix（status=$status）" }
+        }
+        Expect = 'Quick Fix：Ctrl+Shift+K 列出 code action'
+    },
+    @{
         # 真实 debugpy 联调（opt-in，需 pip install debugpy）：默认套件不跑。
         #   powershell -File tools\e2e\cases.ps1 -Only debug-real
         Name        = 'debug-real'

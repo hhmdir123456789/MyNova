@@ -1585,3 +1585,14 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - E2E：`signature`（跳到第 6 行 10 列 → Ctrl+Shift+I → 断言状态栏“签名”）通过；
   截图 `docs/e2e/signature.png`（显示 print 的签名与 1/5 参数）。
 - E2E **66（默认 62 + opt-in 4）**。
+### 3.89 B3-3：Quick Fix 框架（2026-12-07）
+
+- `LspClient::code_actions()`：`textDocument/codeAction`，客户端 capability 增加
+  `codeActionLiteralSupport`；上下文带上当前文件诊断（含 range/code）。
+- GUI：`Ctrl+.` / `Ctrl+Shift+K` 打开浮窗动作列表（↑/↓ 选择、Enter 应用、Esc 关闭）。
+- 应用策略（安全）：只允许编辑**当前缓冲区**；WorkspaceEdit 涉及其他文件时拒绝并提示
+  “需要审批流程”；无 edit 的 command 动作提示不可应用。`set_text` 应用后标记 modified。
+- E2E：`quickfix` 打开动作列表并断言状态栏，通过；截图 `docs/e2e/quickfix.png`。
+- 已知限制：pyright 在本地 fixture（未使用 import / json auto-import）返回 0 个 code action，
+  因此“实际应用动作”暂未有 E2E 证据；框架/审批边界已就位，标为**部分完成**。
+- E2E **67（默认 63 + opt-in 4）**。
