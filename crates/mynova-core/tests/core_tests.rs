@@ -807,3 +807,17 @@ fn broadcast_column_selection_marks_each_extra_line() {
     assert_eq!(extras[0].pos, line1 + 2);
     assert_eq!(extras[1].pos, line2 + 2);
 }
+#[test]
+fn select_all_occurrences_adds_cursors_and_selection() {
+    let mut editor = Editor::new();
+    editor.set_text("foo bar foo\nbaz foo");
+    let n = editor.select_all_occurrences("foo");
+    assert_eq!(n, 3);
+    assert_eq!(editor.extra_cursors().len(), 2);
+    assert_eq!(editor.get_selected_text(), "foo");
+    let selections = editor.extra_selections();
+    assert_eq!(selections.len(), 2);
+    for (start, end) in selections {
+        assert_eq!(editor.rope.slice(start, end), "foo");
+    }
+}

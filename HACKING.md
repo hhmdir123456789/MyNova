@@ -1511,3 +1511,13 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - 回归：`MYNOVA_FORCE_EMBEDDED_FONT=1` 跑 `-Only startup` 通过，截图中文/英文/标点可读；
   默认（系统字体）startup 也通过；`cargo test --workspace` 无失败。
 - 安装包含 `fonts/OFL.txt`、`NOTICE.md`、`DejaVu-LICENSE.txt`；版本升到 **0.6.1**。
+### 3.81 文件树图标 + Ctrl+Shift+L（2026-12-07）
+
+- 文件树：文件按扩展名显示两字符图标（`Py`/`Rs`/`M`/`{}`/`< >`/`T`/`Y`/`JS`/`Tx`/`Im`），
+  目录保持 `v`/`>`；颜色沿用 `file_type_color`。ASCII 图标在缺系统字体时也能显示。
+- `Ctrl+Shift+L`：有选区时按选区文本，否则取光标所在标识符（`is_alphanumeric`/`_`），
+  调用 `Editor::select_all_occurrences`：首个匹配为主选区，其余加额外光标 + 选区；
+  输入即同步替换，Esc 清多光标。
+- 单测：`select_all_occurrences_adds_cursors_and_selection`（3 处匹配 → 2 个额外光标）；
+  全套 **260 passed**；E2E `treeops` 通过（截图可见 `Py`/`Tx` 图标）。
+- 审计说明：用户清单里“文件树没有右键菜单”已过时——已有菜单（新建/重命名/删除/刷新）。

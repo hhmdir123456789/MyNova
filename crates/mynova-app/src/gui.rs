@@ -3028,6 +3028,40 @@ impl GuiApp {
     }
 
 
+    fn select_all_occurrences(&mut self) {
+        let mut query = self.editor.get_selected_text();
+        if query.is_empty() {
+            let line = self.editor.current_line_text();
+            let chars: Vec<char> = line.chars().collect();
+            let col = self.editor.cursor.col.min(chars.len());
+            let is_word = |c: char| c.is_alphanumeric() || c == '_';
+            let mut start = col;
+            while start > 0 && is_word(chars[start - 1]) {
+                start -= 1;
+            }
+            let mut end = col;
+            while end < chars.len() && is_word(chars[end]) {
+                end += 1;
+            }
+            if start == end {
+                self.show_status("Ctrl+Shift+L：先把光标放在标识符上，或选中要同步编辑的文本");
+                return;
+            }
+            query = chars[start..end].iter().collect();
+        }
+        let n = self.editor.select_all_occurrences(&query);
+        if n > 1 {
+            self.show_status(&format!(
+                "已选中 {n} 处 \"{query}\"，直接输入即可同步替换；Esc 取消多光标"
+            ));
+        } else if n == 1 {
+            self.show_status(&format!("只找到 1 处 \"{query}\""));
+        } else {
+            self.show_status(&format!("没有找到 \"{query}\""));
+        }
+        self.window.request_redraw();
+    }
+
     fn modified_tab_count(&self) -> usize {
         let mut count = usize::from(self.is_modified);
         for (index, tab) in self.tabs.iter().enumerate() {
@@ -6362,6 +6396,10 @@ impl GuiApp {
                         self.update_title();
                         return true;
                     }
+                    "l" if shift => {
+                        self.select_all_occurrences();
+                        return true;
+                    }
                     "d" => {
                         let line_num = self.editor.cursor.line + 1;
                         self.editor.delete_line();
@@ -8525,6 +8563,29 @@ fn debug_adapter_candidates() -> Vec<(String, Vec<String>)> {
 }
 
 /// 侧栏拖宽范围。
+/// 文件树里的短图标（ASCII 安全，内置像素字体也能显示）。
+fn file_icon(path: &std::path::Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "py" => "Py",
+        "rs" => "Rs",
+        "md" => "M",
+        "json" => "{}",
+        "toml" => "T",
+        "yml" | "yaml" => "Y",
+        "html" | "htm" => "<>",
+        "js" | "ts" => "JS",
+        "txt" => "Tx",
+        "png" | "jpg" | "jpeg" | "gif" | "webp" => "Im",
+        _ => "·",
+    }
+}
+
 fn file_type_color(path: &std::path::Path) -> [u8; 3] {
     match path
         .extension()

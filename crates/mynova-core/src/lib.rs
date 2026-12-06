@@ -573,6 +573,45 @@ impl Editor {
         self.update_line_col();
     }
 
+    /// Ctrl+Shift+L：把所有匹配 `query` 的位置都加上光标（首个为主选区）。
+    /// 返回匹配次数；0 表示没找到。
+    pub fn select_all_occurrences(&mut self, query: &str) -> usize {
+        if query.is_empty() {
+            return 0;
+        }
+        let text = self.rope.to_string();
+        let hay: Vec<char> = text.chars().collect();
+        let needle: Vec<char> = query.chars().collect();
+        if needle.len() > hay.len() {
+            return 0;
+        }
+        let mut starts = Vec::new();
+        let mut i = 0;
+        while i + needle.len() <= hay.len() {
+            if hay[i..i + needle.len()] == needle[..] {
+                starts.push(i);
+                i += needle.len();
+            } else {
+                i += 1;
+            }
+        }
+        if starts.is_empty() {
+            return 0;
+        }
+        self.clear_extra_cursors();
+        let first = starts[0];
+        self.selection.start = first;
+        self.selection.end = first + needle.len();
+        self.cursor = self.cursor_from_pos(first + needle.len());
+        self.update_line_col();
+        for &start in &starts[1..] {
+            self.extra_cursors
+                .push(self.cursor_from_pos(start + needle.len()));
+            self.extra_anchors.push(Some(start));
+        }
+        starts.len()
+    }
+
     pub fn get_selected_text(&self) -> String {
         if self.selection.is_empty() {
             String::new()

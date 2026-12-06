@@ -32,7 +32,7 @@
 | **撤销 diff**（区间 `Edit` 栈：`apply`/`revert`，不再整篇快照） | ✅ | 6 个撤销 diff 单测；criterion 对比见下 |
 | **替换 UI**（Ctrl+H，Tab 切换字段，Enter 单次，Shift+Enter 上一个，Ctrl+Enter 模态确认） | ✅ | `docs/editor-replace.png`、`docs/editor-replace-modal.png` || **top 实测**（WSL Alpine，`wsl -d Alpine -- top`） | ✅ | `docs/editor-top.png` |
 | 多标签页（点击/Ctrl+Tab 切换、Ctrl+W 关闭、独立撤销历史） | ✅ | `docs/editor-tabs.png`、`docs/editor-tabs-modified.png` |
-| 文件树侧栏（打开文件夹、展开/折叠、点击打开） | ✅ | `docs/editor-tree.png` |
+| 文件树侧栏（展开/折叠、点击打开；**按扩展名显示 Py/{} /M 等图标**；右键菜单/新建/重命名/删除/刷新） | ✅ | `docs/e2e/treeops.png` |
 | 项目搜索（跨文件 grep、结果显示在侧栏、Enter 跳转；文件内容按 mtime 缓存） | ✅ | `docs/editor-search.png` |
 | 运行当前文件（F5 → 底部输出面板，stdout/stderr/退出码） | ✅ | `docs/editor-run.png` |
 | LSP 诊断（F8 面板，错误/警告分级） | ✅ | `docs/editor-lsp.png` |
@@ -67,7 +67,7 @@
 | **正文 GPU scissor**（正文/覆盖层拆 3 次 draw call，只裁正文右边界） | ✅ | `docs/e2e/scissor.png`；`SCISSOR body=… clip=…` + 区域 ink 断言 |
 | **设置模态键盘**（↑↓/Tab 选择、Enter/Space 执行、Esc 关闭，模态期间按键不进正文） | ✅ | `docs/e2e/settingskeys-*.png` |
 | **Git 提交**（命令面板「Git 提交」→ 模态输入信息 → 状态栏 `⎇ 分支 ±N` 刷新） | ✅ | `docs/e2e/git.png`；E2E 在 `%TEMP%` 临时仓库里提交并断言 `git log` |
-| **多光标输入 / 一步撤销**（「添加光标向下」、**Alt+点击** 或 **Alt+拖拽列选**；所有光标同时插入，Ctrl+Z 一次还原） | ✅ | `docs/e2e/multicursor-typed.png`、`docs/e2e/altclick-typed.png`、`docs/e2e/altdrag-typed.png` |
+| **多光标输入 / 一步撤销**（「添加光标向下」、**Alt+点击** 或 **Alt+拖拽列选**；所有光标同时插入，Ctrl+Z 一次还原；**Ctrl+Shift+L 选中全部同名标识符**） | ✅ | `docs/e2e/multicursor-typed.png`、`docs/e2e/altclick-typed.png`、`docs/e2e/altdrag-typed.png` |
 | 全部 crate 都有实现（LSP / 终端 / DAP / Notebook / WASM / SSH） | ✅ | 各 crate 单测 + `docs/e2e/` 截图；见 HACKING 3.27–3.33 |
 
 
@@ -88,7 +88,7 @@
 cargo build --release --bin mynova-app
 cargo run --release --bin mynova-app -- README.md
 cargo run --release --bin mynova-app -- path/to/project   # 打开文件夹
-cargo test --workspace        # 259 passed（2026-12-07）
+cargo test --workspace        # 260 passed（2026-12-07）
 pwsh -File tools\docs_check.ps1 -Write   # 同步 README/STATE 的测试数与 E2E 用例数
 ```
 
@@ -126,7 +126,7 @@ powershell -ExecutionPolicy Bypass -File scripts\import-wsl-alpine.ps1
 | Enter / Shift+Enter（查找栏内） | 下一个 / 上一个命中 |
 | Ctrl+Tab / Ctrl+Shift+Tab | 下一个 / 上一个标签页 |
 | Ctrl+W | 关闭当前标签页 |
-| Ctrl+Shift+O | 打开文件夹（文件树） |
+| Ctrl+Shift+O | 打开文件夹（文件树） |`n| Ctrl+Shift+L | 选中所有匹配的标识符（多光标同步编辑） |
 | Ctrl+B | 显示 / 隐藏侧栏 |
 | Ctrl+Shift+F | 项目搜索（侧栏输入，Enter 打开命中） |
 | F5 | 运行当前 Python 文件（输出到底部面板） |
@@ -146,7 +146,7 @@ powershell -ExecutionPolicy Bypass -File scripts\import-wsl-alpine.ps1
 
 ## 端到端验证记录（2026-12-04）
 
-- `cargo test --workspace` → **259 passed, 0 failed**（2026-12-07），0 warning
+- `cargo test --workspace` → **260 passed, 0 failed**（2026-12-07），0 warning
 - 启动窗口后键入 `abc`，Ctrl+S → 磁盘文件出现 `abc`
 - 键入 `abc`，Ctrl+Z，Ctrl+S → 磁盘文件回到原文，没有 `abc`
 - 打开 120 行文件，连按 3 次 PageDown → 窗口显示 `LINE 051`–`LINE 076`
@@ -388,7 +388,7 @@ target\debug\mynova-mcp.exe
 - 多光标：状态栏显示 N 光标；Esc 清除额外光标；Tab/Shift+Tab、Enter、粘贴均支持全部光标（一步撤销）。
 - 新增 重新加载文件（别名 
 eload file）：按磁盘重读，保留编码/换行，可撤销。
-- 测试基线：259 passed，0 warnings（2026-12-05）。
+- 测试基线：260 passed，0 warnings（2026-12-05）。
 
 ## 许可证
 

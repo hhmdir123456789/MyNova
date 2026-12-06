@@ -728,7 +728,11 @@ impl GuiApp {
                         .entries
                         .iter()
                         .map(|entry| SidebarRow {
-                            label: entry.label(),
+                            label: if entry.is_dir {
+                                entry.label()
+                            } else {
+                                format!("{}  {}", file_icon(&entry.path), entry.label())
+                            },
                             depth: entry.depth,
                             color: file_type_color(&entry.path),
                         })
