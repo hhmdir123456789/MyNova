@@ -12,7 +12,7 @@ use mynova_gpu::{menu_label_rects,
     modal_geometry, CompletionView, ContextMenuView, Frame, HScrollbar, LineItem, ModalView,
     ActivityBarView, RightPanelView, RightRailView, MenuBarView, RIGHT_PANEL_WIDTH, RIGHT_RAIL_WIDTH, RIGHT_PANEL_LINES_TOP, RIGHT_PANEL_LINE_H, PanelLine, ACTIVITY_BAR_WIDTH, PanelView, Renderer, SidebarRow, SidebarView, Span, TerminalView, PANEL_HEIGHT, PANEL_LINE_HEIGHT,
     PANEL_TITLE_HEIGHT, SIDEBAR_ROWS_TOP,
-    STATUS_BAR_HEIGHT, TAB_START_X, TAB_WIDTH, TOP_BAR_HEIGHT, TREE_ROW_HEIGHT,
+    STATUS_BAR_HEIGHT, TAB_START_X, TAB_WIDTH, TOP_BAR_HEIGHT, EDITOR_TOP, TREE_ROW_HEIGHT,
 };
 use rfd::FileDialog;
 
@@ -2031,6 +2031,44 @@ impl GuiApp {
             .min(self.tabs.len().saturating_sub(cap));
     }
 
+    fn breadcrumb_chain(&self) -> Vec<(usize, String)> {
+        if !self.is_python() {
+            return Vec::new();
+        }
+        let items = mynova_core::outline(self.editor.rope.as_str());
+        let line = self.editor.cursor.line;
+        let mut chain: Vec<&mynova_core::OutlineItem> = Vec::new();
+        for item in &items {
+            if item.line > line {
+                break;
+            }
+            while let Some(last) = chain.last() {
+                if last.col >= item.col {
+                    chain.pop();
+                } else {
+                    break;
+                }
+            }
+            chain.push(item);
+        }
+        chain
+            .into_iter()
+            .map(|item| {
+                let kind = match item.kind {
+                    mynova_core::OutlineKind::Class => "class",
+                    mynova_core::OutlineKind::Function => "def",
+                };
+                (item.line, format!("{kind} {}", item.name))
+            })
+            .collect()
+    }
+
+    fn breadcrumb_items(&self) -> Vec<String> {
+        let mut out = vec![self.editor.file_name.clone()];
+        out.extend(self.breadcrumb_chain().into_iter().map(|(_, label)| label));
+        out
+    }
+
     fn tab_titles(&self) -> Vec<String> {
         let cap = self.tab_capacity();
         let start = self.tab_scroll.min(self.tabs.len());
@@ -2059,8 +2097,46 @@ impl GuiApp {
             .collect()
     }
 
+    fn breadcrumb_hit(&mut self, x: f32) -> Option<usize> {
+        let labels = self.breadcrumb_items();
+        if labels.len() <= 1 {
+            return None;
+        }
+        let chain = self.breadcrumb_chain();
+        let mut cursor_x = ACTIVITY_BAR_WIDTH + self.visible_sidebar_width() + 10.0;
+        for (index, label) in labels.iter().enumerate() {
+            if index > 0 {
+                let sep = "  >  ";
+                let sep_w = self.renderer.text_width(sep, 15);
+                if x >= cursor_x && x < cursor_x + sep_w {
+                    return None;
+                }
+                cursor_x += sep_w;
+            }
+            let width = self.renderer.text_width(label, 15);
+            if x >= cursor_x && x < cursor_x + width {
+                if index == 0 {
+                    return None;
+                }
+                return chain.get(index - 1).map(|(line, _)| *line);
+            }
+            cursor_x += width;
+        }
+        None
+    }
+
     /// 鼠标按下：侧栏、标签栏、编辑区。
     pub fn on_mouse_down(&mut self, x: f32, y: f32) -> bool {
+        if y >= TOP_BAR_HEIGHT && y < EDITOR_TOP {
+            if let Some(line) = self.breadcrumb_hit(x) {
+                let start = self.editor.rope.line_start_of(line);
+                self.editor.move_cursor_to(start);
+                self.editor.scroll_to_cursor();
+                self.show_status(&format!("已跳到第 {} 行", line + 1));
+                self.window.request_redraw();
+                return true;
+            }
+        }
         if self.settings_modal {
             let size = self.renderer.size();
             let geo = modal_geometry(size.width as f32, size.height as f32);
@@ -2860,7 +2936,7 @@ impl GuiApp {
     /// 屏幕坐标 → 文档字符下标。
     fn editor_hit(&mut self, x: f32, y: f32) -> Option<usize> {
         let content_bottom = self.content_bottom();
-        if y < TOP_BAR_HEIGHT || y >= content_bottom {
+        if y < EDITOR_TOP || y >= content_bottom {
             return None;
         }
         if self.right_panel_visible
@@ -2869,7 +2945,7 @@ impl GuiApp {
             return None;
         }
         let total = self.editor.rope.line_count();
-        let row = ((y - TOP_BAR_HEIGHT) / self.renderer.body_line_height()).floor() as usize;
+        let row = ((y - EDITOR_TOP) / self.renderer.body_line_height()).floor() as usize;
         let vis = self.visible_line_indices();
         let line_index = *vis.get(self.editor.scroll_offset + row)?;
         if line_index >= total {
@@ -2899,7 +2975,7 @@ impl GuiApp {
 
     /// 点击是否落在行号槽的折叠标记区；命中返回 0-based 行号。
     fn fold_gutter_hit(&self, x: f32, y: f32) -> Option<usize> {
-        if y < TOP_BAR_HEIGHT || y >= self.content_bottom() {
+        if y < EDITOR_TOP || y >= self.content_bottom() {
             return None;
         }
         let (left, right) = self
@@ -2908,7 +2984,7 @@ impl GuiApp {
         if x < left - 2.0 || x > right + 2.0 {
             return None;
         }
-        let row = ((y - TOP_BAR_HEIGHT) / self.renderer.body_line_height()).floor() as usize;
+        let row = ((y - EDITOR_TOP) / self.renderer.body_line_height()).floor() as usize;
         let vis = self.visible_line_indices();
         vis.get(self.editor.scroll_offset + row).copied()
     }
@@ -7621,7 +7697,14 @@ impl GuiApp {
             } else {
                 self.tab_titles()
             },
-            active_tab: Some(self.active),
+            breadcrumbs: self.breadcrumb_items(),
+            active_tab: if self.active >= self.tab_scroll
+                && self.active < self.tab_scroll + self.tab_capacity()
+            {
+                Some(self.active - self.tab_scroll)
+            } else {
+                None
+            },
             tab_active_bg: self.theme.line_highlight,
             sidebar: sidebar_view,
             sidebar_width: self.visible_sidebar_width(),
@@ -7794,7 +7877,7 @@ impl GuiApp {
                 },
                 "extra_selections": self.editor.extra_selections().len(),
                 "layout": {
-                    "top": TOP_BAR_HEIGHT,
+                    "top": EDITOR_TOP,
                     "pad_top": 8.0,
                     "line_h": self.renderer.body_line_height(),
                     "fold": [fold_left, fold_right],
@@ -7900,6 +7983,7 @@ impl GuiApp {
                         .map(|path| self.debug.breakpoints.lines_for(path))
                         .unwrap_or_default(),
                 },
+                "breadcrumbs": frame.breadcrumbs.clone(),
                 "panel": {
                     "visible": frame.panel.is_some(),
                     "title": frame.panel.as_ref().map(|panel| panel.title.clone()),
@@ -8247,7 +8331,7 @@ const MENUS: &[(&str, &[&str])] = &[
     ("查找", &["查找", "替换", "与磁盘比较", "逐块对比", "冲突块"]),
     (
         "视图",
-        &["切换主题", "终端", "诊断", "问题", "大纲", "清空崩溃备份", "设置", "切换右侧面板", "折叠/展开当前块"],
+        &["切换主题", "终端", "诊断", "大纲", "清空崩溃备份", "设置", "切换右侧面板", "折叠/展开当前块"],
     ),
     (
         "方案",

@@ -2534,6 +2534,22 @@ $cases = @(
         Expect = 'Problems 面板：Ctrl+Shift+M 打开，标题显示问题数量'
     },
     @{
+        Name = 'breadcrumb'
+        Fast = $true
+        Fixture = 'fold.py'
+        MinNonWhite = 0.2
+        Steps = @(
+            @{ Keys = 'ESC'; PostMs = 600; Png = 'breadcrumb.png' }
+        )
+        Check = {
+            param($ctx)
+            $crumbs = @(@($ctx.States)[-1].breadcrumbs)
+            if ($crumbs.Count -lt 2) { throw "面包屑为空（$($crumbs -join '')）" }
+            if (-not ($crumbs -match 'def first')) { throw "面包屑没有 def first（$($crumbs -join ' > ')）" }
+        }
+        Expect = '面包屑：fold.py > def first'
+    },
+    @{
         # 真实 debugpy 联调（opt-in，需 pip install debugpy）：默认套件不跑。
         #   powershell -File tools\e2e\cases.ps1 -Only debug-real
         Name        = 'debug-real'

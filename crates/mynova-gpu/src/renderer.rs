@@ -18,6 +18,7 @@ const BODY_PX: u32 = 24;
 const SMALL_PX: u32 = 15;
 const STATUS_H: f32 = 28.0;
 const TOP_H: f32 = 34.0;
+const BREADCRUMB_H: f32 = 22.0;
 const TAB_W: f32 = 170.0;
 const TAB_X: f32 = 6.0;
 const PAD_TOP: f32 = 8.0;
@@ -45,6 +46,7 @@ const PANEL_PX: u32 = 13;
 
 /// 顶栏高度（标签栏/查找栏共用），鼠标命中测试需要。
 pub const TOP_BAR_HEIGHT: f32 = TOP_H;
+pub const EDITOR_TOP: f32 = TOP_H + BREADCRUMB_H;
 /// 单个标签的固定宽度。
 pub const TAB_WIDTH: f32 = TAB_W;
 /// 标签条左侧起始 x。
@@ -317,6 +319,7 @@ pub struct Frame {
     pub match_bg: [u8; 3],
     /// 标签页标题；为空时顶栏改画 `top_bar` 文本（查找栏/路径）。
     pub tabs: Vec<String>,
+    pub breadcrumbs: Vec<String>,
     pub active_tab: Option<usize>,
     pub tab_active_bg: [u8; 3],
     pub sidebar: Option<SidebarView>,
@@ -680,7 +683,7 @@ impl Renderer {
     pub fn visible_lines_with(&self, bottom_panel: bool) -> usize {
         let panel = if bottom_panel { PANEL_H } else { 0.0 };
         let usable =
-            (self.size.height as f32 - STATUS_H - TOP_H - 2.0 * PAD_TOP - panel).max(1.0);
+            (self.size.height as f32 - STATUS_H - EDITOR_TOP - 2.0 * PAD_TOP - panel).max(1.0);
         (usable / self.line_height(BODY_PX)).floor().max(1.0) as usize
     }
 
@@ -1064,7 +1067,7 @@ impl Renderer {
         }
     }
 
-    fn text_width(&mut self, text: &str, px: u32) -> f32 {
+    pub fn text_width(&mut self, text: &str, px: u32) -> f32 {
         text.chars().map(|ch| self.advance_of(ch, px)).sum()
     }
 
@@ -1135,7 +1138,7 @@ impl Renderer {
         let prefix: String = line_text.chars().take(col).collect();
         let x = ACTIVITY_W + sidebar_w + gutter_w + PAD_X + self.text_width(&prefix, BODY_PX) - scroll_x;
         let line_h = self.line_height(BODY_PX);
-        let y = TOP_H + PAD_TOP + row_in_view as f32 * line_h + line_h;
+        let y = EDITOR_TOP + PAD_TOP + row_in_view as f32 * line_h + line_h;
         (x, y)
     }
 
@@ -1250,6 +1253,44 @@ impl Renderer {
             }
         }
 
+        if !frame.breadcrumbs.is_empty() {
+            // 面包屑条：文件 > class > def，占 TOP_H..EDITOR_TOP
+            self.push_rect(
+                0.0,
+                TOP_H,
+                width,
+                BREADCRUMB_H,
+                self.color(frame.gutter_bg, 1.0),
+                &mut vertices,
+            );
+            let baseline = TOP_H + BREADCRUMB_H / 2.0 + self.ascent(SMALL_PX) / 2.0;
+            let mut x = ACTIVITY_W + sidebar_w + 10.0;
+            for (index, segment) in frame.breadcrumbs.iter().enumerate() {
+                if index > 0 {
+                    let sep = "  >  ";
+                    self.push_text(
+                        sep,
+                        x,
+                        baseline,
+                        SMALL_PX,
+                        self.color(dim(frame.fg), 1.0),
+                        &mut vertices,
+                    );
+                    x += self.text_width(sep, SMALL_PX);
+                }
+                let label = self.fit_text(segment, SMALL_PX, 260.0);
+                self.push_text(
+                    &label,
+                    x,
+                    baseline,
+                    SMALL_PX,
+                    self.color(frame.fg, 1.0),
+                    &mut vertices,
+                );
+                x += self.text_width(&label, SMALL_PX);
+            }
+        }
+
         if let Some(bar) = &frame.activity_bar {
             self.push_rect(
                 0.0,
@@ -1345,9 +1386,9 @@ impl Renderer {
         // 行号槽底色
         self.push_rect(
             gutter_x,
-            TOP_H,
+            EDITOR_TOP,
             gutter_w,
-            content_bottom - TOP_H,
+            content_bottom - EDITOR_TOP,
             self.color(frame.gutter_bg, 1.0),
             &mut vertices,
         );
@@ -1358,7 +1399,7 @@ impl Renderer {
         self.body_range.0 = vertices.len();
 
         for (row, line) in frame.lines.iter().enumerate() {
-            let y_top = TOP_H + PAD_TOP + row as f32 * line_h;
+            let y_top = EDITOR_TOP + PAD_TOP + row as f32 * line_h;
             if y_top + line_h > content_bottom + 1.0 {
                 break;
             }

@@ -1539,3 +1539,12 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - E2E 新增 `problems`（打开面板 + 断言 `panel.title` 以“问题”开头），通过；
   截图 `docs/e2e/problems.png`。
 - 计数：E2E **61（默认 57 + opt-in 4）**。
+### 3.84 B2：面包屑（2026-12-07）
+
+- 编辑区顶部新增 **22px 面包屑条**（`EDITOR_TOP = TOP_H + 22`），显示 `文件 > class X > def y`；
+  基于 `mynova_core::outline()` 与当前光标行缩进推导嵌套链，Python 文件才显示。
+- 点击面包屑的 class/def 段跳到对应行（`breadcrumb_hit` 用 `Renderer::text_width` 算命中）；
+  文件段无动作。侧栏/顶栏布局不变，只下移编辑区；`visible_lines`、行号槽、正文、命中测试全部改用 `EDITOR_TOP`。
+- E2E 新增 `breadcrumb`（fold.py → 断言 STATE.breadcrumbs 含 `def first`），截图 `docs/e2e/breadcrumb.png`。
+- 回归：`startup`、`folding`、`tabmenu`、`problems` 均通过；E2E **62（默认 58 + opt-in 4）**。
+- 注意：面包屑条改变了编辑区 y 偏移，后续新增的硬编码点击用例要用 STATE 几何。
