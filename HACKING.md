@@ -1419,3 +1419,13 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   命令面板新增 `Notebook：上移 cell` / `Notebook：下移 cell`；面板提示同步。
 - E2E：`notebookadvance`（Shift+Enter 后 `selected=1`、状态“单元 1 执行完成”）。
 - 未套用 marimo 的响应式重算与 Zed 的 headless harness（前者是架构级，后者需要 CI/无桌面环境）。
+### 3.73 本地全量 E2E 改为显式 -Full（2026-12-06）
+
+- **默认只跑 Fast**：`cases.ps1` 不带参数时自动等价 `-Fast`（10 条），避免日常随手跑全量。
+- **全量需 -Full**：本地全量前检查残留 `mynova-app`/`e2e` 进程，发现即退出 2，防止输入串窗；
+  全量要求干净桌面、运行期间不操作鼠标键盘。
+- **CI 固定 -Full**：`.github/workflows/ci.yml` 的 E2E 命令加 `-Full`；GitHub 的 `CI=true`
+  也会绕过默认 Fast。
+- **理由**：连续长时间 GUI 测试后桌面输入会丢字符/丢焦点（本轮实测），本地默认全量不可靠；
+  全量交给 CI 或专用干净会话。
+- Fast 复跑：**10/10 通过**；`-Full -Only startup`：1/1 通过。

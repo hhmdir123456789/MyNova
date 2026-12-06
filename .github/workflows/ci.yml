@@ -51,7 +51,7 @@ jobs:
       - name: 运行全量 E2E
         shell: pwsh
         run: |
-          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/e2e/cases.ps1 -LockWaitSec 120 2>&1 |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/e2e/cases.ps1 -Full -LockWaitSec 120 2>&1 |
             Tee-Object -FilePath docs/e2e/run.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: 生成结果摘要

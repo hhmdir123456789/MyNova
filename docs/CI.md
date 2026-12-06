@@ -27,9 +27,9 @@ pwsh -File tools/ci_check.ps1
 # 2) 完整预检（含构建与测试；本机 mynova-mcp.exe 被占用时用 check + app build）
 pwsh -File tools/ci_check.ps1 -RunBuild -RunTests
 
-# 3) GUI E2E：日常用 -Fast（10 条/约 2 分钟），里程碑跑全量
+# 3) GUI E2E：日常用 -Fast（10 条/约 2 分钟）；全量需 -Full（干净桌面/CI）
 pwsh -File tools/e2e/cases.ps1 -Fast
-pwsh -File tools/e2e/cases.ps1
+pwsh -File tools/e2e/cases.ps1 -Full
 ```
 
 opt-in 用例（需要额外环境）：

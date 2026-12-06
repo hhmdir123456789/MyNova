@@ -62,7 +62,8 @@ param(
     # 只跑指定用例（逗号分隔、支持通配符），如 -Only folding,git,multicursor
     [string]$Only = '',
     # 快档：只跑标记 Fast 的语义用例（约 10 条，2 分钟）；全量留给里程碑/CI
-    [switch]$Fast
+    [switch]$Fast,
+    [switch]$Full
 )
 
 $ErrorActionPreference = 'Stop'
@@ -2529,6 +2530,21 @@ $results = @()
 $script:failCategories = @{}
 $script:retryCount = 0
 $runCases = $cases
+# 全量 GUI E2E 对桌面输入很敏感：默认只跑 Fast；全量需显式 -Full（或 CI），
+# 且运行前不能有别的 mynova-app/e2e 抢焦点。
+$isCi = $env:CI -match '^(?i)true$'
+if (-not $Fast -and -not $Full -and -not $Only -and -not $isCi) {
+    Write-Host '默认只跑 Fast（10 条）。全量需要 -Full，且请在干净桌面、无人操作时运行。'
+    $Fast = $true
+}
+if ($Full -and -not $Only) {
+    $strays = @(Get-Process mynova-app, e2e -ErrorAction SilentlyContinue)
+    if ($strays.Count -gt 0) {
+        Write-Host ('全量 E2E 前发现残留进程: ' + (($strays | ForEach-Object { "$($_.ProcessName)#$($_.Id)" }) -join ', '))
+        Write-Host '请先关闭这些进程（避免输入串窗），或改用 -Fast / -Only 指定用例。'
+        exit 2
+    }
+}
 if ($Only) {
     $patterns = @($Only.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     $runCases = @($cases | Where-Object {

@@ -1,4 +1,4 @@
-# docs/e2e — 四十七条窗口用例的截图证据（44 条默认 + 3 条 opt-in）
+# docs/e2e — 五十九条窗口用例的截图证据（55 条默认 + 4 条 opt-in）
 
 由 `tools/e2e/cases.ps1` 生成（最近一次 2026-12-05 12:47–12:55）。脚本只做 **tools/e2e*** 范围内的
 自动化，不重新编译主应用，直接使用现有的 `target\debug\mynova-app.exe`。
@@ -135,8 +135,11 @@
 ## 用例参数：`-File` / `-FixtureDir` / `-Only`（2026-12-05）
 
 ```powershell
-# 默认：老用例打开 README.md，folding/foldclick 打开 fold.py，multicursor/altclick 打开 multi.py
+# 日常：默认只跑 Fast（10 条）
 powershell -File tools\e2e\cases.ps1
+
+# 全量（55 条）：干净桌面/CI 用；本地需显式 -Full
+powershell -File tools\e2e\cases.ps1 -Full
 
 # 临时用某个文件跑全部用例（手工复现时用）
 powershell -File tools\e2e\cases.ps1 -File tools\e2e\fixtures\fold.py
@@ -375,17 +378,17 @@ BitBlt 拿到的是 1536 宽的逻辑坐标，而窗口实际是 1920 宽物理�
 # 只构建 e2e 工具（独立 workspace，不会碰主应用的编译产物）
 cargo build --manifest-path tools\e2e\Cargo.toml
 
-# 快档：只跑 Fast 标记的 10 条语义用例（约 2 分钟，日常用）
+# 日常（默认）：只跑 Fast 标记的 10 条语义用例（约 2 分钟）
 #   pwsh -File tools\e2e\cases.ps1 -Fast
 # 默认全量 55 条（本地里程碑 / CI；opt-in 的 debug-real / debugattachreal / ssh / sshread 仍跳过）
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -Full
 
 # 只跑某几条 / 临时换文件
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -Only debug,scissor,gitdiff,altdrag
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -File tools\e2e\fixtures\fold.py
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -Full -Only debug,scissor,gitdiff,altdrag
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -Full -File tools\e2e\fixtures\fold.py
 
 # 确认桌面空闲、不想等锁时：
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -NoLock
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -Full -NoLock
 ```
 
 脚本输出 `docs/e2e/{startup,menu,settings,find,terminal,panel,folding,git,gitdiff,settingskeys-*,altclick*,foldclick*,altdrag*,scissor*,debug*,wasm,notebook,ime,projectsearch,schemes,hunks,merge,longline,treeops,contentpanel,contentclick,tabclose,tabdrag,about,runs,debugcond,debugattach,sidebarmenu,debugthreads,debugcondclear,runsdelete,shortcuts,runsdetail,runsexport,schemeexport,debugattachtcp,debugwatch,notebookopen,notebookpercent,notebooksavepy,notebookexport,notebooksidecar,notebookcells,notebookedit,notebookcelledit,notebookoutputs,notebookimage,notebookadvance,debugattachreal,encoding,sshread,ssh}.png`
