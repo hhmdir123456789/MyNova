@@ -1352,3 +1352,22 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **258 passed / 22 套件 / 0 warning**；E2E 默认 54 条
 （+opt-in 4 条，共 58 条）。
+
+### 3.67 wgpu 纹理图片、图文共存、token 只走 stdout（2026-12-06）
+
+- **wgpu 纹理管线**：新增 `ImageVertex {pos,uv}` + `IMAGE_SHADER`（textureSample）+ 独立
+  `image_pipeline`，复用 text 的 bind group layout（texture+sampler）；面板图片按
+  `image_key`（尺寸+像素 hash）上传 `Rgba8Unorm` 纹理并缓存，每帧画 6 个顶点。
+  坑：图片顶点最初用屏幕像素坐标，被画到裁剪空间外；改为
+  `x/width*2-1, 1-y/height*2` 后可见。
+- **图文共存**：图片占面板右侧最多 40% 宽、垂直居中；文本行按剩余宽度 `fit_text`，
+  左边 cell 列表/输出、右边图片同屏（E2E `notebookimage` 截图可见渐变图）。
+- **token 只走 stdout**：启动服务时打印一行
+  `MYNOVA_NOTEBOOK_IPC=127.0.0.1:<port> MYNOVA_NOTEBOOK_IPC_TOKEN=<token>`；
+  `STATE.notebook` 不再含 token。MCP 调用方从 stdout 读这一行。
+  同时修了 IPC 读请求的坑：`reader.take(64K).read_line` 在带读超时时会直接 Err 关闭连接，
+  改成 `BufReader::read_line` + 10s 超时后手工验证 `run_cell` 正常回 `hello notebook`。
+- **CI**：无 remote/gh，仍无法远端首跑。
+
+计数：`cargo test --workspace` **258 passed / 22 套件 / 0 warning**；E2E 默认 54 条
+（+opt-in 4 条，共 58 条）。

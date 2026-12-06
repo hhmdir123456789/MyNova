@@ -77,6 +77,13 @@ struct Vertex {
     color: [f32; 4],
 }
 
+#[repr(C)]
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+struct ImageVertex {
+    position: [f32; 2],
+    uv: [f32; 2],
+}
+
 #[derive(Copy, Clone, Debug)]
 struct Glyph {
     x: u32,
@@ -365,6 +372,13 @@ pub struct Renderer {
     config: wgpu::SurfaceConfiguration,
     pipeline: wgpu::RenderPipeline,
     bind_group: wgpu::BindGroup,
+    sampler: wgpu::Sampler,
+    image_pipeline: wgpu::RenderPipeline,
+    image_layout: wgpu::BindGroupLayout,
+    image_texture: Option<wgpu::Texture>,
+    image_bind_group: Option<wgpu::BindGroup>,
+    image_key: u64,
+    image_draw: Option<(f32, f32, f32, f32)>,
     atlas: wgpu::Texture,
     atlas_pixels: Vec<u8>,
     next_x: u32,
@@ -543,6 +557,46 @@ impl Renderer {
             cache: None,
         });
 
+        // 图片管线：RGBA 纹理，与文本共用 bind group layout（texture + sampler）。
+        let image_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Image Shader"),
+            source: wgpu::ShaderSource::Wgsl(IMAGE_SHADER.into()),
+        });
+        let image_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Image Pipeline Layout"),
+            bind_group_layouts: &[&bind_group_layout],
+            push_constant_ranges: &[],
+        });
+        let image_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Image Pipeline"),
+            layout: Some(&image_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &image_shader,
+                entry_point: "vs_main",
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<ImageVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2],
+                }],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &image_shader,
+                entry_point: "fs_main",
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
         // 左上角 2×2 的纯白像素，供所有矩形（背景/选区/光标/状态栏）采样。
         let mut atlas_pixels = vec![0u8; (ATLAS_SIZE * ATLAS_SIZE * 4) as usize];
         for y in 0..2 {
@@ -565,6 +619,13 @@ impl Renderer {
             last_vertices: 0,
             pipeline,
             bind_group,
+            sampler,
+            image_pipeline,
+            image_layout: bind_group_layout,
+            image_texture: None,
+            image_bind_group: None,
+            image_key: 0,
+            image_draw: None,
             atlas,
             atlas_pixels,
             next_x: 4,
@@ -644,6 +705,98 @@ impl Renderer {
             );
         }
 
+        let mut image_buffer = None;
+        if let Some((x0, y0, w, h)) = self.image_draw {
+            if let Some(image) = &frame.panel_image {
+                if image.width > 0 && image.height > 0 {
+                    use std::hash::{Hash, Hasher};
+                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                    image.width.hash(&mut hasher);
+                    image.height.hash(&mut hasher);
+                    image.pixels.hash(&mut hasher);
+                    let key = hasher.finish();
+                    if key != self.image_key || self.image_bind_group.is_none() {
+                        let mut rgba = Vec::with_capacity(image.pixels.len() * 4);
+                        for pixel in &image.pixels {
+                            rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+                        }
+                        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                            label: Some("Panel Image"),
+                            size: wgpu::Extent3d {
+                                width: image.width,
+                                height: image.height,
+                                depth_or_array_layers: 1,
+                            },
+                            mip_level_count: 1,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            format: wgpu::TextureFormat::Rgba8Unorm,
+                            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                                | wgpu::TextureUsages::COPY_DST,
+                            view_formats: &[],
+                        });
+                        self.queue.write_texture(
+                            wgpu::ImageCopyTexture {
+                                texture: &texture,
+                                mip_level: 0,
+                                origin: wgpu::Origin3d::ZERO,
+                                aspect: wgpu::TextureAspect::All,
+                            },
+                            &rgba,
+                            wgpu::ImageDataLayout {
+                                offset: 0,
+                                bytes_per_row: Some(image.width * 4),
+                                rows_per_image: Some(image.height),
+                            },
+                            wgpu::Extent3d {
+                                width: image.width,
+                                height: image.height,
+                                depth_or_array_layers: 1,
+                            },
+                        );
+                        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some("Panel Image Bind Group"),
+                            layout: &self.image_layout,
+                            entries: &[
+                                wgpu::BindGroupEntry {
+                                    binding: 0,
+                                    resource: wgpu::BindingResource::TextureView(&view),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 1,
+                                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                                },
+                            ],
+                        });
+                        self.image_texture = Some(texture);
+                        self.image_bind_group = Some(bind_group);
+                        self.image_key = key;
+                    }
+                    let wpx = self.config.width as f32;
+                    let hpx = self.config.height as f32;
+                    let clip = |x: f32, y: f32| [x / wpx * 2.0 - 1.0, 1.0 - y / hpx * 2.0];
+                    let vertices = [
+                        ImageVertex { position: clip(x0, y0), uv: [0.0, 0.0] },
+                        ImageVertex { position: clip(x0 + w, y0), uv: [1.0, 0.0] },
+                        ImageVertex { position: clip(x0 + w, y0 + h), uv: [1.0, 1.0] },
+                        ImageVertex { position: clip(x0, y0), uv: [0.0, 0.0] },
+                        ImageVertex { position: clip(x0 + w, y0 + h), uv: [1.0, 1.0] },
+                        ImageVertex { position: clip(x0, y0 + h), uv: [0.0, 1.0] },
+                    ];
+                    let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("Panel Image Vertex Buffer"),
+                        size: (vertices.len() * std::mem::size_of::<ImageVertex>()) as u64,
+                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    });
+                    self.queue
+                        .write_buffer(&buffer, 0, bytemuck::cast_slice(&vertices));
+                    image_buffer = Some(buffer);
+                }
+            }
+        }
+
         let surface_texture = match self.surface.get_current_texture() {
             Ok(texture) => texture,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
@@ -713,6 +866,14 @@ impl Renderer {
                 // 3) 正文之后：滚动条/底面板/终端/状态栏/模态/菜单/补全（不裁）
                 if total > body_end {
                     pass.draw(body_end..total, 0..1);
+                }
+                if let (Some(buffer), Some(bind_group)) =
+                    (image_buffer.as_ref(), self.image_bind_group.as_ref())
+                {
+                    pass.set_pipeline(&self.image_pipeline);
+                    pass.set_bind_group(0, bind_group, &[]);
+                    pass.set_vertex_buffer(0, buffer.slice(..));
+                    pass.draw(0..6, 0..1);
                 }
             }
         }
@@ -956,6 +1117,7 @@ impl Renderer {
     }
 
     fn build_vertices(&mut self, frame: &Frame) -> Vec<Vertex> {
+        self.image_draw = None;
         let width = self.config.width as f32;
         let height = self.config.height as f32;
         let panel_h = if frame.panel.is_some() || frame.terminal.is_some() {
@@ -1642,47 +1804,36 @@ impl Renderer {
             let max_lines = ((PANEL_H - PANEL_TITLE_H) / PANEL_LINE_H)
                 .floor()
                 .max(1.0) as usize;
+            let mut text_width = width - 20.0;
             if let Some(image) = &frame.panel_image {
                 let count = (image.width as usize) * (image.height as usize);
                 if image.width > 0 && image.height > 0 && image.pixels.len() >= count {
-                    let avail_w = (width - 20.0).max(1.0);
+                    let avail_w = (width * 0.4).max(40.0);
                     let avail_h = (PANEL_H - PANEL_TITLE_H - 8.0).max(1.0);
                     let scale = (avail_w / image.width as f32)
                         .min(avail_h / image.height as f32)
-                        .max(1.0)
-                        .floor();
+                        .max(1.0);
                     let image_w = image.width as f32 * scale;
-                    let x0 = 10.0 + (avail_w - image_w) / 2.0;
+                    let image_h = image.height as f32 * scale;
+                    let x0 = (width - 10.0 - image_w).max(10.0);
                     let y0 = panel_top + PANEL_TITLE_H + 4.0;
-                    for row in 0..image.height {
-                        for col in 0..image.width {
-                            let pixel = image.pixels[(row * image.width + col) as usize];
-                            self.push_rect(
-                                x0 + col as f32 * scale,
-                                y0 + row as f32 * scale,
-                                scale,
-                                scale,
-                                self.color(pixel, 1.0),
-                                &mut vertices,
-                            );
-                        }
-                    }
+                    self.image_draw = Some((x0, y0, image_w, image_h));
+                    text_width = (x0 - 20.0).max(40.0);
                 }
-            } else {
-                let start = panel.lines.len().saturating_sub(max_lines);
-                for (index, line) in panel.lines[start..].iter().enumerate() {
-                    let y = panel_top + PANEL_TITLE_H + index as f32 * PANEL_LINE_H;
-                    let baseline = y + PANEL_LINE_H / 2.0 + self.ascent(PANEL_PX) / 2.0;
-                    let text = self.fit_text(&line.text, PANEL_PX, width - 20.0);
-                    self.push_text(
-                        &text,
-                        10.0,
-                        baseline,
-                        PANEL_PX,
-                        self.color(line.color, 1.0),
-                        &mut vertices,
-                    );
-                }
+            }
+            let start = panel.lines.len().saturating_sub(max_lines);
+            for (index, line) in panel.lines[start..].iter().enumerate() {
+                let y = panel_top + PANEL_TITLE_H + index as f32 * PANEL_LINE_H;
+                let baseline = y + PANEL_LINE_H / 2.0 + self.ascent(PANEL_PX) / 2.0;
+                let text = self.fit_text(&line.text, PANEL_PX, text_width);
+                self.push_text(
+                    &text,
+                    10.0,
+                    baseline,
+                    PANEL_PX,
+                    self.color(line.color, 1.0),
+                    &mut vertices,
+                );
             }
         }
 
@@ -2334,6 +2485,32 @@ fn load_fallback_font() -> Option<Font> {
     }
     None
 }
+
+const IMAGE_SHADER: &str = r#"
+struct VertexOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@group(0) @binding(0) var image_tex: texture_2d<f32>;
+@group(0) @binding(1) var image_sampler: sampler;
+
+@vertex
+fn vs_main(
+    @location(0) pos: vec2<f32>,
+    @location(1) uv: vec2<f32>,
+) -> VertexOut {
+    var out: VertexOut;
+    out.clip = vec4<f32>(pos, 0.0, 1.0);
+    out.uv = uv;
+    return out;
+}
+
+@fragment
+fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
+    return textureSample(image_tex, image_sampler, in.uv);
+}
+"#;
 
 const SHADER: &str = r#"
 struct VertexOut {

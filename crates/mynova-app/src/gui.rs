@@ -3689,9 +3689,12 @@ impl GuiApp {
                     nanos ^ (std::process::id() as u64).rotate_left(17)
                 );
                 self.notebook_ipc = Some(listener);
-                eprintln!("Notebook IPC token: {}", self.notebook_ipc_token);
+                println!(
+                    "MYNOVA_NOTEBOOK_IPC=127.0.0.1:{} MYNOVA_NOTEBOOK_IPC_TOKEN={}",
+                    self.notebook_ipc_port, self.notebook_ipc_token
+                );
                 self.show_status(&format!(
-                    "Notebook 内核服务已启动：127.0.0.1:{}（token 见日志/STATE）",
+                    "Notebook 内核服务已启动：127.0.0.1:{}（token 只走 stdout）",
                     self.notebook_ipc_port
                 ));
             }
@@ -3728,14 +3731,14 @@ impl GuiApp {
 
     fn handle_ipc_connection(&mut self, stream: std::net::TcpStream) {
         use std::io::{BufRead, BufReader, Read, Write};
-        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
-        let reader = BufReader::new(match stream.try_clone() {
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+        let mut reader = BufReader::new(match stream.try_clone() {
             Ok(clone) => clone,
             Err(_) => return,
         });
         let mut writer = stream;
         let mut line = String::new();
-        if reader.take(64 * 1024).read_line(&mut line).is_err() {
+        if reader.read_line(&mut line).is_err() {
             return;
         }
         let reply = match serde_json::from_str::<serde_json::Value>(&line) {
@@ -7662,7 +7665,6 @@ impl GuiApp {
                         .map(|cells| cells.len())
                         .unwrap_or(0),
                     "ipc_port": self.notebook_ipc_port,
-                    "ipc_token": self.notebook_ipc_token,
                     "image": self
                         .notebook_image
                         .as_ref()
