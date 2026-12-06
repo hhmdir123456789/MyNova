@@ -1429,3 +1429,10 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - **理由**：连续长时间 GUI 测试后桌面输入会丢字符/丢焦点（本轮实测），本地默认全量不可靠；
   全量交给 CI 或专用干净会话。
 - Fast 复跑：**10/10 通过**；`-Full -Only startup`：1/1 通过。
+### 3.74 CI 首跑助手（2026-12-06）
+
+- 新增 `tools/ci_first_run.ps1`：先跑 `docs_check -SkipTests -FailOnChange` 与 `ci_check`，
+  检查 git remote，再按需 `git push` 并 `gh workflow run ci.yml`。
+- 退出码：0 就绪/已触发，1 预检失败，2 没有 remote。
+- 本机无 remote/gh，实测输出“建仓库 → git remote add → push”的下一步命令，退出 2（符合预期）。
+- `ci_check.ps1` 增加对该脚本的 BOM + 解析检查（6 项 PASS）。

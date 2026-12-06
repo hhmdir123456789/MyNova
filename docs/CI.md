@@ -53,3 +53,21 @@ pwsh -File tools/e2e/cases.ps1 -Only ssh,sshread       # 需要 python asyncssh
 2. 观察 `e2e-windows` 的桌面稳定性（hosted runner 与本地桌面行为可能不同）。
 3. 失败时按 artifact 里的 `RESULTS.md` / app log 定位；若只是 runner 桌面问题，优先把
    `e2e-windows` 降级为 `continue-on-error` 并在文档标注，而不是删用例。
+
+## 一键首跑助手
+
+```powershell
+# 只做预检并告诉我还缺什么（没有 remote 时退出码 2）
+pwsh -File tools/ci_first_run.ps1
+
+# 有 remote 后：推送当前分支并触发 workflow
+pwsh -File tools/ci_first_run.ps1 -Push
+
+# 推送 + 触发 + 等待结果
+pwsh -File tools/ci_first_run.ps1 -Push -Watch
+```
+
+退出码：0 = 就绪/已触发；1 = 本地预检失败；2 = 没有 git remote。
+
+脚本做的事：`docs_check -SkipTests -FailOnChange` → `ci_check` → 检查 remote →（可选）push →
+（有 `gh` 时）`gh workflow run ci.yml`。没有 `gh` 会直接给出网页操作提示。

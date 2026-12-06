@@ -76,6 +76,17 @@ Check 'summarize.ps1 带 BOM 且可解析' {
     if ($errors) { throw ("解析错误: " + $errors[0].Message) }
 }
 
+Check 'ci_first_run.ps1 带 BOM 且可解析' {
+    $path = Join-Path $root 'tools\ci_first_run.ps1'
+    $bytes = [System.IO.File]::ReadAllBytes($path)
+    if (-not ($bytes[0] -eq 239 -and $bytes[1] -eq 187 -and $bytes[2] -eq 191)) {
+        throw 'ci_first_run.ps1 缺 UTF-8 BOM'
+    }
+    $errors = $null
+    [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$errors) | Out-Null
+    if ($errors) { throw ("解析错误: " + $errors[0].Message) }
+}
+
 Check 'ci.yml 含文档计数门禁' {
     $text = Get-Content -LiteralPath (Join-Path $root '.github\workflows\ci.yml') -Raw -Encoding UTF8
     if ($text -notmatch 'docs_check\.ps1') { throw 'CI 没有 docs_check 文档门禁步骤' }
