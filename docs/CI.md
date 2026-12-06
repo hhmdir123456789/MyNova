@@ -81,3 +81,11 @@ pwsh -File tools/ci_first_run.ps1 -Push -Watch
   已把 `timeout-minutes` 从 40 提到 **90**（提交 `6278ff6`），待推送后重跑。
 - 首次 push 同时触发 push run 与 workflow_dispatch run，`concurrency` 取消了后者；
   后续只保留 push/单次 dispatch 即可。
+## 2026-12-07 更新：CI 只跑 Fast smoke
+
+- hosted Windows runner 上全量 GUI E2E 太慢（55 条约 56 分钟）且对前台焦点敏感，
+  多次失败。CI 现在默认 **`-Fast`**（10 条），并跳过三条焦点敏感用例：
+  `MYNOVA_E2E_SKIP=menu,settings,terminal`（`ci.yml` 已配）。
+- 全量仍可用手动触发：Actions → Run workflow → `full: true`（55 条）。
+- 本地默认 Fast；全量 `-Full` 只在干净桌面跑。
+- 测试矩阵（ubuntu/windows）一直全绿；失败集中在 e2e-windows 的桌面输入。
