@@ -253,6 +253,8 @@ pub struct GuiApp {
     pub clipboard: String,
     pub modifiers: ModifiersState,
     pub tabs: Vec<TabState>,
+    ts_spans: Vec<Vec<(usize, usize, TokenKind)>>,
+    ts_text: String,
     pub active: usize,
     pub cursor_pos: (f32, f32),
     pub sidebar: Sidebar,
@@ -458,6 +460,8 @@ impl GuiApp {
                 pinned: false,
             }],
             active: 0,
+            ts_spans: Vec::new(),
+            ts_text: String::new(),
             cursor_pos: (0.0, 0.0),
             sidebar: Sidebar::new(),
             search_index: explorer::SearchIndex::new(),
@@ -7721,6 +7725,7 @@ impl GuiApp {
         self.poll_lsp();
         self.poll_notebook_file();
         self.poll_notebook_ipc();
+        self.update_ts_spans();
         if std::env::var_os("MYNOVA_DEBUG_RENDER").is_some() {
             eprintln!(
                 "GUI panel={} term_active={} pty={} diag={}",
@@ -7779,7 +7784,7 @@ impl GuiApp {
             lines.push(LineItem {
                 number: index + 1,
                 start_char: start,
-                spans: self.highlight_line(&text),
+                spans: self.highlight_line(index, &text),
             });
         }
 
@@ -8473,9 +8478,83 @@ impl GuiApp {
         }
     }
 
-    fn highlight_line(&self, text: &str) -> Vec<Span> {
+    fn update_ts_spans(&mut self) {
+        let lang = if self.is_python() {
+            "python"
+        } else {
+            match self
+                .editor
+                .file_path
+                .as_ref()
+                .and_then(|path| path.extension())
+                .and_then(|ext| ext.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "json" => "json",
+                "toml" => "toml",
+                "md" | "markdown" => "markdown",
+                _ => "",
+            }
+        };
+        if lang.is_empty() {
+            self.ts_spans.clear();
+            self.ts_text.clear();
+            return;
+        }
+        let text = self.editor.rope.to_string();
+        if text == self.ts_text && !self.ts_spans.is_empty() {
+            return;
+        }
+        match crate::treesitter_hl::highlight(&text, lang) {
+            Some(spans) => {
+                self.ts_spans = spans;
+                self.ts_text = text;
+            }
+            None => {
+                self.ts_spans.clear();
+                self.ts_text = text;
+            }
+        }
+    }
+
+    fn highlight_line(&self, line_index: usize, text: &str) -> Vec<Span> {
         if text.is_empty() {
             return Vec::new();
+        }
+        if let Some(spans) = self.ts_spans.get(line_index) {
+            if !spans.is_empty() {
+                let chars: Vec<char> = text.chars().collect();
+                let mut out = Vec::new();
+                let mut cursor = 0usize;
+                for (start, end, kind) in spans {
+                    let start = (*start).min(chars.len());
+                    let end = (*end).min(chars.len());
+                    if start > cursor {
+                        out.push(Span::new(
+                            chars[cursor..start].iter().collect::<String>(),
+                            self.theme.fg,
+                        ));
+                    }
+                    if end > start {
+                        out.push(Span::new(
+                            chars[start..end].iter().collect::<String>(),
+                            self.syntax_color(*kind),
+                        ));
+                        cursor = end;
+                    }
+                }
+                if cursor < chars.len() {
+                    out.push(Span::new(
+                        chars[cursor..].iter().collect::<String>(),
+                        self.theme.fg,
+                    ));
+                }
+                if !out.is_empty() {
+                    return out;
+                }
+            }
         }
         if !self.is_python() {
             return vec![Span::new(text, self.theme.fg)];

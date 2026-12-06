@@ -1608,3 +1608,13 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   断言 total=2 且 rows 含 t1，通过；截图 `docs/e2e/terminaltabs.png`。
 - **明确未做**：左右/上下分屏（renderer 单 TerminalView）；当前是“多实例 + 标签切换”。
 - E2E **68（默认 64 + opt-in 4）**。
+### 3.91 B4-1：Tree-sitter 语义高亮（Python + JSON）（2026-12-07）
+
+- 新增 `treesitter_hl`：`tree-sitter 0.27` + `tree-sitter-python 0.25` + `tree-sitter-json 0.24`，
+  按语法树叶子分类 comment/string/number/keyword/decorator/function-name（def/class 的 name 字段）。
+- GUI 每帧 `update_ts_spans()`：按文件语言（Python / .json）解析全文并缓存（文本不变直接复用）；
+  `highlight_line(index,text)` 用行级 span 切分，缺口补 Plain；语法树不可用/无语言时回退原 `syntax.rs` 行级词法。
+- Python 跨行字符串/注释、JSON key/value/boolean 都进入语义着色；TOML/Markdown 暂未接 grammar（会回退）。
+- E2E：`tshighlight`（debug_demo.py）、`jsonsyntax`（syntax.json）通过，截图
+  `docs/e2e/tshighlight.png` / `docs/e2e/jsonsyntax.png`；单测 `python_marks_def_name_and_number`、
+  `json_marks_string_number_and_bool`；测试 **264 passed**，E2E **70（默认 66 + opt-in 4）**。

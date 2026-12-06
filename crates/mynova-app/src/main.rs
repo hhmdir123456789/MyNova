@@ -11,6 +11,7 @@ mod run;
 mod scheme;
 mod settings;
 mod syntax;
+mod treesitter_hl;
 
 // LSP / 终端已迁到独立 crate；用 crate 根别名保持 `crate::lsp::*` / `crate::pty::*` 路径不变。
 pub use mynova_lsp as lsp;

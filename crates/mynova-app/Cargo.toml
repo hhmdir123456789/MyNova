@@ -23,3 +23,6 @@ mynova-notebook = { path = "../mynova-notebook" }
 mynova-remote = { path = "../mynova-remote" }
 mynova-lsp = { path = "../mynova-lsp" }
 mynova-terminal = { path = "../mynova-terminal" }
+tree-sitter = "0.27.2"
+tree-sitter-python = "0.25.0"
+tree-sitter-json = "0.24.8"

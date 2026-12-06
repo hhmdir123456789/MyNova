@@ -1556,6 +1556,24 @@ $cases = @(
         Expect = 'README 正文 + 标签栏 + 菜单栏（右侧 Content 面板可见）'
     },
     @{
+        Name   = 'tshighlight'
+        Fast        = $true
+        Fixture = 'debug_demo.py'
+        Keys   = 'ESC'
+        PostMs = 500
+        Png    = 'tshighlight.png'
+        Expect = 'Tree-sitter Python：def/函数名/字符串/数字/注释语义着色'
+    },
+    @{
+        Name   = 'jsonsyntax'
+        Fast        = $true
+        Fixture = 'syntax.json'
+        Keys   = 'ESC'
+        PostMs = 500
+        Png    = 'jsonsyntax.png'
+        Expect = 'Tree-sitter JSON：key 字符串/数字/布尔着色'
+    },
+    @{
         Name   = 'menu'
         Fast        = $true
         Keys   = 'ESC,CTRL+SHIFT+P,toggle,ENTER,ALT+E'
