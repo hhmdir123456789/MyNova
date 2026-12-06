@@ -1872,6 +1872,21 @@ $cases = @(
         Expect = 'Notebook 演示：3 个单元、代码单元输出 42 与 hello notebook、面板显示'
     },
     @{
+        Name        = 'notebookfold'
+        Fixture     = 'debug_demo.py'
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,notebook,SPACE,demo,ENTER'; PostMs = 2500 },
+            @{ Keys = 'z'; PostMs = 600; Png = 'notebookfold.png' }
+        )
+        Check = {
+            param($ctx)
+            $lines = @(@($ctx.States)[-1].panel.lines)
+            if (-not ($lines -match '已折叠')) { throw "Notebook 输出未折叠（$($lines -join ' | ')）" }
+        }
+        Expect = 'Notebook 输出折叠：按 Z 后只显示首行 + 已折叠 N 行'
+    },
+    @{
         # 打开真实 .ipynb（MYNOVA_NOTEBOOK 指定），而不是内置 demo。
         Name        = 'notebookopen'
         Fixture     = 'debug_demo.py'
@@ -2548,6 +2563,16 @@ $cases = @(
             if (-not ($crumbs -match 'def first')) { throw "面包屑没有 def first（$($crumbs -join ' > ')）" }
         }
         Expect = '面包屑：fold.py > def first'
+    },
+    @{
+        Name = 'statusmenu'
+        Fast = $true
+        Fixture = 'debug_demo.py'
+        MinNonWhite = 0.2
+        Steps = @(
+            @{ Click = '300,985'; PostMs = 500; Png = 'statusmenu.png' }
+        )
+        Expect = '状态栏点击：编码/换行/主题菜单'
     },
     @{
         # 真实 debugpy 联调（opt-in，需 pip install debugpy）：默认套件不跑。

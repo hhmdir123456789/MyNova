@@ -270,6 +270,7 @@ pub struct GuiApp {
     pub notebook_lines: Option<Vec<String>>,
     pub notebook_cells: usize,
     pub notebook_outputs: Vec<String>,
+    pub notebook_output_collapsed: bool,
     /// 最近一次 Notebook 源文本（用于另存为 .py / 导出 .ipynb）。
     pub notebook_source: Option<String>,
     /// 最近一次打开的 Notebook 源文件路径（用于输出 sidecar）。
@@ -463,6 +464,7 @@ impl GuiApp {
             notebook_lines: None,
             notebook_cells: 0,
             notebook_outputs: Vec::new(),
+            notebook_output_collapsed: false,
             notebook_source: None,
             notebook_doc: None,
             notebook_cell_list: None,
@@ -2291,6 +2293,58 @@ impl GuiApp {
             return true;
         }
 
+        // Problems 面板：点击诊断行跳到对应文件/行（双击语义先做成单击）
+        if self.problems_panel && self.panel.visible {
+            let panel_top = self.content_bottom() - PANEL_HEIGHT + PANEL_TITLE_HEIGHT;
+            if y >= panel_top && x >= ACTIVITY_BAR_WIDTH {
+                let index = ((y - panel_top) / PANEL_LINE_HEIGHT).floor();
+                if index >= 0.0 {
+                    let diags = self
+                        .lsp
+                        .client
+                        .as_ref()
+                        .map(|client| client.all_diagnostics())
+                        .unwrap_or_default();
+                    if let Some((path, diag)) = diags.get(index as usize).cloned() {
+                        if self.editor.file_path.as_deref() != Some(path.as_path()) {
+                            let _ = self.open_path(path);
+                        }
+                        let start = self.editor.rope.line_start_of(diag.line);
+                        let col = diag.col.min(self.editor.rope.line_end_of(diag.line) - start);
+                        self.editor.move_cursor_to(start + col);
+                        self.editor.scroll_to_cursor();
+                        self.show_status(&format!(
+                            "跳到 {}:{}:{}",
+                            self.editor.file_name,
+                            diag.line + 1,
+                            diag.col + 1
+                        ));
+                        self.window.request_redraw();
+                        return true;
+                    }
+                }
+            }
+        }
+
+        // 状态栏：点一下给出编码/换行/主题入口
+        let status_top = self.renderer.size().height as f32 - STATUS_BAR_HEIGHT;
+        if y >= status_top {
+            let lf = matches!(self.editor.line_ending, mynova_core::LineEnding::Lf);
+            self.context_items = vec![
+                "编码（打开命令面板）".to_string(),
+                format!("换行：{}（切换）", if lf { "LF" } else { "CRLF" }),
+                "切换主题".to_string(),
+            ];
+            self.context_kind = 4;
+            self.context_menu = Some(ContextMenuState {
+                x: x.min(self.renderer.size().width as f32 - 160.0),
+                y,
+                selected: 0,
+            });
+            self.window.request_redraw();
+            return true;
+        }
+
         // 终端面板：鼠标上报优先，否则拖选文本
         if let Some(cell) = self.terminal_cell_at(x, y) {
             self.terminal.focused = true;
@@ -2631,6 +2685,8 @@ impl GuiApp {
                     self.run_sidebar_action(index);
                 } else if self.context_kind == 3 {
                     self.run_tab_action(index);
+                } else if self.context_kind == 4 {
+                    self.run_status_action(index);
                 } else {
                     self.run_context_action(index);
                 }
@@ -2639,6 +2695,30 @@ impl GuiApp {
         }
         self.context_menu = None;
         false
+    }
+
+    fn run_status_action(&mut self, index: usize) {
+        match index {
+            0 => {
+                self.palette = Some(PaletteState {
+                    query: "编码".to_string(),
+                    selected: 0,
+                });
+            }
+            1 => {
+                self.editor.line_ending = match self.editor.line_ending {
+                    mynova_core::LineEnding::Lf => mynova_core::LineEnding::Crlf,
+                    mynova_core::LineEnding::Crlf => mynova_core::LineEnding::Lf,
+                };
+                self.is_modified = true;
+                self.update_title();
+                self.show_status("已切换换行符（保存时生效）");
+            }
+            2 => self.toggle_theme(),
+            _ => {}
+        }
+        self.context_menu = None;
+        self.window.request_redraw();
     }
 
     fn run_tab_action(&mut self, index: usize) {
@@ -3658,9 +3738,20 @@ impl GuiApp {
             lines.push(format!("{marker} {} [{kind}] {first}", index + 1));
         }
         if !self.notebook_outputs.is_empty() {
-            lines.push("输出：".to_string());
-            for output in &self.notebook_outputs {
+            lines.push("输出（Z 折叠/展开）：".to_string());
+            let limit = if self.notebook_output_collapsed {
+                1.min(self.notebook_outputs.len())
+            } else {
+                self.notebook_outputs.len()
+            };
+            for output in self.notebook_outputs.iter().take(limit) {
                 lines.push(format!("  {output}"));
+            }
+            if self.notebook_output_collapsed && self.notebook_outputs.len() > limit {
+                lines.push(format!(
+                    "  … 已折叠 {} 行（按 Z 展开）",
+                    self.notebook_outputs.len() - limit
+                ));
             }
         }
         self.notebook_lines = Some(lines);
@@ -5413,6 +5504,12 @@ impl GuiApp {
                     if self.notebook_selected + 1 < count {
                         self.notebook_selected += 1;
                     }
+                    self.refresh_notebook_panel();
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Character(ch) if ch.eq_ignore_ascii_case("z") => {
+                    self.notebook_output_collapsed = !self.notebook_output_collapsed;
                     self.refresh_notebook_panel();
                     self.window.request_redraw();
                     return true;

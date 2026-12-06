@@ -1548,3 +1548,12 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - E2E 新增 `breadcrumb`（fold.py → 断言 STATE.breadcrumbs 含 `def first`），截图 `docs/e2e/breadcrumb.png`。
 - 回归：`startup`、`folding`、`tabmenu`、`problems` 均通过；E2E **62（默认 58 + opt-in 4）**。
 - 注意：面包屑条改变了编辑区 y 偏移，后续新增的硬编码点击用例要用 STATE 几何。
+### 3.85 B2 收尾：Notebook 折叠 / 状态栏入口 / Problems 点击（2026-12-07）
+
+- Notebook 输出折叠：选中 Notebook 面板时按 `Z` 切换 `notebook_output_collapsed`；
+  折叠只显示首行 + `… 已折叠 N 行（按 Z 展开）`，长输出不再刷屏。
+- 状态栏点击（底栏任意位置）打开三项菜单：**编码（跳到命令面板 "编码" 过滤）/ 切换 LF/CRLF / 切换主题**；
+  `LineEnding` 切换后标记 modified，保存时按新换行写盘。
+- Problems 面板点击诊断行：打开对应文件（必要时切标签），把光标移到 `line/col` 并滚动到可见。
+- E2E 新增 `notebookfold`（按 Z 后 panel.lines 含“已折叠”）与 `statusmenu`（点状态栏出菜单），均通过；
+  E2E **64（默认 60 + opt-in 4）**。B2 六项完成。
