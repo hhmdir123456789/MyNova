@@ -160,6 +160,12 @@ pub struct PanelView {
     pub title_fg: [u8; 3],
 }
 
+pub struct HoverView {
+    pub x: f32,
+    pub y: f32,
+    pub lines: Vec<String>,
+}
+
 /// 补全候选浮层。
 pub struct CompletionView {
     pub items: Vec<String>,
@@ -329,6 +335,7 @@ pub struct Frame {
     /// 面板内嵌图片（优先于文本行显示）。
     pub panel_image: Option<PanelImage>,
     pub completion: Option<CompletionView>,
+    pub hover: Option<HoverView>,
     /// 横向滚动的像素偏移（0 = 行首）
     pub scroll_x: f32,
     pub context_menu: Option<ContextMenuView>,
@@ -2243,6 +2250,43 @@ impl Renderer {
                 button_x += bw + 16.0;
             }
             let _ = button_x;
+        }
+
+        if let Some(hover) = &frame.hover {
+            let width_cap = 460.0;
+            let line_h = 17.0;
+            let box_h = hover.lines.len().max(1) as f32 * line_h + 10.0;
+            let bx = hover.x.min(width - width_cap - 4.0).max(4.0);
+            let by = (hover.y + 14.0)
+                .min((content_bottom - box_h).max(TOP_H + 2.0))
+                .max(TOP_H + 2.0);
+            self.push_rect(
+                bx,
+                by,
+                width_cap,
+                box_h,
+                self.color(frame.top_bar_bg, 0.97),
+                &mut vertices,
+            );
+            self.push_rect(
+                bx,
+                by,
+                width_cap,
+                1.0,
+                self.color(frame.selection_bg, 1.0),
+                &mut vertices,
+            );
+            for (index, line) in hover.lines.iter().take(12).enumerate() {
+                let text = self.fit_text(line, SMALL_PX, width_cap - 16.0);
+                self.push_text(
+                    &text,
+                    bx + 8.0,
+                    by + 6.0 + index as f32 * line_h + self.ascent(SMALL_PX),
+                    SMALL_PX,
+                    self.color(frame.fg, 1.0),
+                    &mut vertices,
+                );
+            }
         }
 
         vertices

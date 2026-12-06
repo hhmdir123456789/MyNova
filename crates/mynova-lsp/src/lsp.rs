@@ -224,6 +224,53 @@ impl LspClient {
         locations
     }
 
+    /// `textDocument/hover`：返回纯文本（Markdown/MarkedString 压平成多行）。
+    pub fn hover(&self, path: &Path, line: usize, col_chars: usize) -> Option<String> {
+        let character = {
+            let docs = self.documents.lock().unwrap();
+            let text = docs
+                .get(path)
+                .and_then(|lines| lines.get(line))
+                .cloned()
+                .unwrap_or_default();
+            chars_to_utf16(&text, col_chars)
+        };
+        let params = json!({
+            "textDocument": { "uri": path_to_uri(path) },
+            "position": { "line": line, "character": character }
+        });
+        let response = self.request("textDocument/hover", params, Duration::from_secs(3))?;
+        let result = response.get("result")?;
+        if result.is_null() {
+            return None;
+        }
+        let contents = result.get("contents").unwrap_or(result);
+        fn flatten(value: &Value) -> String {
+            match value {
+                Value::String(text) => text.clone(),
+                Value::Array(items) => items.iter().map(flatten).collect::<Vec<_>>().join("\n"),
+                Value::Object(map) => map
+                    .get("value")
+                    .and_then(|value| value.as_str())
+                    .map(|text| text.to_string())
+                    .unwrap_or_default(),
+                _ => String::new(),
+            }
+        }
+        let text = flatten(contents);
+        let text = text
+            .lines()
+            .map(|line| line.trim_end())
+            .filter(|line| !line.is_empty() && !line.starts_with("```"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if text.is_empty() {
+            None
+        } else {
+            Some(text)
+        }
+    }
+
     pub fn completion(&self, path: &Path, line: usize, col_chars: usize) -> Vec<CompletionItem> {
         let character = {
             let docs = self.documents.lock().unwrap();

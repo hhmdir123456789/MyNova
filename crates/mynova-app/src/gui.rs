@@ -304,6 +304,9 @@ pub struct GuiApp {
     pub remote_connected: bool,
     pub remote_stdout: String,
     pub completion: Option<CompletionState>,
+    pub hover: Option<(Vec<String>, f32, f32)>,
+    hover_track: Option<(usize, std::time::Instant)>,
+    hover_tried: Option<usize>,
     pub completion_rx: Option<Receiver<Vec<lsp::CompletionItem>>>,
     /// 自动补全的防抖截止时间（输入 2+ 个标识符字符后 250ms 触发）。
     pub completion_deadline: Option<std::time::Instant>,
@@ -484,6 +487,9 @@ impl GuiApp {
             remote_connected: false,
             remote_stdout: String::new(),
             completion: None,
+            hover: None,
+            hover_track: None,
+            hover_tried: None,
             completion_rx: None,
             completion_deadline: None,
             snippet_nav: Vec::new(),
@@ -2033,6 +2039,72 @@ impl GuiApp {
             .min(self.tabs.len().saturating_sub(cap));
     }
 
+    fn show_hover_at_cursor(&mut self) {
+        let Some(path) = self.editor.file_path.clone() else {
+            self.show_status("先保存文件再查看悬停信息");
+            return;
+        };
+        let Some(client) = self.lsp.client.clone() else {
+            self.show_status("LSP 不可用：安装 pyright 或设置 MYNOVA_LSP");
+            return;
+        };
+        let line = self.editor.cursor.line;
+        let col = self.editor.cursor.col;
+        match client.hover(&path, line, col) {
+            Some(text) => {
+                let lines: Vec<String> = text.lines().take(12).map(|l| l.to_string()).collect();
+                self.hover = Some((lines, 420.0, 120.0));
+                self.show_status("悬停信息（Ctrl+Shift+H）");
+            }
+            None => self.show_status("没有可用的悬停信息"),
+        }
+        self.window.request_redraw();
+    }
+
+    fn update_hover(&mut self, x: f32, y: f32) {
+        if self.mouse_dragging || self.tab_drag.is_some() {
+            self.hover = None;
+            return;
+        }
+        let Some(pos) = self.editor_hit(x, y) else {
+            self.hover = None;
+            self.hover_track = None;
+            return;
+        };
+        let now = std::time::Instant::now();
+        match self.hover_track {
+            Some((tracked, at)) if tracked == pos => {
+                if self.hover.is_none()
+                    && self.hover_tried != Some(pos)
+                    && now.duration_since(at) > std::time::Duration::from_millis(500)
+                {
+                    self.hover_tried = Some(pos);
+                    if let (Some(path), Some(client)) =
+                        (self.editor.file_path.clone(), self.lsp.client.clone())
+                    {
+                        let line = self.editor.rope.line_at_pos(pos);
+                        let col = self.editor.rope.col_at_pos(pos);
+                        if let Some(text) = client.hover(&path, line, col) {
+                            let lines: Vec<String> = text
+                                .lines()
+                                .take(12)
+                                .map(|line| line.to_string())
+                                .collect();
+                            if !lines.is_empty() {
+                                self.hover = Some((lines, x, y));
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {
+                self.hover = None;
+                self.hover_tried = None;
+                self.hover_track = Some((pos, now));
+            }
+        }
+    }
+
     fn breadcrumb_chain(&self) -> Vec<(usize, String)> {
         if !self.is_python() {
             return Vec::new();
@@ -2882,6 +2954,7 @@ impl GuiApp {
             self.update_menu_hover(x, y);
             return;
         }
+        self.update_hover(x, y);
         if let Some((view_row, col)) = self.terminal_view_cell(x, y) {
             let mode = self
                 .terminal
@@ -6704,6 +6777,10 @@ impl GuiApp {
                         }
                         return true;
                     }
+                    "h" if shift => {
+                        self.show_hover_at_cursor();
+                        return true;
+                    }
                     "h" => {
                         self.toggle_replace();
                         return true;
@@ -7794,6 +7871,11 @@ impl GuiApp {
             } else {
                 self.tab_titles()
             },
+            hover: self.hover.as_ref().map(|(lines, x, y)| mynova_gpu::HoverView {
+                x: *x,
+                y: *y,
+                lines: lines.clone(),
+            }),
             breadcrumbs: self.breadcrumb_items(),
             active_tab: if self.active >= self.tab_scroll
                 && self.active < self.tab_scroll + self.tab_capacity()

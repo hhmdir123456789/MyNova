@@ -2575,6 +2575,21 @@ $cases = @(
         Expect = '状态栏点击：编码/换行/主题菜单'
     },
     @{
+        Name = 'hover'
+        Fast = $true
+        Fixture = 'debug_demo.py'
+        MinNonWhite = 0.2
+        Steps = @(
+            @{ Keys = 'ESC,CTRL+F,ALT+C,compute,ENTER,ESC,CTRL+SHIFT+H'; PostMs = 3500; Png = 'hover.png' }
+        )
+        Check = {
+            param($ctx)
+            $status = @($ctx.States)[-1].status
+            if ($status -notmatch '悬停') { throw "没有触发 LSP hover（status=$status）" }
+        }
+        Expect = 'LSP Hover：Ctrl+Shift+H 显示 compute 的悬停信息'
+    },
+    @{
         # 真实 debugpy 联调（opt-in，需 pip install debugpy）：默认套件不跑。
         #   powershell -File tools\e2e\cases.ps1 -Only debug-real
         Name        = 'debug-real'

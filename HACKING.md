@@ -1557,3 +1557,11 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - Problems 面板点击诊断行：打开对应文件（必要时切标签），把光标移到 `line/col` 并滚动到可见。
 - E2E 新增 `notebookfold`（按 Z 后 panel.lines 含“已折叠”）与 `statusmenu`（点状态栏出菜单），均通过；
   E2E **64（默认 60 + opt-in 4）**。B2 六项完成。
+### 3.86 B3-1：LSP Hover（2026-12-07）
+
+- `LspClient::hover(path,line,col)`：发 `textDocument/hover`，把 MarkupContent / MarkedString 数组压平成纯文本，
+  去掉代码围栏；超时 3s。
+- GUI：鼠标在正文停留 500ms 自动请求（`update_hover`，每位置只试一次）；`Ctrl+Shift+H` 立即对光标请求。
+- 渲染：新增 `HoverView`（Frame.hover），浮窗最多 12 行、宽 460，显示在鼠标下方/快捷键固定位置。
+- E2E：`hover`（Ctrl+F 定位 compute → Ctrl+Shift+H → 断言状态栏“悬停信息”），截图 `docs/e2e/hover.png`。
+- E2E **65（默认 61 + opt-in 4）**。下一步 B3-2 Signature Help。
