@@ -1478,3 +1478,24 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   安装后的 `mynova-app.exe` 启动正常。
 - 坑：本机 Inno 6.7.3 不自带 `ChineseSimplified.isl`，安装向导暂用英文（任务描述仍中文）；
   换中文需补该语言文件。
+### 3.79 发布/社区/合规补齐（2026-12-07）
+
+针对“发给别人就报毒、没有 Release、协议不清”等发布盲点：
+
+- **未签名说明**：README 顶部加 SmartScreen 警示（更多信息 → 仍要运行 / 自行编译），
+  安装包与 Release 说明沿用同一口径；不伪装成已签名。
+- **自动化 Release**：`.github/workflows/release.yml`，推送 `v*` tag 时：
+  Windows 构建 release + Inno 安装包 + 便携 zip；macOS 构建 zip（`continue-on-error`，暂未验证）。
+  资产自动挂到 GitHub Release。
+- **许可证**：新增 `LICENSE`（MIT）与 `THIRD_PARTY_NOTICES.md`（winit/wgpu/wasmtime/
+  portable-pty/encoding_rs 等）；安装包内也带这两份文件。
+- **英文入口**：`README_EN.md`（概览/安装/构建/许可），README 顶部互链。
+- **预期管理**：README 明确“原型、非生产 IDE”；新增
+  `.github/ISSUE_TEMPLATE/bug_report.md` / `feature_request.md` / `config.yml`，
+  bug 必须附日志与系统信息。
+- **MCP 上手**：`examples/mcp-config/claude_desktop_config.json` + README 的 Claude Desktop 配置段。
+- **已有兜底**：字体候选含 Windows/macOS/Linux 常见路径；LSP 缺失只在状态栏提示、不崩溃；
+  自动备份/崩溃恢复已实现（`backup.rs` + 启动恢复模态）。
+- 安装包重新打包，含 LICENSE/README_EN/THIRD_PARTY_NOTICES；静默安装 → 卸载复测通过。
+  （首次测试 exit 2 是上一轮安装残留/占用，重跑 exit 0，目录与快捷方式均清理。）
+- 未做：代码签名证书、真正的多语言 UI、pyright 一键安装按钮；这些需要外部证书/较大改造。

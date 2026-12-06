@@ -29,17 +29,39 @@ $kernelDir = Join-Path $stage 'tools'
 New-Item -ItemType Directory -Force -Path $kernelDir | Out-Null
 Copy-Item (Join-Path $root 'tools\notebook_kernel.py') (Join-Path $kernelDir 'notebook_kernel.py')
 Copy-Item (Join-Path $root 'README.md') $stage
+Copy-Item (Join-Path $root 'README_EN.md') $stage
+Copy-Item (Join-Path $root 'LICENSE') $stage
+Copy-Item (Join-Path $root 'THIRD_PARTY_NOTICES.md') $stage
 Copy-Item (Join-Path $root 'HACKING.md') $stage
 
 # 3) 便携 zip
 $zip = Join-Path $root "dist\MyNova-$version-portable.zip"
-if (Test-Path $zip) { Remove-Item $zip -Force }
-Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal
-Write-Host ("portable: {0} ({1:N1} MB)" -f $zip, ((Get-Item $zip).Length / 1MB))
+if (Test-Path $zip) { Remove-Item $zip -Force -ErrorAction SilentlyContinue }
+$zipOk = $false
+for ($i = 0; $i -lt 5; $i++) {
+    try {
+        Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal -ErrorAction Stop
+        $zipOk = $true
+        break
+    } catch {
+        Write-Warning ("zip 第 {0} 次失败（可能有杀软占用）：{1}" -f ($i + 1), $_.Exception.Message)
+        Start-Sleep -Seconds 2
+    }
+}
+if ($zipOk) {
+    Write-Host ("portable: {0} ({1:N1} MB)" -f $zip, ((Get-Item $zip).Length / 1MB))
+} else {
+    Write-Warning "便携 zip 未生成；继续编译安装包"
+}
 
 # 4) Inno Setup 编译
-$iscc = Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'
-if (-not (Test-Path $iscc)) { throw "找不到 ISCC.exe：$iscc（安装 Inno Setup 6 后重试）" }
+$candidates = @(
+    (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),
+    'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+    'C:\Program Files\Inno Setup 6\ISCC.exe'
+)
+$iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $iscc) { throw '找不到 ISCC.exe（安装 Inno Setup 6 后重试）' }
 $iss = Join-Path $root 'packaging\mynova.iss'
 Write-Host '== ISCC =='
 & $iscc $iss

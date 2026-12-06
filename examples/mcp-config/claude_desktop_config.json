@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "mynova": {
+      "command": "C:\\Users\\YOU\\AppData\\Local\\Programs\\MyNova\\mynova-mcp.exe",
+      "args": []
+    }
+  }
+}

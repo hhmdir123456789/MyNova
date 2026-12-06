@@ -1,5 +1,12 @@
 # MyNova
 
+> ⚠️ **未签名构建 / Unsigned build**：个人开发者没有代码签名证书，Windows SmartScreen 可能提示
+> “未知发布者 / Unknown publisher”。请点 **更多信息 → 仍要运行**（More info → Run anyway），
+> 或从源码 `cargo build --release` 自行构建；源码完全可审计，不包含恶意代码。
+> **本项目是原型，不是生产 IDE，请勿用于关键生产环境。**
+>
+> [English summary](README_EN.md) · [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+
 一个用 **Rust + wgpu 22** 写的原生 Python 编辑器原型。
 能打开文件夹、多标签编辑、Python 语法高亮、查找与项目搜索、撤销重做，并保存到磁盘。
 
@@ -379,3 +386,24 @@ target\debug\mynova-mcp.exe
 - 新增 重新加载文件（别名 
 eload file）：按磁盘重读，保留编码/换行，可撤销。
 - 测试基线：259 passed，0 warnings（2026-12-05）。
+
+## 许可证
+
+MyNova 以 **MIT** 许可发布，见 [LICENSE](LICENSE)。安装包依赖的第三方组件与许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)；安装包不包含 Python 解释器、pyright/pylsp 或 Alpine 镜像。
+## 在 Claude Desktop 里用 MCP 调 MyNova
+
+把 `examples\mcp-config\claude_desktop_config.json` 复制到 Claude Desktop 的配置目录，
+把 `command` 改成你的 `mynova-mcp.exe` 实际路径，重启 Claude 即可看到 `mynova` 工具：
+
+```json
+{
+  "mcpServers": {
+    "mynova": {
+      "command": "C:\\Users\\YOU\\AppData\\Local\\Programs\\MyNova\\mynova-mcp.exe"
+    }
+  }
+}
+```
+
+常用工具：`scheme_list`、`task_run`、`notebook_cells`、`notebook_run_cell`、
+`notebook_gui_run_cell`（需要 MyNova 已启动本地内核服务）。

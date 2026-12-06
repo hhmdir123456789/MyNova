@@ -1,0 +1,61 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  windows-installer:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Release build
+        run: cargo build --release -p mynova-app -p mynova-mcp
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Build installer + portable zip
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build_installer.ps1 -SkipBuild
+      - name: Upload to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/MyNova-Setup-*.exe
+            dist/MyNova-*-portable.zip
+            LICENSE
+            THIRD_PARTY_NOTICES.md
+          body: |
+            MyNova 原型版本（**未签名构建**）。
+
+            Windows SmartScreen 可能提示“未知发布者”：请点 **更多信息 → 仍要运行**，
+            或从源码构建（`cargo build --release`）。源码可审计，无恶意代码。
+
+            - `MyNova-Setup-*.exe`：per-user 安装包（含卸载）
+            - `MyNova-*-portable.zip`：解压即用
+            - 本项目是 Python 编辑器原型，不是生产 IDE。
+
+  macos-portable:
+    runs-on: macos-latest
+    continue-on-error: true
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Release build
+        run: cargo build --release -p mynova-app
+      - name: Package zip
+        run: |
+          mkdir -p dist
+          cp target/release/mynova-app dist/
+          cp README.md README_EN.md LICENSE THIRD_PARTY_NOTICES.md dist/
+          cd dist && zip -r MyNova-macOS.zip mynova-app README.md README_EN.md LICENSE THIRD_PARTY_NOTICES.md
+      - name: Upload to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/MyNova-macOS.zip
