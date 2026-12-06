@@ -2612,6 +2612,14 @@ Write-Host "截图目录: $OutDir"
 
 $failed = @($results | Where-Object { -not $_.Ok })
 if ($failed.Count -gt 0) {
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        # 让失败用例出现在 GitHub Actions annotations 里（artifact 下载不稳定时也能排障）。
+        foreach ($r in $failed) {
+            $reason = if ($r.Detail) { $r.Detail } elseif ($r.Error) { $r.Error } else { 'failed' }
+            $reason = (($reason -replace "`r?`n", ' ') -replace '::', ':')
+            Write-Output ("::error title=E2E {0}::{1}" -f $r.Name, $reason)
+        }
+    }
     Write-Host ("结果: {0}/{1} 条用例失败" -f $failed.Count, $results.Count) -ForegroundColor Red
     exit 1
 }
