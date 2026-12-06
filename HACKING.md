@@ -1596,3 +1596,15 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - 已知限制：pyright 在本地 fixture（未使用 import / json auto-import）返回 0 个 code action，
   因此“实际应用动作”暂未有 E2E 证据；框架/审批边界已就位，标为**部分完成**。
 - E2E **67（默认 63 + opt-in 4）**。
+### 3.90 B3-4：多终端实例（标签切换，**未做分屏**）（2026-12-07）
+
+- `GuiApp.terminal_sessions: Vec<TerminalState>` + `terminal_active`；
+  当前终端仍在 `self.terminal`，切换时与 sessions 槽位交换，所有既有绘制/输入代码零改动。
+- 快捷键（在 PTY 输入前全局处理，终端聚焦也有效）：
+  - `Ctrl+Shift+T` 新建终端（保留旧 PTY 输出）
+  - `Ctrl+Shift+1..9` 切换（兼容 Shift+数字产生的 `! @ # …`）
+- 标题显示 `终端 [i/N]`，状态栏同步；STATE 增加 `terminal {active,total,rows}` 供 E2E。
+- E2E `terminaltabs`：终端 1 跑 `echo t1` → 新建终端 2 跑 `echo t2` → 切回 1，
+  断言 total=2 且 rows 含 t1，通过；截图 `docs/e2e/terminaltabs.png`。
+- **明确未做**：左右/上下分屏（renderer 单 TerminalView）；当前是“多实例 + 标签切换”。
+- E2E **68（默认 64 + opt-in 4）**。

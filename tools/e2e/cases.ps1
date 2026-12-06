@@ -1593,6 +1593,24 @@ $cases = @(
         Expect = '底部终端面板（PTY cmd.exe）+ 命令回显 / 输出 E2E'
     },
     @{
+        Name        = 'terminaltabs'
+        Fixture     = 'debug_demo.py'
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,F6,echo,SPACE,t1,ENTER'; PostMs = 1800 },
+            @{ Keys = 'CTRL+SHIFT+T,echo,SPACE,t2,ENTER'; PostMs = 1800 },
+            @{ Keys = 'CTRL+SHIFT+1'; PostMs = 1200; Png = 'terminaltabs.png' }
+        )
+        Check = {
+            param($ctx)
+            $term = @($ctx.States)[-1].terminal
+            if ([int]$term.total -ne 2) { throw "终端数量不是 2（$($term.total)）" }
+            $text = ($term.rows -join ' ')
+            if ($text -notmatch 't1') { throw "切回第一个终端后没有看到 t1 输出（$text）" }
+        }
+        Expect = '多终端：Ctrl+Shift+T 新建，Ctrl+Shift+1 切回；两个 PTY 输出互不覆盖'
+    },
+    @{
         # 命令面板别名 「toggle right panel」 -> 「切换右侧面板」。
         # 注意 e2e 的词形 token 会被当成具名键（right = 方向键 Right），
         # 所以 right 必须拆成 r,i,g,h,t 逐字符输入。

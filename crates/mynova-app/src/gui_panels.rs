@@ -711,8 +711,11 @@ impl GuiApp {
                 };
                 Some(TerminalView {
                     title: format!(
-                        "终端（PTY {}）{}  F6 退出焦点  Ctrl+` 关闭",
-                        shell, hint
+                        "终端 [{}/{}]（PTY {}）{}  F6 退出焦点  Ctrl+` 关闭",
+                        self.terminal_active + 1,
+                        self.terminal_sessions.len() + 1,
+                        shell,
+                        hint
                     ),
                     rows,
                     caret,

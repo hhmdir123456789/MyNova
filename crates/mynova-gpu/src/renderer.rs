@@ -282,6 +282,7 @@ pub struct HScrollbar {    pub track_x: f32,
 }
 
 /// ANSI 终端视图：按行着色的文本 + 光标。
+#[derive(Clone)]
 pub struct TerminalView {
     pub title: String,
     pub rows: std::sync::Arc<[Vec<(String, [u8; 3], Option<[u8; 3]>)>]>,

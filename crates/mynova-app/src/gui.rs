@@ -316,6 +316,8 @@ pub struct GuiApp {
     pub snippet_nav: Vec<(usize, usize)>,
     pub snippet_index: usize,
     pub terminal: TerminalState,
+    pub terminal_sessions: Vec<TerminalState>,
+    pub terminal_active: usize,
     pub mouse_anchor: Option<usize>,
     pub mouse_dragging: bool,
     pub drag_anchor_col: usize,
@@ -499,6 +501,8 @@ impl GuiApp {
             snippet_nav: Vec::new(),
             snippet_index: 0,
             terminal: TerminalState::new(),
+            terminal_sessions: Vec::new(),
+            terminal_active: 0,
             mouse_anchor: None,
             mouse_dragging: false,
             drag_anchor_col: 0,
@@ -5395,6 +5399,25 @@ impl GuiApp {
         if key_event.state != ElementState::Pressed {
             return false;
         }
+        // 终端多实例快捷键要在 PTY 输入之前处理（聚焦终端时也会被吞掉）。
+        if self.modifiers.control_key() && self.modifiers.shift_key() {
+            if let Key::Character(ch) = &key_event.logical_key {
+                if ch.eq_ignore_ascii_case("t") {
+                    self.terminal_new();
+                    return true;
+                }
+                if let Ok(index) = ch.parse::<usize>() {
+                    if (1..=9).contains(&index) {
+                        self.terminal_switch(index - 1);
+                        return true;
+                    }
+                }
+                if let Some(index) = shifted_digit(ch) {
+                    self.terminal_switch(index - 1);
+                    return true;
+                }
+            }
+        }
         if self.quick_fixes.is_some() {
             match &key_event.logical_key {
                 Key::Named(NamedKey::ArrowUp) => {
@@ -6923,6 +6946,16 @@ impl GuiApp {
                         }
                         return true;
                     }
+                    "t" if shift => {
+                        self.terminal_new();
+                        return true;
+                    }
+                    ch if shift && ch.chars().all(|c| c.is_ascii_digit()) => {
+                        if let Ok(index) = ch.parse::<usize>() {
+                            self.terminal_switch(index.saturating_sub(1));
+                        }
+                        return true;
+                    }
                     "t" => {
                         self.toggle_theme();
                         return true;
@@ -8059,7 +8092,7 @@ impl GuiApp {
                     thumb_w,
                 },
             ),
-            terminal: terminal_view,
+            terminal: terminal_view.clone(),
             modal: modal_view,
             status,
             total_lines: total,
@@ -8317,6 +8350,16 @@ impl GuiApp {
                         .unwrap_or_default(),
                 },
                 "breadcrumbs": frame.breadcrumbs.clone(),
+                "terminal": {
+                    "active": self.terminal_active + 1,
+                    "total": self.terminal_sessions.len() + 1,
+                    "rows": terminal_view.as_ref().map(|view| {
+                        view.rows
+                            .iter()
+                            .map(|row| row.iter().map(|(text, _, _)| text.clone()).collect::<String>())
+                            .collect::<Vec<String>>()
+                    }).unwrap_or_default(),
+                },
                 "panel": {
                     "visible": frame.panel.is_some(),
                     "title": frame.panel.as_ref().map(|panel| panel.title.clone()),
@@ -9157,6 +9200,20 @@ fn debug_adapter_candidates() -> Vec<(String, Vec<String>)> {
 
 /// 侧栏拖宽范围。
 /// 文件树里的短图标（ASCII 安全，内置像素字体也能显示）。
+fn shifted_digit(ch: &str) -> Option<usize> {
+    Some(match ch {
+        "!" | "1" => 1,
+        "@" | "2" => 2,
+        "#" | "3" => 3,
+        "$" | "4" => 4,
+        "%" | "5" => 5,
+        "^" | "6" => 6,
+        "&" | "7" => 7,
+        "*" | "8" => 8,
+        "(" | "9" => 9,
+        _ => return None,
+    })
+}
 fn file_icon(path: &std::path::Path) -> &'static str {
     match path
         .extension()

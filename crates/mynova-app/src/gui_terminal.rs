@@ -114,6 +114,56 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    pub fn terminal_new(&mut self) {
+        let old = std::mem::replace(&mut self.terminal, TerminalState::new());
+        if old.pty.is_some() {
+            self.terminal_sessions.push(old);
+            self.terminal_active = self.terminal_sessions.len();
+        } else {
+            self.terminal_sessions.clear();
+            self.terminal_active = 0;
+        }
+        self.terminal.active = true;
+        self.terminal.focused = true;
+        self.panel.visible = true;
+        self.lsp.show_diagnostics = false;
+        match crate::pty::PtyTerminal::spawn() {
+            Ok(pty) => {
+                self.show_status(&format!(
+                    "PTY {}（终端 {}/{}）",
+                    pty.shell,
+                    self.terminal_active + 1,
+                    self.terminal_sessions.len() + 1
+                ));
+                self.terminal.pty = Some(pty);
+                self.resize_terminal();
+            }
+            Err(err) => self.show_status(&format!("PTY 不可用：{err}")),
+        }
+        self.window.request_redraw();
+    }
+
+    pub fn terminal_switch(&mut self, index: usize) {
+        let total = self.terminal_sessions.len() + 1;
+        if index >= total || index == self.terminal_active {
+            return;
+        }
+        let old = std::mem::replace(&mut self.terminal, TerminalState::new());
+        let slot = if index < self.terminal_active {
+            index
+        } else {
+            index - 1
+        };
+        let next = std::mem::replace(&mut self.terminal_sessions[slot], old);
+        self.terminal = next;
+        self.terminal_active = index;
+        self.terminal.active = true;
+        self.terminal.focused = true;
+        self.panel.visible = true;
+        self.show_status(&format!("终端 {}/{}", index + 1, total));
+        self.window.request_redraw();
+    }
+
     pub fn terminal_running(&self) -> bool {
         if self.terminal.active && self.terminal.pty.is_some() {
             return true;
