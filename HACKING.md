@@ -1463,3 +1463,6 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   `continue-on-error: true`，仍跑 Fast + 上传 artifact，但失败不阻断 CI。
 - 全量 `-Full` 保留 `workflow_dispatch` 的 `full: true`；日常/发布前在干净桌面跑本地全量。
 - 这样 CI 绿色代表“构建 + 测试通过”，GUI E2E 信号以 artifact 与本地为准，不假装稳定。
+- **首次绿色 run**：<https://github.com/hhmdir123456789/MyNova/actions/runs/47679774760>
+  （commit `82f3c56`）：test 矩阵通过，workflow 结论 success；e2e-windows 仍展示失败但被
+  `continue-on-error` 放行，artifact 照常上传。

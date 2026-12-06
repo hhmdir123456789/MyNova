@@ -98,3 +98,5 @@ pwsh -File tools/ci_first_run.ps1 -Push -Watch
 - E2E job 仍跑 Fast（10 条，跳过 menu/settings/terminal）并上传 artifact，只作参考；
   **全量 GUI E2E 以本地 `cases.ps1 -Full`（干净桌面）为准**。
 - 全量手动触发：Actions → Run workflow → `full: true`。
+**首次绿色 run**：<https://github.com/hhmdir123456789/MyNova/actions/runs/47679774760>
+（`test ubuntu/windows` 通过；`e2e-windows` 仍 advisory 失败/通过都不阻断）。
