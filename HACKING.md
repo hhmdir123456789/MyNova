@@ -1576,3 +1576,12 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   全套 **262 passed**。
 - 边界：这是“AI 提权”的安全底座，不是完整 Agent OS；虚拟 FS/审批 Diff/Ghost Text/TTD/多智能体
   仍按后续批次实现，未做之前不放宽任何 shell/文件权限。
+### 3.88 B3-2：LSP Signature Help（2026-12-07）
+
+- `LspClient::signature_help()`：`textDocument/signatureHelp`，解析 activeSignature/activeParameter，
+  参数 label 支持字符串与 UTF-16 range（`slice_utf16`），当前参数用 `[...]` 标出。
+- GUI：`Ctrl+Shift+I` 触发（`Ctrl+Shift+Space` 在 E2E token 里被当成普通空格，故保留但以 I 为主）；
+  复用 HoverView 浮窗，状态栏提示“签名帮助”。
+- E2E：`signature`（跳到第 6 行 10 列 → Ctrl+Shift+I → 断言状态栏“签名”）通过；
+  截图 `docs/e2e/signature.png`（显示 print 的签名与 1/5 参数）。
+- E2E **66（默认 62 + opt-in 4）**。

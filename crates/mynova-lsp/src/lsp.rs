@@ -271,6 +271,91 @@ impl LspClient {
         }
     }
 
+    /// `textDocument/signatureHelp`：返回签名文本 + 当前参数提示（纯文本）。
+    pub fn signature_help(
+        &self,
+        path: &Path,
+        line: usize,
+        col_chars: usize,
+    ) -> Option<Vec<String>> {
+        let character = {
+            let docs = self.documents.lock().unwrap();
+            let text = docs
+                .get(path)
+                .and_then(|lines| lines.get(line))
+                .cloned()
+                .unwrap_or_default();
+            chars_to_utf16(&text, col_chars)
+        };
+        let params = json!({
+            "textDocument": { "uri": path_to_uri(path) },
+            "position": { "line": line, "character": character }
+        });
+        let response =
+            self.request("textDocument/signatureHelp", params, Duration::from_secs(3))?;
+        let result = response.get("result")?;
+        if result.is_null() {
+            return None;
+        }
+        let signatures = result.get("signatures")?.as_array()?;
+        if signatures.is_empty() {
+            return None;
+        }
+        let active_signature = result
+            .get("activeSignature")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(0) as usize;
+        let active_parameter = result
+            .get("activeParameter")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(0) as usize;
+        let signature = signatures.get(active_signature)?;
+        let label = signature
+            .get("label")
+            .and_then(|value| value.as_str())
+            .unwrap_or("");
+        let sig_label = label;
+        let mut lines = vec![sig_label.to_string()];
+        if let Some(parameters) = signature.get("parameters").and_then(|value| value.as_array()) {
+            let labels: Vec<String> = parameters
+                .iter()
+                .enumerate()
+                .map(|(index, parameter)| {
+                    let text = parameter
+                        .get("label")
+                        .map(|label| match label {
+                            Value::String(text) => text.clone(),
+                            Value::Array(range) => {
+                                let start = range.get(0).and_then(|v| v.as_u64()).unwrap_or(0)
+                                    as usize;
+                                let end =
+                                    range.get(1).and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                                slice_utf16(sig_label, start, end)
+                            }
+                            _ => String::new(),
+                        })
+                        .unwrap_or_default();
+                    if index == active_parameter {
+                        format!("[{text}]")
+                    } else {
+                        text
+                    }
+                })
+                .collect();
+            lines.push(format!(
+                "参数 {}/{}: {}",
+                (active_parameter + 1).min(parameters.len()),
+                parameters.len(),
+                labels.join(", ")
+            ));
+        }
+        Some(lines)
+    }
+
+    fn label_str(_: &Value) -> &str {
+        ""
+    }
+
     pub fn completion(&self, path: &Path, line: usize, col_chars: usize) -> Vec<CompletionItem> {
         let character = {
             let docs = self.documents.lock().unwrap();
@@ -805,6 +890,19 @@ pub fn parse_workspace_edit(result: &Value) -> Vec<RenameEdit> {
                 push_edits(uri, edits);
             }
         }
+    }
+    out
+}
+/// 按 UTF-16 偏移切一段字符串（LSP 参数 label 的 range 用 UTF-16）。
+fn slice_utf16(text: &str, start: usize, end: usize) -> String {
+    let mut units = 0usize;
+    let mut out = String::new();
+    for ch in text.chars() {
+        let width = ch.len_utf16();
+        if units >= start && units + width <= end {
+            out.push(ch);
+        }
+        units += width;
     }
     out
 }

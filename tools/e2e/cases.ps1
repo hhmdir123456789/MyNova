@@ -2590,6 +2590,21 @@ $cases = @(
         Expect = 'LSP Hover：Ctrl+Shift+H 显示 compute 的悬停信息'
     },
     @{
+        Name = 'signature'
+        Fast = $true
+        Fixture = 'debug_demo.py'
+        MinNonWhite = 0.2
+        Steps = @(
+            @{ Keys = 'ESC,CTRL+G,6,ENTER,RIGHT,RIGHT,RIGHT,RIGHT,RIGHT,RIGHT,RIGHT,RIGHT,RIGHT,RIGHT,CTRL+SHIFT+I'; PostMs = 3000; Png = 'signature.png' }
+        )
+        Check = {
+            param($ctx)
+            $status = @($ctx.States)[-1].status
+            if ($status -notmatch '签名') { throw "没有触发 Signature Help（status=$status）" }
+        }
+        Expect = 'LSP Signature Help：compute( 的参数签名与当前参数'
+    },
+    @{
         # 真实 debugpy 联调（opt-in，需 pip install debugpy）：默认套件不跑。
         #   powershell -File tools\e2e\cases.ps1 -Only debug-real
         Name        = 'debug-real'

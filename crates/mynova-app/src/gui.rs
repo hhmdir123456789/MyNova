@@ -2039,6 +2039,27 @@ impl GuiApp {
             .min(self.tabs.len().saturating_sub(cap));
     }
 
+    fn show_signature_help(&mut self) {
+        let Some(path) = self.editor.file_path.clone() else {
+            self.show_status("先保存文件再查看签名");
+            return;
+        };
+        let Some(client) = self.lsp.client.clone() else {
+            self.show_status("LSP 不可用：安装 pyright 或设置 MYNOVA_LSP");
+            return;
+        };
+        let line = self.editor.cursor.line;
+        let col = self.editor.cursor.col;
+        match client.signature_help(&path, line, col) {
+            Some(lines) => {
+                self.hover = Some((lines, 420.0, 120.0));
+                self.show_status("签名帮助（Ctrl+Shift+Space）");
+            }
+            None => self.show_status("没有可用的签名信息（把光标放到函数调用括号里）"),
+        }
+        self.window.request_redraw();
+    }
+
     fn show_hover_at_cursor(&mut self) {
         let Some(path) = self.editor.file_path.clone() else {
             self.show_status("先保存文件再查看悬停信息");
@@ -6809,6 +6830,10 @@ impl GuiApp {
                         self.toggle_problems();
                         return true;
                     }
+                    "i" if shift => {
+                        self.show_signature_help();
+                        return true;
+                    }
                     "l" if shift => {
                         self.select_all_occurrences();
                         return true;
@@ -6823,6 +6848,10 @@ impl GuiApp {
                     }
                     "`" => {
                         self.toggle_panel();
+                        return true;
+                    }
+                    " " if shift => {
+                        self.show_signature_help();
                         return true;
                     }
                     " " => {
@@ -6954,6 +6983,16 @@ impl GuiApp {
                     self.editor.indent();
                     self.is_modified = true;
                     self.update_title();
+                    true
+                }
+                NamedKey::Space
+                    if self.modifiers.control_key() && self.modifiers.shift_key() =>
+                {
+                    self.show_signature_help();
+                    true
+                }
+                NamedKey::Space if self.modifiers.control_key() => {
+                    self.trigger_completion();
                     true
                 }
                 NamedKey::Space => {
