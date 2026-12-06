@@ -1694,6 +1694,7 @@ version = "0.6.1"
 dependencies = [
  "anyhow",
  "mynova-notebook",
+ "mynova-wasm",
  "serde_json",
 ]
 

@@ -1565,3 +1565,14 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - 渲染：新增 `HoverView`（Frame.hover），浮窗最多 12 行、宽 460，显示在鼠标下方/快捷键固定位置。
 - E2E：`hover`（Ctrl+F 定位 compute → Ctrl+Shift+H → 断言状态栏“悬停信息”），截图 `docs/e2e/hover.png`。
 - E2E **65（默认 61 + opt-in 4）**。下一步 B3-2 Signature Help。
+### 3.87 Agent OS 起点：MCP 安全沙箱工具（2026-12-07）
+
+- 新增 MCP 工具 `sandbox_run`：AI/客户端只能提交 WAT 文本，MyNova 在 **Wasmtime + 燃料上限 + 无 WASI**
+  的既有沙箱里执行；没有文件/网络/环境变量，只有 `mynova.log`。
+- 返回结构化 JSON：`{ok:true,value,logs}` 或 `{ok:false,error}`；死循环/燃料耗尽不 panic，
+  以 trap 文本返回给调用方（便于 LLM 读懂并改代码）。
+- 每次调用（若带 root）追加 `.mynova/audit.log`；工具数 10→11。
+- 测试：`sandbox_run_returns_value_and_logs`、`sandbox_run_traps_dead_loop_as_structured_error`；
+  全套 **262 passed**。
+- 边界：这是“AI 提权”的安全底座，不是完整 Agent OS；虚拟 FS/审批 Diff/Ghost Text/TTD/多智能体
+  仍按后续批次实现，未做之前不放宽任何 shell/文件权限。

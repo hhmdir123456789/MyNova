@@ -286,6 +286,20 @@ fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "sandbox_run",
+            "description": "Run untrusted WAT (WebAssembly text) inside Wasmtime with a fuel limit and NO WASI: no filesystem, network or env access; only mynova.log is available. Returns {ok,value,logs} or {ok:false,error}; traps (fuel/deadloop) are returned as structured errors.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root": { "type": "string" },
+                    "wat": { "type": "string" },
+                    "function": { "type": "string" },
+                    "args": { "type": "array", "items": { "type": "integer" } }
+                },
+                "required": ["root", "wat"]
+            }
+        },
+        {
             "name": "notebook_cells",
             "description": "List cells of a .py (py:percent) or .ipynb notebook.",
             "inputSchema": {
@@ -387,6 +401,7 @@ fn call_tool(params: &Value) -> Value {
             let id = args["id"].as_str().unwrap_or("");
             scheme_get(Path::new(root), id)
         }
+        "sandbox_run" => sandbox_run(args),
         "task_run" => {
             let command = args["command"].as_str().unwrap_or("");
             let scheme_id = args["scheme_id"].as_str().unwrap_or("");
@@ -476,6 +491,57 @@ fn scheme_list(root: &Path) -> anyhow::Result<String> {
         }
     }
     Ok(serde_json::to_string_pretty(&schemes)?)
+}
+
+fn sandbox_run(args: &Value) -> anyhow::Result<String> {
+    let wat = args["wat"].as_str().unwrap_or("");
+    if wat.trim().is_empty() {
+        anyhow::bail!("wat 不能为空");
+    }
+    let function = args["function"].as_str().unwrap_or("run");
+    let ints: Vec<i32> = args["args"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_i64().map(|value| value as i32))
+                .collect()
+        })
+        .unwrap_or_default();
+    let sandbox = mynova_wasm::Sandbox::new()?;
+    let result = match sandbox.run_wat(wat, function, &ints) {
+        Ok(outcome) => serde_json::json!({
+            "ok": true,
+            "value": outcome.value,
+            "logs": outcome.logs,
+        }),
+        Err(err) => serde_json::json!({
+            "ok": false,
+            "error": format!("{err:#}"),
+        }),
+    };
+    if let Some(root) = args["root"].as_str() {
+        let dir = Path::new(root).join(".mynova");
+        let _ = std::fs::create_dir_all(&dir);
+        let line = serde_json::json!({
+            "event": "sandbox_run",
+            "function": function,
+            "ok": result["ok"].as_bool().unwrap_or(false),
+            "at": std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_secs())
+                .unwrap_or(0),
+        });
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("audit.log"))
+        {
+            use std::io::Write;
+            let _ = writeln!(file, "{line}");
+        }
+    }
+    Ok(result.to_string())
 }
 
 fn scheme_get(root: &Path, id: &str) -> anyhow::Result<String> {
@@ -745,7 +811,7 @@ mod tests {
         assert_eq!(response["result"]["serverInfo"]["name"], "mynova-mcp");
         let list = handle(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 10);
+        assert_eq!(tools.len(), 11);
         assert!(tools.iter().any(|tool| tool["name"] == "task_run"));
         assert!(tools.iter().any(|tool| tool["name"] == "notebook_cells"));
         assert!(tools.iter().any(|tool| tool["name"] == "notebook_gui_run_cell"));
@@ -1021,5 +1087,32 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(run.path()).unwrap()).unwrap();
         assert_eq!(json["status"], "failed");
         cleanup(&root);
+    }
+
+    #[test]
+    fn sandbox_run_returns_value_and_logs() {
+        let wat = r#"(module
+  (import "mynova" "log" (func $log (param i32 i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 0) "hi")
+  (func (export "run") (result i32)
+    (call $log (i32.const 0) (i32.const 2))
+    (i32.const 42)))"#;
+        let out = sandbox_run(&json!({ "wat": wat })).expect("sandbox_run");
+        let value: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(value["ok"], true);
+        assert_eq!(value["value"], 42);
+        assert_eq!(value["logs"][0], "hi");
+    }
+
+    #[test]
+    fn sandbox_run_traps_dead_loop_as_structured_error() {
+        let wat = r#"(module (func (export "run") (result i32)
+            (loop $l (br $l))
+            (i32.const 0)))"#;
+        let out = sandbox_run(&json!({ "wat": wat })).expect("sandbox_run");
+        let value: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(value["ok"], false);
+        assert!(value["error"].as_str().unwrap_or("").to_lowercase().contains("fuel"));
     }
 }
