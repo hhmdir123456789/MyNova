@@ -1,9 +1,9 @@
 ﻿capture attempt=1 1900x1000 center_nonwhite=1.0000 (min 0.2000)
 capture attempt=1 1900x1000 center_nonwhite=1.0000 (min 0.2000)
-region ink=0.2694 spec=120,290,400,40
+region ink=0.1356 spec=120,290,400,40
 capture attempt=1 1900x1000 center_nonwhite=1.0000 (min 0.2000)
-region ink=0.0000 spec=1604,290,180,40
+region ink=0.0000 spec=1540,290,40,40
 capture attempt=1 1900x1000 center_nonwhite=1.0000 (min 0.2000)
-region ink=0.1124 spec=1594,50,220,170
+region ink=0.3530 spec=1530,50,220,170
 capture attempt=1 1900x1000 center_nonwhite=1.0000 (min 0.2000)
-region ink=0.3651 spec=20,920,800,25
+region ink=0.4551 spec=20,920,800,25
