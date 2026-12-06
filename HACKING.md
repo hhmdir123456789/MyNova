@@ -1454,3 +1454,12 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - 尝试过的焦点修复：`ShowWindow(SW_RESTORE)` + `MoveWindow`（解决最大化窗口 930×650 问题）、
   `SetWindowPos` 置顶/恢复、`SwitchToThisWindow`；Alt 键点击前台锁反而导致更多失败，已回退。
 - 本地：Fast **10/10** 通过；CI 最新 run（47676059391）在本地网络/DNS 故障前未能确认结果。
+### 3.77 CI 最终策略：测试阻断、GUI E2E advisory（2026-12-07）
+
+- 远端实测：Windows hosted runner 上前台窗口会被系统/runner 进程抢占，
+  `SetForegroundWindow` 失败不是代码能稳定规避的；同一批用例每次 run 随机不同失败
+  （startup/find/menu/settings 轮换），本地 10/10 全过。
+- 决策：`test` 矩阵（ubuntu/windows）作为阻断门禁；`e2e-windows` 设
+  `continue-on-error: true`，仍跑 Fast + 上传 artifact，但失败不阻断 CI。
+- 全量 `-Full` 保留 `workflow_dispatch` 的 `full: true`；日常/发布前在干净桌面跑本地全量。
+- 这样 CI 绿色代表“构建 + 测试通过”，GUI E2E 信号以 artifact 与本地为准，不假装稳定。

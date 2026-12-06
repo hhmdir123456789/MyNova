@@ -89,3 +89,12 @@ pwsh -File tools/ci_first_run.ps1 -Push -Watch
 - 全量仍可用手动触发：Actions → Run workflow → `full: true`（55 条）。
 - 本地默认 Fast；全量 `-Full` 只在干净桌面跑。
 - 测试矩阵（ubuntu/windows）一直全绿；失败集中在 e2e-windows 的桌面输入。
+## 2026-12-07 最终 CI 策略
+
+- `test (ubuntu/windows)` 是**阻断门禁**（构建 + 259 测试）。
+- `e2e-windows` 改为 **advisory**：`continue-on-error: true`。hosted runner 没有可靠前台，
+  `SetForegroundWindow` 常被系统拒绝，导致每条 run 随机若干用例失败（实测 startup/find/
+  menu/settings 都会轮换失败，本地同样用例全过）。
+- E2E job 仍跑 Fast（10 条，跳过 menu/settings/terminal）并上传 artifact，只作参考；
+  **全量 GUI E2E 以本地 `cases.ps1 -Full`（干净桌面）为准**。
+- 全量手动触发：Actions → Run workflow → `full: true`。
