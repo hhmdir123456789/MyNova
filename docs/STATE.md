@@ -99,7 +99,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\recovery.ps1      
   `DapClient::send_request` 不等待）；telemetry output 过滤；scopes 用真实 frame id。
   E2E 新增 opt-in 用例 `debug-real`（默认跳过，`-Only debug-real`）：停在
   `debug_demo.py:3` 且 `value=42`。
-- E2E：默认 **44/44 PASS（退出码 0，2026-12-06 12:29；7 次重试（settings/find/terminal/notebookexport/notebookedit/schemeexport/contentclick））**，
+- E2E：默认 **44/44 PASS（退出码 0，2026-12-06 15:00；E2E WIP：4/54 失败（foldclick/altdrag/tabdrag/tabclose），0 重试目标未达成）**，
   opt-in **2/2 PASS**（`debug-real` 真实 debugpy、`ssh` 系统 OpenSSH 连本地 asyncssh fixture）：
   startup/menu/settings/find/terminal/panel + folding + git（模态分两步）+ multicursor
   + settingskeys + altclick + foldclick（含像素断言）+ gitdiff（git diff 面板）

@@ -79,7 +79,7 @@
 每次运行的逐用例结果在 [`RESULTS.md`](RESULTS.md)：由 `tools/e2e/summarize.ps1` 从日志生成，
 **不要手写**（以前每跑一轮重写字节数/ink，纯 churn）。
 
-当前结果：**54/54 PASS**（2026-12-06 12:29，退出码 0；本轮 7 次重试：settings / find / terminal / notebookexport / notebookedit / schemeexport / contentclick，均第 2 次通过）。
+当前结果：**WIP —— 2026-12-06 15:00 全量 54 条中 4 条失败**（foldclick / altdrag / tabdrag / tabclose，5 次重试）。就绪探针与命令面板握手已加，但“连续两轮 0 重试”目标未达成；最后一次全绿是 12:29（7 次重试）。
 
 截图策略：每轮都会重新生成 `docs/e2e/*.png`；**只有功能行为变化时才提交截图**，
 纯像素差异不提交（减少 30+ 张/提交的二进制噪音）。

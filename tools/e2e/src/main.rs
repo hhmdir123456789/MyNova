@@ -19,6 +19,11 @@ struct Cli {
     #[arg(long)]
     keys: Option<String>,
 
+    /// 应用 stderr 日志（MYNOVA_DEBUG_STATE 的 STATE 行）；给出后会在
+    /// Ctrl+Shift+P 后确认 palette=true 再继续输入。
+    #[arg(long = "app-stderr")]
+    app_stderr: Option<PathBuf>,
+
     /// 按键序列中相邻两条描述之间的等待（毫秒）
     #[arg(long, default_value_t = 300)]
     key_delay_ms: u64,
@@ -192,7 +197,46 @@ fn main() -> anyhow::Result<()> {
     // CapsLock 会让所有字母变大写；先关掉，避免大小写相关断言随机失败。
     e2e_core::ensure_capslock_off()?;
     if let Some(keys) = &cli.keys {
-        e2e_core::send_key_sequence(hwnd, keys, cli.key_delay_ms)?;
+        let tokens: Vec<&str> = keys
+            .split(',')
+            .map(str::trim)
+            .filter(|token| !token.is_empty())
+            .collect();
+        // 两段式（同一进程内，避免跨进程丢焦点）：找到 CTRL+SHIFT+P，
+        // 先发它之前的键，等 STATE 里 palette=true，再输入后面的文字；
+        // 没打开就只重发 chord，不让整串字母掉进正文。
+        let chord = tokens
+            .iter()
+            .position(|token| token.eq_ignore_ascii_case("CTRL+SHIFT+P"));
+        if let (Some(chord_index), Some(log)) = (chord, &cli.app_stderr) {
+            if chord_index > 0 {
+                e2e_core::send_key_sequence(hwnd, &tokens[..chord_index].join(","), cli.key_delay_ms)?;
+            }
+            let mut opened = false;
+            for attempt in 0..3 {
+                e2e_core::send_key_sequence(hwnd, "CTRL+SHIFT+P", cli.key_delay_ms)?;
+                let deadline = Instant::now() + Duration::from_millis(1500);
+                while Instant::now() < deadline {
+                    if palette_open(log) {
+                        opened = true;
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(40));
+                }
+                if opened {
+                    break;
+                }
+                if attempt == 2 {
+                    bail!("命令面板未打开（Ctrl+Shift+P 已重试 3 次）");
+                }
+            }
+            let rest = tokens[chord_index + 1..].join(",");
+            if !rest.is_empty() {
+                e2e_core::send_key_sequence(hwnd, &rest, cli.key_delay_ms)?;
+            }
+        } else {
+            e2e_core::send_key_sequence(hwnd, keys, cli.key_delay_ms)?;
+        }
         std::thread::sleep(Duration::from_millis(cli.key_delay_ms));
     }
     if let Some(click) = &cli.click {
@@ -263,4 +307,14 @@ fn main() -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+fn palette_open(log: &std::path::Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(log) else {
+        return false;
+    };
+    text.lines()
+        .rev()
+        .find(|line| line.starts_with("STATE "))
+        .map(|line| line.contains("\"palette\":true"))
+        .unwrap_or(false)
 }

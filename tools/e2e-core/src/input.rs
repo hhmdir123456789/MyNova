@@ -16,10 +16,10 @@ use crate::window::ensure_foreground;
 /// 组合键按下后到松开之间的停顿。winit 在收到 WM_KEYDOWN 时用
 /// GetKeyboardState 读取修饰键状态；如果按下/松开在同一瞬间全部入队，
 /// 应用处理按键时可能已经看到修饰键松开（例如 Alt+E 被当成普通 e）。
-const MODIFIER_HOLD_MS: u64 = 35;
-const KEY_HOLD_MS: u64 = 35;
-const STEP_MS: u64 = 20;
-const CHAR_HOLD_MS: u64 = 15;
+const MODIFIER_HOLD_MS: u64 = 90;
+const KEY_HOLD_MS: u64 = 60;
+const STEP_MS: u64 = 35;
+const CHAR_HOLD_MS: u64 = 25;
 
 pub fn parse_xy(s: &str) -> Result<(i32, i32)> {
     let parts: Vec<&str> = s.split(',').collect();

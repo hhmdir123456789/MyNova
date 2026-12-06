@@ -286,6 +286,8 @@ pub struct GuiApp {
     pub notebook_edit_target: Option<(std::path::PathBuf, usize)>,
     /// 面板内嵌图片（RGB 逐像素矩形）。
     pub notebook_image: Option<mynova_gpu::PanelImage>,
+    /// 首帧成功渲染后打印一次 `MYNOVA_READY`（E2E 就绪探针用）。
+    pub ready_emitted: bool,
     /// sidecar 输出最近读取时间（MCP run 写回后 GUI 载入）。
     pub notebook_sidecar_at: Option<std::time::SystemTime>,
     /// 本地内核服务（MCP 可连进来复用 GUI 的持久内核）。
@@ -464,6 +466,7 @@ impl GuiApp {
             notebook_poll_at: None,
             notebook_edit_target: None,
             notebook_image: None,
+            ready_emitted: false,
             notebook_sidecar_at: None,
             notebook_ipc: None,
             notebook_ipc_port: 0,
@@ -3742,7 +3745,7 @@ impl GuiApp {
     }
 
     fn handle_ipc_connection(&mut self, stream: std::net::TcpStream) {
-        use std::io::{BufRead, BufReader, Read, Write};
+        use std::io::{BufRead, BufReader, Write};
         let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
         let mut reader = BufReader::new(match stream.try_clone() {
             Ok(clone) => clone,
@@ -7692,13 +7695,19 @@ impl GuiApp {
                     "preedit": self.preedit,
                 },
                 "about": self.about_modal,
+                "palette": self.palette.is_some(),
                 "encoding": crate::fileio::encoding_label(self.editor.encoding),
                 "shortcuts": self.shortcuts_modal,
                 "status": frame.status,
             });
             eprintln!("STATE {state}");
         }
-        self.renderer.render(&frame)
+        let result = self.renderer.render(&frame);
+        if result.is_ok() && !self.ready_emitted {
+            self.ready_emitted = true;
+            println!("MYNOVA_READY 1");
+        }
+        result
     }
 
     fn is_dark(&self) -> bool {

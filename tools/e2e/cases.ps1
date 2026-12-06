@@ -1331,6 +1331,18 @@ function Invoke-MyNovaCaseOnce {
             -RedirectStandardOutput $appOut -RedirectStandardError $appLog
         $script:casePids += $proc.Id
         Write-Host "   启动 mynova-app pid=$($proc.Id)"
+        # 就绪探针：等应用首帧渲染完成（stdout 的 MYNOVA_READY），
+        # 避免在首帧前发键导致 Ctrl+Shift+P 丢进正文。
+        $readyDeadline = (Get-Date).AddSeconds(12)
+        $appReady = $false
+        while ((Get-Date) -lt $readyDeadline) {
+            if (Test-Path -LiteralPath $appOut) {
+                $readyText = Get-Content -LiteralPath $appOut -Raw -ErrorAction SilentlyContinue
+                if ($readyText -match 'MYNOVA_READY') { $appReady = $true; break }
+            }
+            Start-Sleep -Milliseconds 80
+        }
+        if (-not $appReady) { Write-Host '   [WARN] 12s 内没看到 MYNOVA_READY，继续按原 settle 流程' }
         $stepIndex = 0
         foreach ($step in $steps) {
             $stepIndex += 1
@@ -1345,12 +1357,15 @@ function Invoke-MyNovaCaseOnce {
                         elseif ($Case['MinNonWhite']) { [double]$Case['MinNonWhite'] }
                         else { [double]$MinNonWhite }
 
+            $keys = [string]$step['Keys']
+
             $e2eArgs = @(
                 '--pid', [string]$proc.Id,
                 '--wait-ms', [string]$WaitMs,
                 '--settle-ms', [string]$SettleMs,
                 '--window-rect', $WindowRect,
                 '--key-delay-ms', [string]$KeyDelayMs,
+                '--app-stderr', $appLog,
                 '--min-nonwhite-ratio', [string]$minRatio,
                 '--out', $png
             )
@@ -1359,7 +1374,7 @@ function Invoke-MyNovaCaseOnce {
             if ($stepIndex -eq 1) { $e2eArgs += @('--title', $windowTitle) }
             # 注意：hashtable 上没有某 key 时 `$step.Keys` 会掉到 Hashtable 的 .NET
             # 属性（这里会拿到 KeyCollection），必须用索引器 `$step['Keys']`。
-            if ($step['Keys']) { $e2eArgs += @('--keys', [string]$step['Keys']) }
+            if ($keys) { $e2eArgs += @('--keys', $keys) }
             # Click 可以是固定 "x,y"，也可以是脚本块：用应用自己上报的 layout
             # （行高/行号槽标记范围）算坐标，避免把布局常量复制进脚本。
             $click = $step['Click']
@@ -1469,6 +1484,13 @@ function Invoke-MyNovaCaseOnce {
     }
     catch {
         $result.Error = $_.Exception.Message
+        $category = '其他'
+        if ($result.Error -match "标题出现 '\*'") { $category = '按键进正文(标题*)' }
+        elseif ($result.Error -match '模态没有打开') { $category = '模态未打开' }
+        elseif ($result.Error -match '窗口|焦点|前台') { $category = '窗口/焦点' }
+        elseif ($result.Error -match '白帧|内容为空') { $category = '白帧/渲染' }
+        $current = [int]($script:failCategories[$category])
+        $script:failCategories[$category] = $current + 1
         Write-Host "   [FAIL] $($result.Error)"
     }
     finally {
@@ -1498,6 +1520,7 @@ function Invoke-MyNovaCase {
     $last = $null
     for ($attempt = 1; $attempt -le 2; $attempt++) {
         if ($attempt -gt 1) {
+            $script:retryCount += 1
             Write-Host "   重试 $($Case.Name)（第 $attempt 次）"
             Start-Sleep -Milliseconds 800
         }
@@ -1506,6 +1529,8 @@ function Invoke-MyNovaCase {
     }
     return $last
 }
+
+
 
 $cases = @(
     @{
@@ -2463,6 +2488,8 @@ $cases = @(
 
 $lockHeld = $false
 $results = @()
+$script:failCategories = @{}
+$script:retryCount = 0
 $runCases = $cases
 if ($Only) {
     $patterns = @($Only.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -2517,6 +2544,15 @@ foreach ($r in $results) {
     $state = if ($r.Ok) { 'PASS' } else { 'FAIL' }
     Write-Host ("  [{0}] {1}  {2}  {3} bytes" -f $state, $r.Name, $r.Path, $r.Bytes)
     if ($r.Detail) { Write-Host ("          {0}" -f $r.Detail) }
+}
+if ($script:retryCount -gt 0) {
+    Write-Host ("重试次数: {0}" -f $script:retryCount)
+}
+if ($script:failCategories.Count -gt 0) {
+    Write-Host '失败分类（含重试内的失败）:'
+    foreach ($key in ($script:failCategories.Keys | Sort-Object)) {
+        Write-Host ("  {0}: {1}" -f $key, $script:failCategories[$key])
+    }
 }
 Write-Host "截图目录: $OutDir"
 

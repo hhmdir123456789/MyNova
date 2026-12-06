@@ -7,7 +7,7 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, EnumWindows, FindWindowW, GetForegroundWindow, GetWindowTextW,
     GetWindowThreadProcessId, IsIconic, IsWindowVisible, MoveWindow, SetForegroundWindow,
-    ShowWindow, SW_RESTORE,
+    ShowWindow, SwitchToThisWindow, SW_RESTORE,
 };
 
 use crate::error::{E2eError, Result};
@@ -125,6 +125,7 @@ pub fn focus_window(hwnd: HWND) -> Result<()> {
             && AttachThreadInput(current_thread, foreground_thread, BOOL(1)).as_bool();
         let _ = BringWindowToTop(hwnd);
         let _ = SetForegroundWindow(hwnd);
+        let _ = SwitchToThisWindow(hwnd, BOOL(1));
         if attached {
             let _ = AttachThreadInput(current_thread, foreground_thread, BOOL(0));
         }
