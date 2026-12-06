@@ -4,6 +4,9 @@ use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    keybd_event, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_MENU,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, EnumWindows, FindWindowW, GetForegroundWindow, GetWindowTextW,
     GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, MoveWindow,
@@ -163,12 +166,18 @@ pub fn focus_window(hwnd: HWND) -> Result<()> {
 /// 前台校验：只有 GetForegroundWindow() 确实是目标窗口才返回 Ok。
 /// 按键通过 SendInput 发给前台窗口，这个检查用于防止按键落入别的窗口。
 pub fn ensure_foreground(hwnd: HWND) -> Result<()> {
-    for _ in 0..40 {
+    for _ in 0..100 {
         if unsafe { GetForegroundWindow() } == hwnd {
             return Ok(());
         }
+        // 轻点 Alt 解锁 Windows 前台锁（hosted runner 上 SetForegroundWindow 常被静默拒绝）。
+        unsafe {
+            keybd_event(VK_MENU.0 as u8, 0, KEYBD_EVENT_FLAGS(0), 0);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            keybd_event(VK_MENU.0 as u8, 0, KEYEVENTF_KEYUP, 0);
+        }
         focus_window(hwnd)?;
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(80));
     }
     Err(E2eError::NotForeground(format!(
         "0x{:x}",
