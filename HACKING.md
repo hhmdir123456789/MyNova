@@ -1521,3 +1521,11 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - 单测：`select_all_occurrences_adds_cursors_and_selection`（3 处匹配 → 2 个额外光标）；
   全套 **260 passed**；E2E `treeops` 通过（截图可见 `Py`/`Tx` 图标）。
 - 审计说明：用户清单里“文件树没有右键菜单”已过时——已有菜单（新建/重命名/删除/刷新）。
+### 3.82 标签页右键菜单 + 固定（2026-12-07）
+
+- 标签右键菜单：**关闭其他标签 / 关闭右侧标签 / 固定标签页（或取消固定）/ 关闭**。
+- 固定标签：`TabState.pinned`；`close_tab` 拒绝关闭固定标签；关闭其他/右侧时保留固定与**有未保存修改**的标签，
+  状态栏提示保留策略，避免静默丢改动。
+- 标题栏固定标记用 `[P] `（ASCII，缺系统字体也能显示）；右键菜单复用现有 `context_kind/context_items`。
+- E2E 新增 `tabmenu`（Ctrl+N 开第二标签 → 右键 → 截图），结果通过；截图 `docs/e2e/tabmenu.png`。
+- 计数：单测 **260**；E2E **60（默认 56 + opt-in 4）**。

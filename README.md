@@ -31,7 +31,7 @@
 | 撤销内存预算（步数 + 64MB 上限淘汰） | ✅ | `undo_memory_budget_evicts_oldest` |
 | **撤销 diff**（区间 `Edit` 栈：`apply`/`revert`，不再整篇快照） | ✅ | 6 个撤销 diff 单测；criterion 对比见下 |
 | **替换 UI**（Ctrl+H，Tab 切换字段，Enter 单次，Shift+Enter 上一个，Ctrl+Enter 模态确认） | ✅ | `docs/editor-replace.png`、`docs/editor-replace-modal.png` || **top 实测**（WSL Alpine，`wsl -d Alpine -- top`） | ✅ | `docs/editor-top.png` |
-| 多标签页（点击/Ctrl+Tab 切换、Ctrl+W 关闭、独立撤销历史） | ✅ | `docs/editor-tabs.png`、`docs/editor-tabs-modified.png` |
+| 多标签页（点击/Ctrl+Tab 切换、Ctrl+W 关闭、独立撤销历史；**右键菜单：关闭其他/关闭右侧/固定标签**） | ✅ | `docs/editor-tabs.png`、`docs/editor-tabs-modified.png` |
 | 文件树侧栏（展开/折叠、点击打开；**按扩展名显示 Py/{} /M 等图标**；右键菜单/新建/重命名/删除/刷新） | ✅ | `docs/e2e/treeops.png` |
 | 项目搜索（跨文件 grep、结果显示在侧栏、Enter 跳转；文件内容按 mtime 缓存） | ✅ | `docs/editor-search.png` |
 | 运行当前文件（F5 → 底部输出面板，stdout/stderr/退出码） | ✅ | `docs/editor-run.png` |

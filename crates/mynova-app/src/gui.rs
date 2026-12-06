@@ -45,6 +45,7 @@ pub struct TabState {
     pub modified: bool,
     /// 该标签"上次保存/打开时"的文本快照，用于把 `*` 精确回退到保存点。
     pub saved: Option<String>,
+    pub pinned: bool,
 }
 
 pub struct Sidebar {
@@ -318,6 +319,7 @@ pub struct GuiApp {
     /// 右键菜单的条目与来源（0=编辑器，1=侧栏）。
     pub context_items: Vec<String>,
     pub context_kind: u8,
+    pub context_tab: Option<usize>,
     /// 正在拖拽的标签下标（标签拖拽重排）。
     pub tab_drag: Option<usize>,
     /// 条件断点输入：(行号, 已输入文本)。
@@ -443,6 +445,7 @@ impl GuiApp {
                 editor: None,
                 modified: false,
                 saved: Some(String::new()),
+                pinned: false,
             }],
             active: 0,
             cursor_pos: (0.0, 0.0),
@@ -489,6 +492,7 @@ impl GuiApp {
             context_menu: None,
             context_items: Vec::new(),
             context_kind: 0,
+            context_tab: None,
             tab_drag: None,
             condition_input: None,
             eval_input: None,
@@ -1933,6 +1937,7 @@ impl GuiApp {
             editor: None,
             modified,
             saved: saved.clone(),
+            pinned: false,
         });
         self.editor = editor;
         self.is_modified = modified;
@@ -1969,6 +1974,10 @@ impl GuiApp {
     }
 
     pub fn close_tab(&mut self) {
+        if self.tabs.get(self.active).map(|tab| tab.pinned).unwrap_or(false) {
+            self.show_status("标签已固定，先右键取消固定再关闭");
+            return;
+        }
         if self.tabs.len() <= 1 {
             self.editor = Editor::new();
             self.is_modified = false;
@@ -1978,6 +1987,7 @@ impl GuiApp {
                 editor: None,
                 modified: false,
                 saved: Some(String::new()),
+                pinned: false,
             }];
             self.active = 0;
             self.saved_text = Some(String::new());
@@ -2007,10 +2017,15 @@ impl GuiApp {
                 } else {
                     (&tab.name, tab.modified)
                 };
-                if modified {
+                let title = if modified {
                     format!("*{name}")
                 } else {
                     name.clone()
+                };
+                if tab.pinned {
+                    format!("[P] {title}")
+                } else {
+                    title
                 }
             })
             .collect()
@@ -2403,6 +2418,39 @@ impl GuiApp {
     }
 
     pub fn on_mouse_right_down(&mut self, x: f32, y: f32) -> bool {
+        // 标签右键：关闭其他/关闭右侧/固定/关闭
+        if y <= TOP_BAR_HEIGHT && !self.editor.is_find_mode {
+            let index = ((x - TAB_START_X) / TAB_WIDTH).floor();
+            if index >= 0.0 {
+                let index = index as usize;
+                let width = self.renderer.size().width as f32;
+                if index < self.tabs.len()
+                    && TAB_START_X + (index as f32 + 1.0) * TAB_WIDTH <= width
+                {
+                    self.switch_tab(index);
+                    self.context_tab = Some(index);
+                    let pinned = self.tabs[index].pinned;
+                    self.context_items = vec![
+                        "关闭其他标签".to_string(),
+                        "关闭右侧标签".to_string(),
+                        if pinned {
+                            "取消固定".to_string()
+                        } else {
+                            "固定标签页".to_string()
+                        },
+                        "关闭".to_string(),
+                    ];
+                    self.context_kind = 3;
+                    self.context_menu = Some(ContextMenuState {
+                        x,
+                        y,
+                        selected: 0,
+                    });
+                    self.window.request_redraw();
+                    return true;
+                }
+            }
+        }
         // 侧栏文件树右键：新建/重命名/删除/刷新
         if self.sidebar.visible
             && x >= ACTIVITY_BAR_WIDTH
@@ -2475,6 +2523,8 @@ impl GuiApp {
             if index < self.context_items.len() {
                 if self.context_kind == 1 {
                     self.run_sidebar_action(index);
+                } else if self.context_kind == 3 {
+                    self.run_tab_action(index);
                 } else {
                     self.run_context_action(index);
                 }
@@ -2483,6 +2533,70 @@ impl GuiApp {
         }
         self.context_menu = None;
         false
+    }
+
+    fn run_tab_action(&mut self, index: usize) {
+        let Some(target) = self.context_tab else {
+            self.context_menu = None;
+            return;
+        };
+        if target >= self.tabs.len() {
+            self.context_menu = None;
+            self.context_tab = None;
+            return;
+        }
+        match index {
+            0 => {
+                // 关闭其他：保留目标 + 固定 + 有未保存修改的标签
+                let mut kept = Vec::new();
+                let mut new_active = 0usize;
+                for (i, tab) in self.tabs.drain(..).enumerate() {
+                    let keep = i == target || tab.pinned || tab.modified;
+                    if keep {
+                        if i < target {
+                            new_active += 1;
+                        }
+                        kept.push(tab);
+                    }
+                }
+                self.tabs = kept;
+                self.active = new_active.min(self.tabs.len().saturating_sub(1));
+                self.switch_tab(self.active);
+                self.show_status("已关闭其他标签（固定/未保存的保留）");
+            }
+            1 => {
+                // 关闭右侧：保留固定与未保存
+                let mut kept = Vec::new();
+                for (i, tab) in self.tabs.drain(..).enumerate() {
+                    if i > target && !tab.pinned && !tab.modified {
+                        continue;
+                    }
+                    kept.push(tab);
+                }
+                self.tabs = kept;
+                self.active = target.min(self.tabs.len().saturating_sub(1));
+                self.switch_tab(self.active);
+                self.show_status("已关闭右侧标签（固定/未保存的保留）");
+            }
+            2 => {
+                self.tabs[target].pinned = !self.tabs[target].pinned;
+                let pinned = self.tabs[target].pinned;
+                self.switch_tab(target);
+                self.show_status(if pinned {
+                    "已固定标签页（不会随 Ctrl+W/关闭其他被关掉）"
+                } else {
+                    "已取消固定"
+                });
+            }
+            3 => {
+                self.switch_tab(target);
+                self.close_tab();
+            }
+            _ => {}
+        }
+        self.context_menu = None;
+        self.context_tab = None;
+        self.window.request_redraw();
     }
 
     fn run_context_action(&mut self, index: usize) {        match index {
