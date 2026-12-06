@@ -55,6 +55,9 @@ jobs:
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File tools/docs_check.ps1 -SkipTests -FailOnChange
       - name: 运行 E2E
         shell: pwsh
+        env:
+          # hosted runner 上这三条依赖前台焦点，容易因系统窗口抢占而失败；本地 -Full 仍覆盖。
+          MYNOVA_E2E_SKIP: 'menu,settings,terminal'
         run: |
           $full = '${{ github.event_name }}' -eq 'workflow_dispatch' -and '${{ inputs.full }}' -eq 'true'
           $mode = if ($full) { '-Full' } else { '-Fast' }

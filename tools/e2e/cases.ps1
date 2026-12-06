@@ -2566,6 +2566,11 @@ if ($Only) {
         $runCases = @($runCases | Where-Object { $_['Fast'] })
         Write-Host ("-Fast：只跑 " + $runCases.Count + " 条快档用例（全量用里程碑模式 / CI）")
     }
+    if ($env:MYNOVA_E2E_SKIP) {
+        $skip = @($env:MYNOVA_E2E_SKIP.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        $runCases = @($runCases | Where-Object { $skip -notcontains $_['Name'] })
+        Write-Host ('CI 跳过（桌面焦点敏感）: ' + ($skip -join ', '))
+    }
 }
 try {
     if ($NoLock) {
