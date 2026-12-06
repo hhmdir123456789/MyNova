@@ -29,7 +29,7 @@ pub use selection::Selection;
 pub use search::Search;
 pub use history::History;
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub struct Theme {
     pub bg: [u8; 3],
     pub fg: [u8; 3],

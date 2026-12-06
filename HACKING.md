@@ -1629,3 +1629,14 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   截图 `docs/e2e/minimap.png`（右侧缩略条 + 视口）。
 - 限制：缩略条按“行首 token 色”单色绘制，不是逐字重建；Markdown 无 grammar 时全是前景色。
 - E2E **71（默认 67 + opt-in 4）**，单测 **264**。
+### 3.93 B4-3：主题 JSON（2026-12-07）
+
+- 启动首帧 `load_theme_json()`：优先 `MYNOVA_THEME` 环境变量，否则 `<cwd>/.mynova/theme.json`；
+  `#RRGGBB` 解析；缺字段回退当前 dark/light。
+- 可覆盖：`bg/fg/cursor/selection/line_highlight/gutter_bg/status_bg/status_fg` 与
+  `builtin/keyword/string/comment/number/function/decorator`；`syntax_color` 优先用自定义色。
+- 状态栏显示 `已加载主题：<路径>`；STATE 增加 `custom_theme`、`theme_bg` 供 E2E。
+- E2E `themejson`：fixture theme.json（bg #101418 / 红关键字 / 绿注释 / 黄函数），
+  断言 custom_theme=true 且 theme_bg=16,20,24，通过；截图 `docs/e2e/themejson.png`。
+- 限制：只从 cwd 或 env 加载；没有 UI 主题选择器/热重载；切换内置主题不会清除自定义色。
+- E2E **72（默认 68 + opt-in 4）**。

@@ -1,0 +1,11 @@
+{
+  "bg": "#101418",
+  "fg": "#e6e6e6",
+  "gutter_bg": "#0a0c10",
+  "selection": "#304050",
+  "keyword": "#ff5555",
+  "string": "#ffaa00",
+  "comment": "#55ff55",
+  "number": "#66ccff",
+  "function": "#ffff66"
+}

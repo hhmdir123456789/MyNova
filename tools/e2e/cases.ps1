@@ -1588,6 +1588,23 @@ $cases = @(
         Expect = 'Minimap：右侧缩略条 + 点击跳到大文件后段'
     },
     @{
+        Name   = 'themejson'
+        Fast        = $true
+        Fixture = 'debug_demo.py'
+        Env    = @{ MYNOVA_THEME = (Join-Path $FixtureDir 'theme.json') }
+        Keys   = 'ESC'
+        PostMs = 600
+        Png    = 'themejson.png'
+        Check  = {
+            param($ctx)
+            $state = @($ctx.States)[-1]
+            if (-not $state.custom_theme) { throw 'theme.json 没有被加载' }
+            $bg = ($state.theme_bg -join ',')
+            if ($bg -ne '16,20,24') { throw "背景色不是 #101418（$bg）" }
+        }
+        Expect = '主题 JSON：MYNOVA_THEME 覆盖背景/关键字/注释颜色'
+    },
+    @{
         Name   = 'menu'
         Fast        = $true
         Keys   = 'ESC,CTRL+SHIFT+P,toggle,ENTER,ALT+E'

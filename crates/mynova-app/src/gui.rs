@@ -245,6 +245,8 @@ pub struct GuiApp {
     pub renderer: Renderer,
     pub editor: Editor,
     pub theme: Theme,
+    custom_theme_loaded: bool,
+    custom_syntax: [Option<[u8; 3]>; 7],
     pub is_modified: bool,
     /// 当前编辑器"上次保存/打开时"的文本；用于撤销回保存点时清掉 `*`。
     pub saved_text: Option<String>,
@@ -445,6 +447,8 @@ impl GuiApp {
             renderer,
             editor: Editor::new(),
             theme: Theme::default(),
+            custom_theme_loaded: false,
+            custom_syntax: [None; 7],
             is_modified: false,
             saved_text: Some(String::new()),
             status_message: String::from("欢迎使用 MyNova 编辑器"),
@@ -5324,6 +5328,76 @@ impl GuiApp {
         self.goto_match(true);
     }
 
+    fn load_theme_json(&mut self) {
+        if self.custom_theme_loaded {
+            return;
+        }
+        self.custom_theme_loaded = true;
+        let path = std::env::var("MYNOVA_THEME")
+            .ok()
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .map(|dir| dir.join(".mynova").join("theme.json"))
+            });
+        let Some(path) = path else { return };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return;
+        };
+        let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
+            self.show_status("theme.json 解析失败（JSON 无效）");
+            return;
+        };
+        fn color(json: &serde_json::Value, key: &str) -> Option<[u8; 3]> {
+            let raw = json.get(key)?.as_str()?.trim().trim_start_matches('#');
+            if raw.len() != 6 {
+                return None;
+            }
+            let r = u8::from_str_radix(&raw[0..2], 16).ok()?;
+            let g = u8::from_str_radix(&raw[2..4], 16).ok()?;
+            let b = u8::from_str_radix(&raw[4..6], 16).ok()?;
+            Some([r, g, b])
+        }
+        let mut theme = self.theme;
+        if let Some(value) = color(&json, "bg") {
+            theme.bg = value;
+        }
+        if let Some(value) = color(&json, "fg") {
+            theme.fg = value;
+        }
+        if let Some(value) = color(&json, "cursor") {
+            theme.cursor = value;
+        }
+        if let Some(value) = color(&json, "selection") {
+            theme.selection = value;
+        }
+        if let Some(value) = color(&json, "line_highlight") {
+            theme.line_highlight = value;
+        }
+        if let Some(value) = color(&json, "gutter_bg") {
+            theme.gutter_bg = value;
+        }
+        if let Some(value) = color(&json, "status_bg") {
+            theme.status_bg = value;
+        }
+        if let Some(value) = color(&json, "status_fg") {
+            theme.status_fg = value;
+        }
+        self.theme = theme;
+        // 顺序与 syntax_color 的索引一致：Builtin,Keyword,String,Comment,Number,Function,Decorator
+        self.custom_syntax = [
+            color(&json, "builtin"),
+            color(&json, "keyword"),
+            color(&json, "string"),
+            color(&json, "comment"),
+            color(&json, "number"),
+            color(&json, "function"),
+            color(&json, "decorator"),
+        ];
+        self.show_status(&format!("已加载主题：{}", path.display()));
+    }
+
     pub fn toggle_theme(&mut self) {
         if self.theme.bg[0] == 36 {
             self.theme = Theme {
@@ -7776,6 +7850,7 @@ impl GuiApp {
         self.poll_lsp();
         self.poll_notebook_file();
         self.poll_notebook_ipc();
+        self.load_theme_json();
         self.update_ts_spans();
         if std::env::var_os("MYNOVA_DEBUG_RENDER").is_some() {
             eprintln!(
@@ -8412,6 +8487,8 @@ impl GuiApp {
                         .unwrap_or_default(),
                 },
                 "breadcrumbs": frame.breadcrumbs.clone(),
+                "custom_theme": self.custom_theme_loaded,
+                "theme_bg": self.theme.bg,
                 "terminal": {
                     "active": self.terminal_active + 1,
                     "total": self.terminal_sessions.len() + 1,
@@ -8508,6 +8585,21 @@ impl GuiApp {
     }
 
     fn syntax_color(&self, kind: TokenKind) -> [u8; 3] {
+        let index = match kind {
+            TokenKind::Builtin => Some(0),
+            TokenKind::Keyword => Some(1),
+            TokenKind::String => Some(2),
+            TokenKind::Comment => Some(3),
+            TokenKind::Number => Some(4),
+            TokenKind::Function => Some(5),
+            TokenKind::Decorator => Some(6),
+            TokenKind::Plain => None,
+        };
+        if let Some(index) = index {
+            if let Some(color) = self.custom_syntax[index] {
+                return color;
+            }
+        }
         let dark = self.is_dark();
         match kind {
             TokenKind::Plain => self.theme.fg,
