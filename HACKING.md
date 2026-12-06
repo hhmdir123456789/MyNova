@@ -1408,3 +1408,14 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **259 passed / 22 套件 / 0 warning**；E2E 默认 54 条
 （+opt-in 4 条，共 58 条）。
+### 3.72 对标 JupyterLab：cell 命令模式操作（2026-12-06）
+
+- **调研**（三案）：JupyterLab 的 command/edit 双模式与 Shift+Enter 运行并前进
+  （<https://www.waveshare.com/wiki/01_Introduction_to_JupyterLab_And_Robotics_Basics>）；
+  marimo 的响应式 `.py` notebook 与隐藏状态消除（<https://docs.marimo.io/getting_started/key_concepts.md>）；
+  Zed 的自动化/headless 测试思路（<https://github.com/liuyanghejerry/zed-arkts/blob/main/docs/AUTOMATION_DESIGN.md>）。
+- **选型**：套用 **JupyterLab 的 command-mode cell 操作**（成本低、直接补 notebook UX 缺口）。
+- 实现：`Shift+Enter` 运行当前 cell 并前进到下一格；`Alt+↑/↓` 上移/下移 cell 并写回源文件；
+  命令面板新增 `Notebook：上移 cell` / `Notebook：下移 cell`；面板提示同步。
+- E2E：`notebookadvance`（Shift+Enter 后 `selected=1`、状态“单元 1 执行完成”）。
+- 未套用 marimo 的响应式重算与 Zed 的 headless harness（前者是架构级，后者需要 CI/无桌面环境）。

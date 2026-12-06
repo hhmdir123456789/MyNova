@@ -1,4 +1,4 @@
-﻿# MyNova 窗口 E2E 冒烟用例（58 类，含 4 条 opt-in：startup / menu / settings / find / terminal / panel /
+﻿# MyNova 窗口 E2E 冒烟用例（59 类，含 4 条 opt-in：startup / menu / settings / find / terminal / panel /
 # folding / git / multicursor / settingskeys / altclick / foldclick / gitdiff / altdrag /
 # scissor / debug / wasm / notebook / ime / projectsearch / schemes / hunks / merge / longline / treeops / contentpanel / contentclick / tabclose / tabdrag / about / runs / debugcond / debugattach / sidebarmenu / debugthreads / debugcondclear / runsdelete / shortcuts / runsdetail / runsexport / schemeexport；opt-in：debug-real / ssh）。
 #
@@ -755,6 +755,19 @@ function Assert-NotebookCellEditCase {
         }
     }
     throw "没有看到写回状态（最后 status=$($states[-1].status)）"
+}
+
+# Shift+Enter：运行当前 cell 并前进到下一格（Jupyter 习惯）。
+function Assert-NotebookAdvanceCase {
+    param($Ctx)
+    $states = @($Ctx.States)
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $notebook = $states[$i].notebook
+        if ([int]$notebook.selected -eq 1 -and "$($states[$i].status)" -match '单元 1 执行完成') {
+            return "Shift+Enter：执行单元 1 并前进到 2（STATE #$i）"
+        }
+    }
+    throw "没有看到 Shift+Enter 前进（最后 selected=$($states[-1].notebook.selected) status=$($states[-1].status)）"
 }
 
 # 图片内嵌：STATE.notebook.image 记录像素尺寸。
@@ -1954,6 +1967,31 @@ $cases = @(
         )
         Check  = { param($ctx) Assert-NotebookCellCase $ctx }
         Expect = 'Notebook cell UI：选中第 3 cell 并执行'
+    },
+    @{
+        # Shift+Enter：运行当前 cell 并前进。
+        Name        = 'notebookadvance'
+        Prepare     = {
+            $ErrorActionPreference = 'Continue'
+            $dir = Join-Path $env:TEMP ("mynova-notebook-advance-" + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            Copy-Item -LiteralPath (Join-Path $FixtureDir 'cells.py') -Destination (Join-Path $dir 'cells.py') -Force
+            $script:notebookAdvanceDir = $dir
+            return (Join-Path $dir 'cells.py')
+        }
+        Cleanup     = {
+            if ($script:notebookAdvanceDir -and (Test-Path -LiteralPath $script:notebookAdvanceDir)) {
+                Remove-Item -LiteralPath $script:notebookAdvanceDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+        Env         = @{ MYNOVA_NOTEBOOK = { Join-Path $script:notebookAdvanceDir 'cells.py' } }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,notebook,SPACE,open,ENTER'; PostMs = 2500 },
+            @{ Keys = 'SHIFT+ENTER'; PostMs = 1500; Png = 'notebookadvance.png' }
+        )
+        Check  = { param($ctx) Assert-NotebookAdvanceCase $ctx }
+        Expect = 'Notebook Shift+Enter 前进'
     },
     @{
         # cell 增删 + 写回：临时副本上删 2 个、加 1 个。

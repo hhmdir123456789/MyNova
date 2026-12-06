@@ -1610,6 +1610,8 @@ impl GuiApp {
             "Notebook：保存回源文件" => self.notebook_save_back(),
             "Notebook：新增代码 cell" => self.notebook_add_cell(),
             "Notebook：删除选中 cell" => self.notebook_delete_cell(),
+            "Notebook：上移 cell" => self.notebook_move_cell(-1),
+            "Notebook：下移 cell" => self.notebook_move_cell(1),
             "Notebook：编辑选中 cell" => self.notebook_edit_cell(),
             "Notebook：查看已有输出" => self.notebook_show_outputs(),
             "Notebook：打开图片输出" => self.notebook_open_images(),
@@ -3367,7 +3369,7 @@ impl GuiApp {
             return;
         };
         let mut lines = vec![format!(
-            "单元 {}/{}：↑/↓ 选择，Enter 运行",
+            "单元 {}/{}：↑/↓ 选择，Enter 运行，Shift+Enter 下一格，Alt+↑/↓ 移动",
             (self.notebook_selected + 1).min(cells.len().max(1)),
             cells.len()
         )];
@@ -3606,6 +3608,29 @@ impl GuiApp {
         self.notebook_selected = index.min(cells.len().saturating_sub(1));
         if self.persist_notebook_cells() {
             self.show_status("Notebook：已删除选中 cell");
+        }
+        self.window.request_redraw();
+    }
+
+    /// 上移/下移选中 cell（命令模式操作，写回源文件）。
+    fn notebook_move_cell(&mut self, delta: i32) {
+        let Some(cells) = self.notebook_cell_list.as_mut() else {
+            return;
+        };
+        let count = cells.len();
+        let current = self.notebook_selected.min(count.saturating_sub(1));
+        let target = current as i32 + delta;
+        if target < 0 || target >= count as i32 || count == 0 {
+            return;
+        }
+        cells.swap(current, target as usize);
+        self.notebook_selected = target as usize;
+        if self.persist_notebook_cells() {
+            self.show_status(if delta < 0 {
+                "Notebook：cell 已上移"
+            } else {
+                "Notebook：cell 已下移"
+            });
         }
         self.window.request_redraw();
     }
@@ -5097,12 +5122,20 @@ impl GuiApp {
         if self.panel.visible && self.notebook_cell_list.is_some() && self.palette.is_none() {
             match &key_event.logical_key {
                 Key::Named(NamedKey::ArrowUp) => {
+                    if self.modifiers.alt_key() {
+                        self.notebook_move_cell(-1);
+                        return true;
+                    }
                     self.notebook_selected = self.notebook_selected.saturating_sub(1);
                     self.refresh_notebook_panel();
                     self.window.request_redraw();
                     return true;
                 }
                 Key::Named(NamedKey::ArrowDown) => {
+                    if self.modifiers.alt_key() {
+                        self.notebook_move_cell(1);
+                        return true;
+                    }
                     let count = self
                         .notebook_cell_list
                         .as_ref()
@@ -5116,7 +5149,22 @@ impl GuiApp {
                     return true;
                 }
                 Key::Named(NamedKey::Enter) => {
-                    self.run_notebook_cell();
+                    if self.modifiers.shift_key() {
+                        // Jupyter 习惯：Shift+Enter 运行当前 cell 并前进到下一格。
+                        self.run_notebook_cell();
+                        let count = self
+                            .notebook_cell_list
+                            .as_ref()
+                            .map(|cells| cells.len())
+                            .unwrap_or(0);
+                        if self.notebook_selected + 1 < count {
+                            self.notebook_selected += 1;
+                            self.refresh_notebook_panel();
+                            self.window.request_redraw();
+                        }
+                    } else {
+                        self.run_notebook_cell();
+                    }
                     return true;
                 }
                 Key::Named(NamedKey::F2) => {
@@ -8064,6 +8112,8 @@ const PALETTE_COMMANDS: &[&str] = &[
     "Notebook：保存回源文件",
     "Notebook：新增代码 cell",
     "Notebook：删除选中 cell",
+    "Notebook：上移 cell",
+    "Notebook：下移 cell",
     "Notebook：编辑选中 cell",
     "Notebook：查看已有输出",
     "Notebook：打开图片输出",
@@ -8250,6 +8300,8 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("notebook delete cell", "Notebook：删除选中 cell"),
         // e2e 里 `delete` 会被当成 DELETE 键，给测试留一个纯文本别名。
         ("notebook remove cell", "Notebook：删除选中 cell"),
+        ("notebook move up", "Notebook：上移 cell"),
+        ("notebook move down", "Notebook：下移 cell"),
         ("notebook edit cell", "Notebook：编辑选中 cell"),
         ("notebook show outputs", "Notebook：查看已有输出"),
         ("notebook images", "Notebook：打开图片输出"),
