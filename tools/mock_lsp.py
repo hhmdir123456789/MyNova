@@ -51,6 +51,7 @@ def main():
                     "result": {
                         "capabilities": {
                             "definitionProvider": True,
+                            "codeActionProvider": True,
                             "textDocumentSync": 1,
                         }
                     },
@@ -98,6 +99,33 @@ def main():
                             {"label": "print", "insertText": "print()"},
                         ],
                     },
+                }
+            )
+        elif method == "textDocument/codeAction":
+            uri = message["params"]["textDocument"]["uri"]
+            send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "result": [
+                        {
+                            "title": "mock: 把第 3 行前 4 个字符替换为 GOOD",
+                            "kind": "quickfix",
+                            "edit": {
+                                "changes": {
+                                    uri: [
+                                        {
+                                            "range": {
+                                                "start": {"line": 2, "character": 0},
+                                                "end": {"line": 2, "character": 4},
+                                            },
+                                            "newText": "GOOD",
+                                        }
+                                    ]
+                                }
+                            },
+                        }
+                    ],
                 }
             )
         elif method == "textDocument/definition":

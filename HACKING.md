@@ -1661,3 +1661,12 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   单测新增 `toml_marks_key_string_and_bool`、`markdown_marks_heading_and_code_block`；
   测试 **266 passed**，E2E **75（默认 71 + opt-in 4）**。
 - 限制：Markdown 多行 fenced code 只着色首行（push_range 按起始行）；粗体/斜体未单独着色。
+### 3.96 B3-3 收口：Quick Fix 真正应用（mock LSP）（2026-12-07）
+
+- `tools/mock_lsp.py` 增加 `codeActionProvider` 与 `textDocument/codeAction`：
+  返回一个 quickfix WorkspaceEdit（第 3 行 0..4 替换为 `GOOD`），用于验证 apply 链路。
+- E2E `quickfixapply`：`MYNOVA_LSP="python tools/mock_lsp.py"` → Ctrl+Shift+K → Enter；
+  断言状态栏“已应用”且缓冲区出现 `GOOD`；`AllowModified=true`（标题 `*` 是预期）。
+- 截图 `docs/e2e/quickfixapply.png`（第 3 行显示 `GOODreturn value`，按 mock 的 range 替换）。
+- 这补上了之前“pyright 返回 0 个 action”的空白：**apply 链路已验证**；真实 pyright 场景仍取决于服务端是否返回 action。
+- E2E **76（默认 72 + opt-in 4）**，测试 266。

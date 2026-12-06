@@ -2719,6 +2719,25 @@ $cases = @(
         Expect = 'Quick Fix：Ctrl+Shift+K 列出 code action'
     },
     @{
+        Name = 'quickfixapply'
+        Fast = $true
+        Fixture = 'debug_demo.py'
+        Env = @{ MYNOVA_LSP = 'python tools/mock_lsp.py' }
+        AllowModified = $true
+        MinNonWhite = 0.2
+        Steps = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+K,ENTER'; PostMs = 1500; Png = 'quickfixapply.png' }
+        )
+        Check = {
+            param($ctx)
+            $state = @($ctx.States)[-1]
+            if ($state.status -notmatch '已应用') { throw "没有应用 code action（$($state.status)）" }
+            $text = (@($state.lines) -join "`n")
+            if ($text -notmatch 'GOOD') { throw "缓冲区没有出现 GOOD（$text）" }
+        }
+        Expect = 'Quick Fix 应用：mock LSP 返回 WorkspaceEdit，当前缓冲区被替换为 GOOD'
+    },
+    @{
         # 真实 debugpy 联调（opt-in，需 pip install debugpy）：默认套件不跑。
         #   powershell -File tools\e2e\cases.ps1 -Only debug-real
         Name        = 'debug-real'
