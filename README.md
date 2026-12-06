@@ -32,7 +32,7 @@
 | LSP 定义跳转（F12） | ✅ | `docs/editor-lsp-definition.png` |
 | LSP 补全弹层（Ctrl+Space，↑↓ 选择、Enter/Tab 插入） | ✅ | `docs/editor-completion.png` |
 | **WASM 沙箱**（命令面板「WASM 沙箱」：Wasmtime 29 + 燃料上限 + 无 WASI，只暴露 mynova.log） | ✅ | `docs/e2e/wasm.png` |
-| **Notebook**（命令面板「Notebook 演示 / Notebook：打开」：解析 nbformat 4、持久 Python 内核；可打开真实 `.ipynb` 或 py:percent `.py`，面板列出 cell、↑/↓ 选择 + Enter 执行，F2 内联编辑后 Ctrl+S 写回，可增删 cell、另存 `.py` / 导出 `.ipynb`，外部修改自动重载，富输出走白名单（PNG 可导出/缩略图/wgpu 纹理内嵌并与文本共存，HTML 表格按 CJK 宽度对齐，JS 丢弃），可启动/关闭本地内核服务供 MCP 共享（token 只打印到 stdout）；`MYNOVA_NOTEBOOK` 指定或文件对话框） | ✅ | `docs/e2e/notebook.png`、`notebookopen.png`、`notebookpercent.png`、`notebooksavepy.png`、`notebookexport.png`、`notebooksidecar.png`、`notebookcells.png` |
+| **Notebook**（命令面板「Notebook 演示 / Notebook：打开」：解析 nbformat 4、持久 Python 内核；可打开真实 `.ipynb` 或 py:percent `.py`，面板列出 cell、↑/↓ 选择 + Enter 执行，F2 内联编辑后 Ctrl+S 写回，可增删 cell、另存 `.py` / 导出 `.ipynb`，外部修改自动重载，富输出走白名单（PNG 可导出/缩略图/wgpu 纹理在面板底部独立行内嵌，HTML 表格按 CJK 宽度对齐，JS 丢弃），可启动/关闭本地内核服务供 MCP 共享（token 只打印到 stdout）；`MYNOVA_NOTEBOOK` 指定或文件对话框） | ✅ | `docs/e2e/notebook.png`、`notebookopen.png`、`notebookpercent.png`、`notebooksavepy.png`、`notebookexport.png`、`notebooksidecar.png`、`notebookcells.png` |
 | **SSH 远程**（命令面板「SSH 演示 / SSH：读取远程文件」：复用系统 OpenSSH 执行命令、把远程文件 cat 成本地副本编辑） | ✅ | `docs/e2e/ssh.png`、`docs/e2e/sshread.png` |
 | **DAP 调试**（F9 断点/断点列表、条件断点/清除、线程列表切换、调用栈/变量、Watch/Evaluate、异常过滤器、重启、`attach`（`MYNOVA_DAP_LISTEN` + 目标 `debugpy --connect`）+ `MYNOVA_DAP_TCP` TCP transport、`debug start/continue/step/stop`、底部调试面板） | ✅ launch 路径真实 debugpy；attach 仅 mock | `docs/e2e/debug-real.png`（debugpy 1.8.22）；mock 适配器 `tools/mock_dap.py` 用于默认套件 |
 | **PTY 终端**（F6 聚焦/退出；持久 shell，`cd`/环境变量跨命令保留） | ✅ | `docs/editor-pty.png` |
@@ -349,7 +349,7 @@ target\debug\mynova-mcp.exe
 | notebook_edit_cell | root?, path, index, source | 改源码并按 `.py`/`.ipynb` 格式原子写回 |
 | notebook_run_cell | root?, path, index | 新内核顺序执行 0..=index 的 code cell（确定性前缀），输出写 sidecar |
 | notebook_run_all | root?, path | 新内核执行全部 code cell，输出写 sidecar（GUI 自动载入） |
-| notebook_outputs | root?, path | 读 `.mynova/notebook/<stem>/outputs.json` sidecar |\n| notebook_gui_run_cell | port, token, index | 连 GUI 本地内核服务（`Notebook：启动本地内核服务`），token 从 stdout 的 `MYNOVA_NOTEBOOK_IPC=` 行读取 |
+| notebook_outputs | root?, path | 读 `.mynova/notebook/<stem>/outputs.json` sidecar |\n| notebook_gui_run_cell | index（port/token 可省） | 连 GUI 本地内核服务（`Notebook：启动本地内核服务`）；默认从环境变量 `MYNOVA_NOTEBOOK_IPC` / `MYNOVA_NOTEBOOK_IPC_TOKEN` 读（GUI stdout 会打印这一行） |
 
 说明：`path` 相对路径按 `root` 解析；`notebook_run_*` 使用 `MYNOVA_PYTHON`（默认 python）
 和 `tools/notebook_kernel.py`（可用 `MYNOVA_NOTEBOOK_KERNEL` 覆盖）；`notebook_edit_cell`

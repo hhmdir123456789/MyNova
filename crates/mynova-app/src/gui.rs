@@ -3899,7 +3899,7 @@ impl GuiApp {
             self.show_status("这个 Notebook 没有图片输出");
             return;
         };
-        let Some((width, height, pixels)) = mynova_notebook::inline_image(first, 96, 48) else {
+        let Some((width, height, pixels)) = mynova_notebook::inline_image(first, 256, 128) else {
             self.show_status("PNG 解码失败");
             return;
         };

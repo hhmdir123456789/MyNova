@@ -351,7 +351,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "notebook_gui_run_cell",
-            "description": "Run a cell in the MyNova GUI's persistent kernel (true shared session). Start it with the Notebook：启动本地内核服务 command and pass its token; connect only to 127.0.0.1.",
+            "description": "Run a cell in the MyNova GUI's persistent kernel (true shared session). Start it with the Notebook：启动本地内核服务 command; port/token default to env MYNOVA_NOTEBOOK_IPC / MYNOVA_NOTEBOOK_IPC_TOKEN (printed on stdout). Connect only to 127.0.0.1.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -359,7 +359,7 @@ fn tool_definitions() -> Value {
                     "token": { "type": "string" },
                     "index": { "type": "integer" }
                 },
-                "required": ["port", "token", "index"]
+                "required": ["index"]
             }
         }
     ])
@@ -402,11 +402,29 @@ fn call_tool(params: &Value) -> Value {
         ),
         "notebook_run_all" => notebook_run(&notebook_tool_path(Path::new(root), args), None),
         "notebook_outputs" => notebook_outputs(&notebook_tool_path(Path::new(root), args)),
-        "notebook_gui_run_cell" => notebook_gui_run_cell(
-            args["port"].as_u64().unwrap_or(0) as u16,
-            args["token"].as_str().unwrap_or(""),
-            args["index"].as_u64().unwrap_or(0) as usize,
-        ),
+        "notebook_gui_run_cell" => {
+            let endpoint = std::env::var("MYNOVA_NOTEBOOK_IPC").ok();
+            let port = args["port"]
+                .as_u64()
+                .map(|value| value as u16)
+                .or_else(|| {
+                    endpoint
+                        .as_deref()
+                        .and_then(|value| value.rsplit(':').next())
+                        .and_then(|value| value.parse::<u16>().ok())
+                })
+                .unwrap_or(0);
+            let token = args["token"]
+                .as_str()
+                .map(str::to_string)
+                .or_else(|| std::env::var("MYNOVA_NOTEBOOK_IPC_TOKEN").ok())
+                .unwrap_or_default();
+            notebook_gui_run_cell(
+                port,
+                &token,
+                args["index"].as_u64().unwrap_or(0) as usize,
+            )
+        }
         other => Err(anyhow::anyhow!("unknown tool: {other}")),
     };
     match result {
@@ -767,6 +785,7 @@ mod tests {
     #[test]
     fn notebook_gui_run_cell_talks_to_local_server() {
         use std::io::{BufRead, BufReader, Write};
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
@@ -776,12 +795,15 @@ mod tests {
                 .read_line(&mut line)
                 .unwrap();
             assert!(line.contains("run_cell"));
-            assert!(line.contains("\"token\":\"tok-1\""));
+            assert!(line.contains("\"token\":\"tok-env\""));
             writeln!(stream, "{{\"ok\":true,\"result\":\"7\"}}").unwrap();
         });
+        let endpoint = format!("127.0.0.1:{port}");
+        let _endpoint = EnvGuard::set("MYNOVA_NOTEBOOK_IPC", Some(&endpoint));
+        let _token = EnvGuard::set("MYNOVA_NOTEBOOK_IPC_TOKEN", Some("tok-env"));
         let response = handle(&json!({
             "jsonrpc": "2.0", "id": 11, "method": "tools/call",
-            "params": {"name": "notebook_gui_run_cell", "arguments": {"port": port, "token": "tok-1", "index": 0}}
+            "params": {"name": "notebook_gui_run_cell", "arguments": {"index": 0}}
         }))
         .unwrap();
         assert!(response_text(&response).contains("\"ok\":true"));

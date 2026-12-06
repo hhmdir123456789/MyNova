@@ -1371,3 +1371,16 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **258 passed / 22 套件 / 0 warning**；E2E 默认 54 条
 （+opt-in 4 条，共 58 条）。
+
+### 3.68 图片独立行、MCP 环境变量收 token（2026-12-06）
+
+- **图片布局**：改为面板底部独立一行（水平居中，占内容高度 50%），文本行按剩余高度
+  截断，不再挤在文本右侧；`inline_image` 上限提到 **256×128**，纹理采样仍为线性
+  （未生成 mipmap）。
+- **token 交付**：MCP `notebook_gui_run_cell` 的 `port/token` 改为可选，缺省从
+  `MYNOVA_NOTEBOOK_IPC`（`host:port`）和 `MYNOVA_NOTEBOOK_IPC_TOKEN` 读；单测用
+  `EnvGuard` 设置环境变量、只传 `index`，假 server 断言 `tok-env`。
+- **CI**：无 remote/gh，仍无法远端首跑。
+
+计数：`cargo test --workspace` **258 passed / 22 套件 / 0 warning**；E2E 默认 54 条
+（+opt-in 4 条，共 58 条）。

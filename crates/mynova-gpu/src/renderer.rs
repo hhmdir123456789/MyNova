@@ -1801,27 +1801,27 @@ impl Renderer {
                 &mut vertices,
             );
 
-            let max_lines = ((PANEL_H - PANEL_TITLE_H) / PANEL_LINE_H)
-                .floor()
-                .max(1.0) as usize;
-            let mut text_width = width - 20.0;
+            let content_h = (PANEL_H - PANEL_TITLE_H - 8.0).max(1.0);
+            let mut text_area_h = content_h;
             if let Some(image) = &frame.panel_image {
                 let count = (image.width as usize) * (image.height as usize);
                 if image.width > 0 && image.height > 0 && image.pixels.len() >= count {
-                    let avail_w = (width * 0.4).max(40.0);
-                    let avail_h = (PANEL_H - PANEL_TITLE_H - 8.0).max(1.0);
+                    let avail_w = (width - 20.0).max(40.0);
+                    let image_area_h = (content_h * 0.5).max(24.0);
                     let scale = (avail_w / image.width as f32)
-                        .min(avail_h / image.height as f32)
+                        .min(image_area_h / image.height as f32)
                         .max(1.0);
                     let image_w = image.width as f32 * scale;
                     let image_h = image.height as f32 * scale;
-                    let x0 = (width - 10.0 - image_w).max(10.0);
-                    let y0 = panel_top + PANEL_TITLE_H + 4.0;
+                    let x0 = ((width - image_w) / 2.0).max(10.0);
+                    let y0 = panel_top + PANEL_TITLE_H + content_h - image_h;
                     self.image_draw = Some((x0, y0, image_w, image_h));
-                    text_width = (x0 - 20.0).max(40.0);
+                    text_area_h = (content_h - image_h - 4.0).max(1.0);
                 }
             }
-            let start = panel.lines.len().saturating_sub(max_lines);
+            let text_lines = (text_area_h / PANEL_LINE_H).floor().max(1.0) as usize;
+            let text_width = width - 20.0;
+            let start = panel.lines.len().saturating_sub(text_lines);
             for (index, line) in panel.lines[start..].iter().enumerate() {
                 let y = panel_top + PANEL_TITLE_H + index as f32 * PANEL_LINE_H;
                 let baseline = y + PANEL_LINE_H / 2.0 + self.ascent(PANEL_PX) / 2.0;
