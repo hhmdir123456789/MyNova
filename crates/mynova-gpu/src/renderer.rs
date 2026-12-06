@@ -119,6 +119,7 @@ pub struct LineItem {
     pub number: usize,
     pub start_char: usize,
     pub spans: Vec<Span>,
+    pub hint: Option<String>,
 }
 
 impl LineItem {
@@ -1564,6 +1565,19 @@ impl Renderer {
                     pen_x += advance;
                     char_index += 1;
                 }
+            }
+
+            if let Some(hint) = &line.hint {
+                let hint_text = self.fit_text(hint, SMALL_PX, 160.0);
+                let hint_x = (pen_x + 12.0).min(width - 8.0);
+                self.push_text(
+                    &hint_text,
+                    hint_x,
+                    baseline,
+                    SMALL_PX,
+                    self.color(dim(frame.fg), 0.9),
+                    &mut vertices,
+                );
             }
 
             for (sel_start, sel_end) in &frame.extra_selections {

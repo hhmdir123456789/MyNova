@@ -1605,6 +1605,20 @@ $cases = @(
         Expect = '主题 JSON：MYNOVA_THEME 覆盖背景/关键字/注释颜色'
     },
     @{
+        Name   = 'inlay'
+        Fast        = $true
+        Fixture = 'inlay.py'
+        Keys   = 'ESC'
+        PostMs = 600
+        Png    = 'inlay.png'
+        Check  = {
+            param($ctx)
+            $count = [int](@($ctx.States)[-1].inlay_hints)
+            if ($count -lt 4) { throw "Inlay Hints 数量不足（$count）" }
+        }
+        Expect = 'Inlay Hints：字面量赋值行末显示 : int/: str/: list/: bool'
+    },
+    @{
         Name   = 'menu'
         Fast        = $true
         Keys   = 'ESC,CTRL+SHIFT+P,toggle,ENTER,ALT+E'

@@ -1640,3 +1640,13 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   断言 custom_theme=true 且 theme_bg=16,20,24，通过；截图 `docs/e2e/themejson.png`。
 - 限制：只从 cwd 或 env 加载；没有 UI 主题选择器/热重载；切换内置主题不会清除自定义色。
 - E2E **72（默认 68 + opt-in 4）**。
+### 3.94 B4-4：Inlay Hints（字面量类型）（2026-12-07）
+
+- `LineItem.hint` + renderer 在行末绘制淡色提示（`fit_text` 160px，不进入 buffer）。
+- `inlay_hint()`：Python 且 `name = literal` 时推断 `str/bool/None/int/float/list/dict/tuple`；
+  跳过 `def/class/#`、`==`、非标识符赋值。
+- E2E `inlay`：fixture `inlay.py`（42/"nova"/[1,2]/True/3.14），断言 STATE.inlay_hints>=4，
+  截图 `docs/e2e/inlay.png`（`: int/: str/: list/: bool/: float`）。
+- 限制：**不是 LSP `textDocument/inlayHint`**，只做字面量推断；函数返回类型/参数名提示未做；
+  没有开关命令（默认开）。
+- E2E **73（默认 69 + opt-in 4）**，单测 264。

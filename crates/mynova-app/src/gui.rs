@@ -247,6 +247,7 @@ pub struct GuiApp {
     pub theme: Theme,
     custom_theme_loaded: bool,
     custom_syntax: [Option<[u8; 3]>; 7],
+    inlay_hints: bool,
     pub is_modified: bool,
     /// 当前编辑器"上次保存/打开时"的文本；用于撤销回保存点时清掉 `*`。
     pub saved_text: Option<String>,
@@ -449,6 +450,7 @@ impl GuiApp {
             theme: Theme::default(),
             custom_theme_loaded: false,
             custom_syntax: [None; 7],
+            inlay_hints: true,
             is_modified: false,
             saved_text: Some(String::new()),
             status_message: String::from("欢迎使用 MyNova 编辑器"),
@@ -7911,6 +7913,7 @@ impl GuiApp {
                 number: index + 1,
                 start_char: start,
                 spans: self.highlight_line(index, &text),
+                hint: self.inlay_hint(&text),
             });
         }
 
@@ -8489,6 +8492,7 @@ impl GuiApp {
                 "breadcrumbs": frame.breadcrumbs.clone(),
                 "custom_theme": self.custom_theme_loaded,
                 "theme_bg": self.theme.bg,
+                "inlay_hints": frame.lines.iter().filter(|line| line.hint.is_some()).count(),
                 "terminal": {
                     "active": self.terminal_active + 1,
                     "total": self.terminal_sessions.len() + 1,
@@ -8625,6 +8629,50 @@ impl GuiApp {
                 if dark { [79, 193, 255] } else { [4, 81, 165] }
             }
         }
+    }
+
+    fn inlay_hint(&self, text: &str) -> Option<String> {
+        if !self.inlay_hints || !self.is_python() {
+            return None;
+        }
+        let line = text.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with("def ") || line.starts_with("class ") {
+            return None;
+        }
+        let (lhs, rhs) = line.split_once('=')?;
+        if rhs.starts_with('=') || lhs.contains("==") {
+            return None;
+        }
+        let name = lhs.trim();
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|ch| ch.is_alphanumeric() || ch == '_' || ch == '.')
+        {
+            return None;
+        }
+        let value = rhs.split('#').next().unwrap_or("").trim();
+        if value.is_empty() {
+            return None;
+        }
+        let ty = if value.starts_with('"') || value.starts_with('\'') || value.starts_with("f\"") {
+            "str"
+        } else if value == "True" || value == "False" {
+            "bool"
+        } else if value == "None" {
+            "None"
+        } else if value.parse::<i64>().is_ok() || value.parse::<f64>().is_ok() {
+            "number"
+        } else if value.starts_with('[') {
+            "list"
+        } else if value.starts_with('{') {
+            "dict"
+        } else if value.starts_with('(') {
+            "tuple"
+        } else {
+            return None;
+        };
+        Some(format!(": {ty}"))
     }
 
     fn update_ts_spans(&mut self) {
