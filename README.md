@@ -70,10 +70,13 @@
 | **多光标输入 / 一步撤销**（「添加光标向下」、**Alt+点击** 或 **Alt+拖拽列选**；所有光标同时插入，Ctrl+Z 一次还原） | ✅ | `docs/e2e/multicursor-typed.png`、`docs/e2e/altclick-typed.png`、`docs/e2e/altdrag-typed.png` |
 | 全部 crate 都有实现（LSP / 终端 / DAP / Notebook / WASM / SSH） | ✅ | 各 crate 单测 + `docs/e2e/` 截图；见 HACKING 3.27–3.33 |
 
-## 安装（Windows）
 
-- 安装包：`dist\MyNova-Setup-0.6.0.exe`（Inno Setup，**per-user** 安装到 `%LOCALAPPDATA%\Programs\MyNova`，自带卸载）
-- 便携版：`dist\MyNova-0.6.0-portable.zip`（解压后直接运行 `mynova-app.exe`）
+> **字体兜底**：系统里找不到中文字体时，程序会使用内置的 **DM HeiSong Pixel**（中文）+
+> **DejaVu Sans Mono**（ASCII/标点），不会再因为缺字体直接退出。如需换字体，设置
+> `MYNOVA_FONT=<路径>`；测试内置字体可设 `MYNOVA_FORCE_EMBEDDED_FONT=1`。## 安装（Windows）
+
+- 安装包：`dist\MyNova-Setup-0.6.1.exe`（Inno Setup，**per-user** 安装到 `%LOCALAPPDATA%\Programs\MyNova`，自带卸载）
+- 便携版：`dist\MyNova-0.6.1-portable.zip`（解压后直接运行 `mynova-app.exe`）
 - 重新生成：`pwsh -File scripts\build_installer.ps1`（先 `cargo build --release`，再用本机 Inno Setup 6 的 `ISCC.exe` 编译）
 
 安装包包含：`mynova-app.exe`、`mynova-mcp.exe`、`tools\notebook_kernel.py`、README/HACKING。

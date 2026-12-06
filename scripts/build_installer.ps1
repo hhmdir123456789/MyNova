@@ -6,7 +6,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$version = '0.6.0'
+$version = '0.6.1'
 $stage = Join-Path $root "dist\MyNova-$version"
 
 # 1) release 构建
@@ -28,6 +28,11 @@ if (Test-Path $mcp) { Copy-Item $mcp (Join-Path $stage 'mynova-mcp.exe') }
 $kernelDir = Join-Path $stage 'tools'
 New-Item -ItemType Directory -Force -Path $kernelDir | Out-Null
 Copy-Item (Join-Path $root 'tools\notebook_kernel.py') (Join-Path $kernelDir 'notebook_kernel.py')
+$fontDir = Join-Path $stage 'fonts'
+New-Item -ItemType Directory -Force -Path $fontDir | Out-Null
+Copy-Item (Join-Path $root 'fonts\OFL.txt') $fontDir
+Copy-Item (Join-Path $root 'fonts\NOTICE.md') $fontDir
+Copy-Item (Join-Path $root 'fonts\DejaVu-LICENSE.txt') $fontDir
 Copy-Item (Join-Path $root 'README.md') $stage
 Copy-Item (Join-Path $root 'README_EN.md') $stage
 Copy-Item (Join-Path $root 'LICENSE') $stage

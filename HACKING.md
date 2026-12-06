@@ -1499,3 +1499,15 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - 安装包重新打包，含 LICENSE/README_EN/THIRD_PARTY_NOTICES；静默安装 → 卸载复测通过。
   （首次测试 exit 2 是上一轮安装残留/占用，重跑 exit 0，目录与快捷方式均清理。）
 - 未做：代码签名证书、真正的多语言 UI、pyright 一键安装按钮；这些需要外部证书/较大改造。
+### 3.80 内置字体兜底（2026-12-07）
+
+- 之前“所有候选字体都缺 → 启动失败”；现在 `mynova-gpu` 用 `include_bytes!` 嵌入：
+  - `fonts/DMHeiSongPixel-Regular.ttf`（DM HeiSong Pixel，OFL 1.1）作中文兜底；
+  - `fonts/DejaVuSansMono.ttf`（DejaVu/Bitstream Vera）作 ASCII/标点兜底。
+- 加载顺序不变：`MYNOVA_FONT` → 系统字体（consola/simhei/msyh/…）→ 内置字体；
+  三者都没有才会报错。`MYNOVA_FORCE_EMBEDDED_FONT=1` 可强制走内置字体做回归。
+- DM 像素字体不含中文标点（，。：；等），`glyph()` 对缺失标点退化为 ASCII 标点，
+  避免画方块；Latin 用 DejaVu，不再出现全大写。
+- 回归：`MYNOVA_FORCE_EMBEDDED_FONT=1` 跑 `-Only startup` 通过，截图中文/英文/标点可读；
+  默认（系统字体）startup 也通过；`cargo test --workspace` 无失败。
+- 安装包含 `fonts/OFL.txt`、`NOTICE.md`、`DejaVu-LICENSE.txt`；版本升到 **0.6.1**。

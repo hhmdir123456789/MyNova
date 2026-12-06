@@ -29,3 +29,12 @@ MyNova 自身以 **MIT** 许可发布（见 `LICENSE`）。安装包/二进制�
 cargo install cargo-deny
 cargo deny check licenses
 ```
+### 内置兜底字体
+
+| 字体 | 用途 | 许可 |
+|---|---|---|
+| DM HeiSong Pixel v1.000（大明归来） | 系统字体缺失时的中文兜底（嵌入二进制） | SIL OFL 1.1，见 `fonts/OFL.txt` |
+| DejaVu Sans Mono | 系统字体缺失时的 ASCII/标点兜底（嵌入二进制） | Bitstream Vera / DejaVu，见 `fonts/DejaVu-LICENSE.txt` |
+
+DM HeiSong Pixel 基于 Noto Sans SC（OFL），上游版权归 Adobe；本项目的嵌入未修改字形。
+中文标点（，。：；等）该字体未覆盖，渲染时会退化为 ASCII 标点。

@@ -925,8 +925,21 @@ impl Renderer {
         }
     }
 
-    fn glyph(&mut self, ch: char, px: u32) -> Option<Glyph> {
+    fn glyph(&mut self, original: char, px: u32) -> Option<Glyph> {
         self.poll_cjk_font();
+        let mut ch = original;
+        if !ch.is_ascii() {
+            let cjk_has = self
+                .cjk_font
+                .as_ref()
+                .map(|f| f.lookup_glyph_index(ch) != 0)
+                .unwrap_or(false);
+            if !cjk_has && self.font.lookup_glyph_index(ch) == 0 {
+                if let Some(mapped) = fallback_punctuation(ch) {
+                    ch = mapped;
+                }
+            }
+        }
         let key = (ch, px as u8);
         if let Some(glyph) = self.glyphs.get(&key) {
             return Some(*glyph);
@@ -2399,7 +2412,51 @@ fn srgb_to_linear(value: u8) -> f32 {
     }
 }
 
+const EMBEDDED_CJK_FONT: &[u8] = include_bytes!("../../../fonts/DMHeiSongPixel-Regular.ttf");
+const EMBEDDED_ASCII_FONT: &[u8] = include_bytes!("../../../fonts/DejaVuSansMono.ttf");
+
+fn embedded_font(bytes: &[u8]) -> Option<Font> {
+    Font::from_bytes(bytes.to_vec(), FontSettings::default()).ok()
+}
+
+fn embedded_ascii_font() -> Option<Font> {
+    embedded_font(EMBEDDED_ASCII_FONT)
+}
+
+fn embedded_cjk_font() -> Option<Font> {
+    embedded_font(EMBEDDED_CJK_FONT)
+}
+
+/// 内置像素字体缺少中文标点时，退化为 ASCII 标点，避免画出方块。
+fn fallback_punctuation(ch: char) -> Option<char> {
+    Some(match ch {
+        '，' | '、' => ',',
+        '。' => '.',
+        '：' => ':',
+        '；' => ';',
+        '！' => '!',
+        '？' => '?',
+        '（' => '(',
+        '）' => ')',
+        '【' => '[',
+        '】' => ']',
+        '“' | '”' => '"',
+        '‘' | '’' => '\'',
+        '—' => '-',
+        '…' => '.',
+        '《' => '<',
+        '》' => '>',
+        '·' => '.',
+        _ => return None,
+    })
+}
+
 fn load_ascii_font() -> Result<Font> {
+    if std::env::var_os("MYNOVA_FORCE_EMBEDDED_FONT").is_some() {
+        if let Some(font) = embedded_ascii_font() {
+            return Ok(font);
+        }
+    }
     let candidates = [
         "C:\\Windows\\Fonts\\consola.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -2412,10 +2469,16 @@ fn load_ascii_font() -> Result<Font> {
             }
         }
     }
+    if let Some(font) = embedded_ascii_font() {
+        return Ok(font);
+    }
     load_font()
 }
 
 fn load_cjk_font() -> Option<Font> {
+    if std::env::var_os("MYNOVA_FORCE_EMBEDDED_FONT").is_some() {
+        return embedded_cjk_font();
+    }
     let candidates = [
         "C:\\Windows\\Fonts\\simhei.ttf",
         "C:\\Windows\\Fonts\\msyh.ttc",
@@ -2432,10 +2495,16 @@ fn load_cjk_font() -> Option<Font> {
             }
         }
     }
-    None
+    embedded_cjk_font()
 }
 
-fn load_font() -> Result<Font> {    let candidates = [
+fn load_font() -> Result<Font> {
+    if std::env::var_os("MYNOVA_FORCE_EMBEDDED_FONT").is_some() {
+        if let Some(font) = embedded_ascii_font() {
+            return Ok(font);
+        }
+    }
+    let candidates = [
         "C:\\Windows\\Fonts\\simhei.ttf",
         "C:\\Windows\\Fonts\\msyh.ttc",
         "C:\\Windows\\Fonts\\msyhbd.ttc",
@@ -2469,8 +2538,11 @@ fn load_font() -> Result<Font> {    let candidates = [
             return Ok(font);
         }
     }
+    if let Some(font) = embedded_ascii_font() {
+        return Ok(font);
+    }
     Err(anyhow!(
-        "找不到可用字体（尝试了系统字体与 fonts/ 目录），无法绘制文本"
+        "找不到可用字体（尝试了系统字体、fonts/ 目录与内置 DM HeiSong Pixel + DejaVu Mono）"
     ))
 }
 
@@ -2493,7 +2565,7 @@ fn load_fallback_font() -> Option<Font> {
             }
         }
     }
-    None
+    embedded_ascii_font()
 }
 
 /// 生成图片 mip 链（每级 RGBA 行优先，2×2 box filter）。
