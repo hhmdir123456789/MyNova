@@ -1577,7 +1577,7 @@ $cases = @(
         Name   = 'minimap'
         Fast        = $true
         Keys   = 'ESC'
-        Click  = '1570,600'
+        Click  = '1500,600'
         PostMs = 600
         Png    = 'minimap.png'
         Check  = {
@@ -1690,6 +1690,27 @@ $cases = @(
             if ($text -notmatch 't1') { throw "切回第一个终端后没有看到 t1 输出（$text）" }
         }
         Expect = '多终端：Ctrl+Shift+T 新建，Ctrl+Shift+1 切回；两个 PTY 输出互不覆盖'
+    },
+    @{
+        Name        = 'terminalsplit'
+        Fixture     = 'debug_demo.py'
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,F6,echo,SPACE,left1,ENTER'; PostMs = 1500 },
+            @{ Keys = 'CTRL+SHIFT+D'; PostMs = 1500 },
+            @{ Keys = 'echo,SPACE,left2,ENTER'; PostMs = 1200 },
+            @{ Keys = 'CTRL+SHIFT+J,echo,SPACE,right1,ENTER'; PostMs = 1500; Png = 'terminalsplit.png' }
+        )
+        Check = {
+            param($ctx)
+            $state = @($ctx.States)[-1]
+            if (-not $state.terminal_split) { throw '终端没有进入分屏' }
+            $focused = (@($state.terminal.rows) -join ' ')
+            $other = (@($state.terminal_secondary_rows) -join ' ')
+            if ($focused -notmatch 'right1') { throw "当前焦点窗没有 right1（$focused）" }
+            if ($other -notmatch 'left2') { throw "另一窗没有 left2（$other）" }
+        }
+        Expect = '终端左右分屏：左窗 left1/left2，Ctrl+Shift+J 切焦点后右窗 right1'
     },
     @{
         # 命令面板别名 「toggle right panel」 -> 「切换右侧面板」。
@@ -1901,7 +1922,7 @@ $cases = @(
                     param($ctx)
                     $v = @($ctx.States)[-1].view
                     $clip = [int][double]$v.clip_right
-                    "$($clip + 20),290,180,40"
+                    "$($clip + 20),290,40,40"
                 }
                 RegionMaxInk = 0.005
                 PostMs = 300

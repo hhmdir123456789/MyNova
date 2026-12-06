@@ -71,7 +71,8 @@ impl GuiApp {
             .floor()
             .max(2.0) as usize;
         let advance = self.renderer.measure_text(" ").max(1.0);
-        let cols = ((self.renderer.size().width as f32 - 20.0) / advance)
+        let split = if self.terminal_secondary.is_some() { 2.0 } else { 1.0 };
+        let cols = ((self.renderer.size().width as f32 / split - 20.0) / advance)
             .floor()
             .max(20.0) as usize;
         pty.resize(rows, cols);
@@ -162,6 +163,60 @@ impl GuiApp {
         self.panel.visible = true;
         self.show_status(&format!("终端 {}/{}", index + 1, total));
         self.window.request_redraw();
+    }
+
+    pub fn toggle_terminal_split(&mut self) {
+        if self.terminal_secondary.is_some() {
+            self.terminal_secondary = None;
+            self.show_status("已关闭终端分屏");
+            self.window.request_redraw();
+            return;
+        }
+        if self.terminal.pty.is_none() {
+            if let Ok(pty) = crate::pty::PtyTerminal::spawn() {
+                self.terminal.pty = Some(pty);
+                self.terminal.active = true;
+                self.terminal.focused = true;
+                self.panel.visible = true;
+            }
+        }
+        match crate::pty::PtyTerminal::spawn() {
+            Ok(pty) => {
+                let mut secondary = TerminalState::new();
+                secondary.pty = Some(pty);
+                secondary.active = true;
+                secondary.focused = false;
+                self.terminal_secondary = Some(secondary);
+                self.resize_terminal();
+                self.show_status("左右分屏：Ctrl+Shift+J 切换焦点，再次分屏关闭");
+            }
+            Err(err) => self.show_status(&format!("PTY 不可用：{err}")),
+        }
+        self.window.request_redraw();
+    }
+
+    pub fn toggle_terminal_focus(&mut self) {
+        let Some(secondary) = self.terminal_secondary.take() else {
+            self.show_status("当前没有终端分屏");
+            return;
+        };
+        let previous = std::mem::replace(&mut self.terminal, secondary);
+        self.terminal.focused = true;
+        self.terminal.active = true;
+        let mut previous = previous;
+        previous.focused = false;
+        self.terminal_secondary = Some(previous);
+        self.show_status("已切换分屏焦点");
+        self.window.request_redraw();
+    }
+
+    fn terminal_secondary_view(&mut self) -> Option<TerminalView> {
+        let secondary = self.terminal_secondary.take()?;
+        let primary = std::mem::replace(&mut self.terminal, secondary);
+        let view = self.terminal_view();
+        let secondary = std::mem::replace(&mut self.terminal, primary);
+        self.terminal_secondary = Some(secondary);
+        view
     }
 
     pub fn terminal_running(&self) -> bool {

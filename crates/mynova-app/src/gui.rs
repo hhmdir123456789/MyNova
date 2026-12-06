@@ -322,6 +322,7 @@ pub struct GuiApp {
     pub snippet_index: usize,
     pub terminal: TerminalState,
     pub terminal_sessions: Vec<TerminalState>,
+    pub terminal_secondary: Option<TerminalState>,
     pub terminal_active: usize,
     pub mouse_anchor: Option<usize>,
     pub mouse_dragging: bool,
@@ -512,6 +513,7 @@ impl GuiApp {
             snippet_index: 0,
             terminal: TerminalState::new(),
             terminal_sessions: Vec::new(),
+            terminal_secondary: None,
             terminal_active: 0,
             mouse_anchor: None,
             mouse_dragging: false,
@@ -1547,6 +1549,8 @@ impl GuiApp {
             "跳转到行" => self.goto_line = Some(String::new()),
             "切换主题" => self.toggle_theme(),
             "终端" => self.toggle_terminal(),
+            "终端：左右分屏" => self.toggle_terminal_split(),
+            "终端：切换分屏焦点" => self.toggle_terminal_focus(),
             "诊断" => self.toggle_diagnostics(),
             "问题" => self.toggle_problems(),
             "关闭标签" => self.close_tab(),
@@ -2179,7 +2183,7 @@ impl GuiApp {
         } else {
             mynova_gpu::RIGHT_RAIL_WIDTH
         };
-        let x = (width - right - 64.0).max(0.0);
+        let x = (width - right - 64.0 - 60.0).max(0.0);
         (x, EDITOR_TOP, 60.0, (self.content_bottom() - EDITOR_TOP).max(1.0))
     }
 
@@ -5537,6 +5541,14 @@ impl GuiApp {
                     self.terminal_new();
                     return true;
                 }
+                if ch.eq_ignore_ascii_case("d") {
+                    self.toggle_terminal_split();
+                    return true;
+                }
+                if ch.eq_ignore_ascii_case("j") {
+                    self.toggle_terminal_focus();
+                    return true;
+                }
                 if let Ok(index) = ch.parse::<usize>() {
                     if (1..=9).contains(&index) {
                         self.terminal_switch(index - 1);
@@ -8049,6 +8061,7 @@ impl GuiApp {
         };
 
         let terminal_view = self.terminal_view();
+        let terminal_secondary_view = self.terminal_secondary_view();
 
         let modal_view = self.modal_view();
 
@@ -8228,6 +8241,7 @@ impl GuiApp {
                 },
             ),
             terminal: terminal_view.clone(),
+            terminal_secondary: terminal_secondary_view,
             modal: modal_view,
             status,
             total_lines: total,
@@ -8493,6 +8507,13 @@ impl GuiApp {
                 "custom_theme": self.custom_theme_loaded,
                 "theme_bg": self.theme.bg,
                 "inlay_hints": frame.lines.iter().filter(|line| line.hint.is_some()).count(),
+                "terminal_split": self.terminal_secondary.is_some(),
+                "terminal_secondary_rows": frame.terminal_secondary.as_ref().map(|view| {
+                    view.rows
+                        .iter()
+                        .map(|row| row.iter().map(|(text, _, _)| text.clone()).collect::<String>())
+                        .collect::<Vec<String>>()
+                }).unwrap_or_default(),
                 "terminal": {
                     "active": self.terminal_active + 1,
                     "total": self.terminal_sessions.len() + 1,
@@ -9006,6 +9027,8 @@ const PALETTE_COMMANDS: &[&str] = &[
     "跳转到行",
     "切换主题",
     "终端",
+    "终端：左右分屏",
+    "终端：切换分屏焦点",
     "诊断",
     "问题",
     "关闭标签",
@@ -9223,6 +9246,8 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("reload file", "重新加载文件"),
         ("settings", "设置"),
         ("toggle right panel", "切换右侧面板"),
+    ("terminal split", "终端：左右分屏"),
+    ("terminal focus", "终端：切换分屏焦点"),
         ("content outline", "内容面板：大纲"),
         ("content search", "内容面板：搜索"),
         ("tree refresh", "侧栏：刷新"),

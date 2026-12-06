@@ -352,6 +352,7 @@ pub struct Frame {
     pub submenu: Option<ContextMenuView>,
     pub h_scrollbar: Option<HScrollbar>,
     pub terminal: Option<TerminalView>,
+    pub terminal_secondary: Option<TerminalView>,
     pub modal: Option<ModalView>,
     pub status: String,
     pub total_lines: usize,
@@ -2275,13 +2276,61 @@ impl Renderer {
             let _ = button_x;
         }
 
+        if let Some(secondary) = &frame.terminal_secondary {
+            let panel_top = content_bottom;
+            let x = width / 2.0;
+            let pane_w = width - x;
+            self.push_rect(
+                x,
+                panel_top,
+                pane_w,
+                PANEL_H,
+                self.color(secondary.bg, 1.0),
+                &mut vertices,
+            );
+            self.push_rect(
+                x,
+                panel_top,
+                1.0,
+                PANEL_H,
+                self.color(dim(secondary.title_fg), 1.0),
+                &mut vertices,
+            );
+            let title = self.fit_text(&secondary.title, SMALL_PX, pane_w - 20.0);
+            self.push_text(
+                &title,
+                x + 10.0,
+                panel_top + PANEL_TITLE_H / 2.0 + self.ascent(SMALL_PX) / 2.0,
+                SMALL_PX,
+                self.color(secondary.title_fg, 1.0),
+                &mut vertices,
+            );
+            let max_rows = ((PANEL_H - PANEL_TITLE_H) / PANEL_LINE_H)
+                .floor()
+                .max(1.0) as usize;
+            let start = secondary.rows.len().saturating_sub(max_rows);
+            for (row_index, row) in secondary.rows.iter().skip(start).enumerate() {
+                let text: String = row.iter().map(|(text, _, _)| text.clone()).collect();
+                let text = self.fit_text(&text, SMALL_PX, pane_w - 20.0);
+                self.push_text(
+                    &text,
+                    x + 10.0,
+                    panel_top + PANEL_TITLE_H + row_index as f32 * PANEL_LINE_H
+                        + self.ascent(SMALL_PX),
+                    SMALL_PX,
+                    self.color(secondary.title_fg, 1.0),
+                    &mut vertices,
+                );
+            }
+        }
+
         if let Some(minimap) = &frame.minimap {
             let right = if self.clip_right.is_finite() {
                 self.clip_right
             } else {
                 width
             };
-            let x = right.max(0.0);
+            let x = (right - 60.0).max(0.0);
             let y = EDITOR_TOP;
             let height = (content_bottom - y).max(1.0);
             if minimap.total > 0 {

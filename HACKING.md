@@ -1670,3 +1670,14 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - 截图 `docs/e2e/quickfixapply.png`（第 3 行显示 `GOODreturn value`，按 mock 的 range 替换）。
 - 这补上了之前“pyright 返回 0 个 action”的空白：**apply 链路已验证**；真实 pyright 场景仍取决于服务端是否返回 action。
 - E2E **76（默认 72 + opt-in 4）**，测试 266。
+### 3.97 B3-4 收口：终端左右分屏（2026-12-07）
+
+- `terminal_secondary: Option<TerminalState>` + `terminal_secondary_view()`：
+  临时 swap 主/副状态复用 `terminal_view()`，Frame 增加 `terminal_secondary`。
+- Renderer：右半屏不透明覆盖 + 分隔线 + 独立标题/行文本（主窗仍按全宽绘制，被右窗遮住）。
+- 快捷键：`Ctrl+Shift+D` 开关分屏，`Ctrl+Shift+J` 交换焦点（self.terminal 始终是焦点窗）；
+  PTY 分屏时列数减半（resize_terminal）。
+- E2E `terminalsplit`：左窗 left1/left2，切焦点后右窗 right1；断言 focused/secondary rows，通过；
+  截图 `docs/e2e/terminalsplit.png`。
+- 限制：固定 50/50，不能拖动分隔线；副窗输入通过交换焦点实现；标题都显示 `[1/1]`。
+- E2E **77（默认 73 + opt-in 4）**。
