@@ -1,0 +1,9 @@
+[package]
+name = "mynova"
+version = "0.6.1"
+edition = 2021
+debug = true
+# a comment
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }

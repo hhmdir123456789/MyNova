@@ -369,10 +369,6 @@ impl LspClient {
         Some(lines)
     }
 
-    fn label_str(_: &Value) -> &str {
-        ""
-    }
-
     /// `textDocument/codeAction`：返回标题 + WorkspaceEdit（没有 edit 的 command 先跳过）。
     pub fn code_actions(
         &self,

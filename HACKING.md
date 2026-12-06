@@ -1650,3 +1650,14 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - 限制：**不是 LSP `textDocument/inlayHint`**，只做字面量推断；函数返回类型/参数名提示未做；
   没有开关命令（默认开）。
 - E2E **73（默认 69 + opt-in 4）**，单测 264。
+### 3.95 B4 收口：TOML + Markdown 语法树（2026-12-07）
+
+- 增加 `tree-sitter-toml-ng`、`tree-sitter-md`；`treesitter_hl` 支持 python/json/toml/markdown。
+- 非叶子 token：whole-node 处理 `string/basic_string/literal_string`、Markdown
+  `atx_heading/setext_heading`、`fenced_code_block/indented_code_block/code_span`、`block_quote`；
+  TOML `bare_key/quoted_key/dotted_key` 着色为 Function，`boolean` 为 Keyword。
+- 修复：之前只处理叶子，TOML `string` 节点有子节点导致字符串不着色；改为整节点 push。
+- E2E：`tomlsyntax`、`mdsyntax` 通过，截图 `docs/e2e/tomlsyntax.png`、`docs/e2e/mdsyntax.png`；
+  单测新增 `toml_marks_key_string_and_bool`、`markdown_marks_heading_and_code_block`；
+  测试 **266 passed**，E2E **75（默认 71 + opt-in 4）**。
+- 限制：Markdown 多行 fenced code 只着色首行（push_range 按起始行）；粗体/斜体未单独着色。

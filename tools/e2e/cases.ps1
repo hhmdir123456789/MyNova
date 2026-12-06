@@ -1619,6 +1619,24 @@ $cases = @(
         Expect = 'Inlay Hints：字面量赋值行末显示 : int/: str/: list/: bool'
     },
     @{
+        Name   = 'tomlsyntax'
+        Fast        = $true
+        Fixture = 'syntax.toml'
+        Keys   = 'ESC'
+        PostMs = 500
+        Png    = 'tomlsyntax.png'
+        Expect = 'Tree-sitter TOML：key/字符串/数字/布尔/注释着色'
+    },
+    @{
+        Name   = 'mdsyntax'
+        Fast        = $true
+        Fixture = 'syntax.md'
+        Keys   = 'ESC'
+        PostMs = 500
+        Png    = 'mdsyntax.png'
+        Expect = 'Tree-sitter Markdown：标题/代码块/引用着色'
+    },
+    @{
         Name   = 'menu'
         Fast        = $true
         Keys   = 'ESC,CTRL+SHIFT+P,toggle,ENTER,ALT+E'
