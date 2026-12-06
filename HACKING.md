@@ -1466,3 +1466,15 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - **首次绿色 run**：<https://github.com/hhmdir123456789/MyNova/actions/runs/47679774760>
   （commit `82f3c56`）：test 矩阵通过，workflow 结论 success；e2e-windows 仍展示失败但被
   `continue-on-error` 放行，artifact 照常上传。
+### 3.78 Windows 安装包（2026-12-07）
+
+- `scripts/build_installer.ps1`：release 构建 → 组装 `dist\MyNova-0.6.0\` → 便携 zip →
+  调用本机 Inno Setup 6 的 `ISCC.exe` 生成 `dist\MyNova-Setup-0.6.0.exe`。
+- `packaging/mynova.iss`：per-user（`PrivilegesRequired=lowest`，装到
+  `{localappdata}\Programs\MyNova`）、开始菜单/可选桌面快捷方式、卸载项、启动项；
+  `SetupIconFile` 用脚本生成的 `packaging/mynova.ico`（256 PNG-in-ICO）。
+- 实测：release `mynova-app.exe` 20.7 MB、`mynova-mcp.exe` 0.7 MB；安装包 **6.99 MB**，
+  便携 zip 7.8 MB；`/VERYSILENT /DIR=...` 静默安装 → 文件齐全 → `unins000.exe` 静默卸载后目录清空；
+  安装后的 `mynova-app.exe` 启动正常。
+- 坑：本机 Inno 6.7.3 不自带 `ChineseSimplified.isl`，安装向导暂用英文（任务描述仍中文）；
+  换中文需补该语言文件。
