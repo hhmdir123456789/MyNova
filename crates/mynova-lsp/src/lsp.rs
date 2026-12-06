@@ -267,6 +267,24 @@ impl LspClient {
             .sum()
     }
 
+    /// 全部文件的诊断快照（按文件、行、列排序），供 Problems 面板使用。
+    pub fn all_diagnostics(&self) -> Vec<(PathBuf, Diagnostic)> {
+        let mut out = Vec::new();
+        if let Ok(map) = self.diagnostics.lock() {
+            for (path, list) in map.iter() {
+                for diag in list {
+                    out.push((path.clone(), diag.clone()));
+                }
+            }
+        }
+        out.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then(a.1.line.cmp(&b.1.line))
+                .then(a.1.col.cmp(&b.1.col))
+        });
+        out
+    }
+
     /// 诊断快照代号：每次收到 publishDiagnostics 自增，GUI 用它决定何时重绘。
     pub fn diagnostics_version(&self) -> i64 {
         self.diagnostics_version.load(Ordering::SeqCst)

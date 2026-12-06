@@ -259,6 +259,7 @@ pub struct GuiApp {
     /// 项目搜索的内容缓存（跨查询复用，mtime 失效）。
     pub search_index: explorer::SearchIndex,
     pub panel: BottomPanel,
+    pub problems_panel: bool,
     pub lsp: LspState,
     pub debug: DebugUi,
     /// WASM 沙箱面板内容（`None` 表示没跑过）。
@@ -320,6 +321,7 @@ pub struct GuiApp {
     pub context_items: Vec<String>,
     pub context_kind: u8,
     pub context_tab: Option<usize>,
+    pub tab_scroll: usize,
     /// 正在拖拽的标签下标（标签拖拽重排）。
     pub tab_drag: Option<usize>,
     /// 条件断点输入：(行号, 已输入文本)。
@@ -452,6 +454,7 @@ impl GuiApp {
             sidebar: Sidebar::new(),
             search_index: explorer::SearchIndex::new(),
             panel: BottomPanel::new(),
+            problems_panel: false,
             lsp: LspState::new(),
             debug: DebugUi::new(),
             wasm_lines: None,
@@ -493,6 +496,7 @@ impl GuiApp {
             context_items: Vec::new(),
             context_kind: 0,
             context_tab: None,
+            tab_scroll: 0,
             tab_drag: None,
             condition_input: None,
             eval_input: None,
@@ -1518,6 +1522,7 @@ impl GuiApp {
             "切换主题" => self.toggle_theme(),
             "终端" => self.toggle_terminal(),
             "诊断" => self.toggle_diagnostics(),
+            "问题" => self.toggle_problems(),
             "关闭标签" => self.close_tab(),
             "方案列表" => self.toggle_schemes(),
             "导出方案" => self.export_scheme_selected(),
@@ -1960,6 +1965,7 @@ impl GuiApp {
         self.saved_text = self.tabs[index].saved.clone();
         self.active = index;
         self.scroll_x = 0.0;
+        self.ensure_active_tab_visible();
         self.update_title();
         self.window.request_redraw();
     }
@@ -2007,11 +2013,33 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn tab_capacity(&self) -> usize {
+        let width = self.renderer.size().width as f32;
+        (((width - TAB_START_X - 8.0) / TAB_WIDTH).floor() as usize).max(1)
+    }
+
+    fn ensure_active_tab_visible(&mut self) {
+        let cap = self.tab_capacity();
+        if self.active >= self.tab_scroll + cap {
+            self.tab_scroll = self.active + 1 - cap;
+        }
+        if self.active < self.tab_scroll {
+            self.tab_scroll = self.active;
+        }
+        self.tab_scroll = self
+            .tab_scroll
+            .min(self.tabs.len().saturating_sub(cap));
+    }
+
     fn tab_titles(&self) -> Vec<String> {
-        self.tabs
+        let cap = self.tab_capacity();
+        let start = self.tab_scroll.min(self.tabs.len());
+        let end = (start + cap).min(self.tabs.len());
+        self.tabs[start..end]
             .iter()
             .enumerate()
-            .map(|(index, tab)| {
+            .map(|(offset, tab)| {
+                let index = start + offset;
                 let (name, modified) = if index == self.active {
                     (&self.editor.file_name, self.is_modified)
                 } else {
@@ -2318,15 +2346,16 @@ impl GuiApp {
         // 顶栏：标签切换
         if y <= TOP_BAR_HEIGHT && !self.editor.is_find_mode {
             let titles = self.tab_titles();
-            let index = ((x - TAB_START_X) / TAB_WIDTH).floor();
-            if index >= 0.0 {
-                let index = index as usize;
+            let local = ((x - TAB_START_X) / TAB_WIDTH).floor();
+            if local >= 0.0 {
+                let local = local as usize;
                 let width = self.renderer.size().width as f32;
-                if index < titles.len()
-                    && TAB_START_X + (index as f32 + 1.0) * TAB_WIDTH <= width
+                if local < titles.len()
+                    && TAB_START_X + (local as f32 + 1.0) * TAB_WIDTH <= width
                 {
+                    let index = (self.tab_scroll + local).min(self.tabs.len() - 1);
                     // 标签右侧 20px 是关闭按钮；更左边是切换。
-                    let close_left = TAB_START_X + index as f32 * TAB_WIDTH + TAB_WIDTH - 20.0;
+                    let close_left = TAB_START_X + local as f32 * TAB_WIDTH + TAB_WIDTH - 20.0;
                     if x >= close_left {
                         self.switch_tab(index);
                         self.close_tab();
@@ -2420,13 +2449,14 @@ impl GuiApp {
     pub fn on_mouse_right_down(&mut self, x: f32, y: f32) -> bool {
         // 标签右键：关闭其他/关闭右侧/固定/关闭
         if y <= TOP_BAR_HEIGHT && !self.editor.is_find_mode {
-            let index = ((x - TAB_START_X) / TAB_WIDTH).floor();
-            if index >= 0.0 {
-                let index = index as usize;
+            let local = ((x - TAB_START_X) / TAB_WIDTH).floor();
+            if local >= 0.0 {
+                let local = local as usize;
                 let width = self.renderer.size().width as f32;
-                if index < self.tabs.len()
-                    && TAB_START_X + (index as f32 + 1.0) * TAB_WIDTH <= width
+                if local < self.tab_titles().len()
+                    && TAB_START_X + (local as f32 + 1.0) * TAB_WIDTH <= width
                 {
+                    let index = (self.tab_scroll + local).min(self.tabs.len() - 1);
                     self.switch_tab(index);
                     self.context_tab = Some(index);
                     let pinned = self.tabs[index].pinned;
@@ -2677,7 +2707,7 @@ impl GuiApp {
             if y <= TOP_BAR_HEIGHT {
                 let target = ((x - TAB_START_X) / TAB_WIDTH).floor();
                 if target >= 0.0 {
-                    let to = target as usize;
+                    let to = (self.tab_scroll + target as usize).min(self.tabs.len().saturating_sub(1));
                     if to < self.tabs.len() && to != from {
                         self.tabs.swap(from, to);
                         if self.active == from {
@@ -2766,6 +2796,21 @@ impl GuiApp {
 
     pub fn on_mouse_wheel(&mut self, lines: f32) {
         if lines == 0.0 {
+            return;
+        }
+        let (mx, my) = self.cursor_pos;
+        if my <= TOP_BAR_HEIGHT && !self.editor.is_find_mode {
+            let max = self
+                .tabs
+                .len()
+                .saturating_sub(self.tab_capacity());
+            if lines > 0.0 {
+                self.tab_scroll = (self.tab_scroll + 1).min(max);
+            } else {
+                self.tab_scroll = self.tab_scroll.saturating_sub(1);
+            }
+            let _ = mx;
+            self.window.request_redraw();
             return;
         }
         // 终端面板：滚轮回看历史 / 鼠标上报
@@ -6510,6 +6555,10 @@ impl GuiApp {
                         self.update_title();
                         return true;
                     }
+                    "m" if shift => {
+                        self.toggle_problems();
+                        return true;
+                    }
                     "l" if shift => {
                         self.select_all_occurrences();
                         return true;
@@ -6919,6 +6968,18 @@ impl GuiApp {
             self.panel.title = "诊断".to_string();
         }
         self.ensure_cursor_visible();
+        self.window.request_redraw();
+    }
+
+    pub fn toggle_problems(&mut self) {
+        if self.panel.visible && self.problems_panel {
+            self.panel.visible = false;
+            self.problems_panel = false;
+        } else {
+            self.panel.visible = true;
+            self.problems_panel = true;
+            self.lsp.show_diagnostics = false;
+        }
         self.window.request_redraw();
     }
 
@@ -8186,7 +8247,7 @@ const MENUS: &[(&str, &[&str])] = &[
     ("查找", &["查找", "替换", "与磁盘比较", "逐块对比", "冲突块"]),
     (
         "视图",
-        &["切换主题", "终端", "诊断", "大纲", "清空崩溃备份", "设置", "切换右侧面板", "折叠/展开当前块"],
+        &["切换主题", "终端", "诊断", "问题", "大纲", "清空崩溃备份", "设置", "切换右侧面板", "折叠/展开当前块"],
     ),
     (
         "方案",
@@ -8210,6 +8271,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "切换主题",
     "终端",
     "诊断",
+    "问题",
     "关闭标签",
     "关于 MyNova",
     "与磁盘比较",

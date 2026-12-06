@@ -3,6 +3,48 @@
 impl GuiApp {
     fn panel_view(&mut self) -> Option<PanelView> {
             if self.panel.visible {
+                if self.problems_panel {
+                    let diags = self
+                        .lsp
+                        .client
+                        .as_ref()
+                        .map(|client| client.all_diagnostics())
+                        .unwrap_or_default();
+                    let mut lines: Vec<PanelLine> = Vec::new();
+                    if diags.is_empty() {
+                        lines.push(PanelLine {
+                            text: "没有诊断（LSP 未启动，或当前没有报错/警告）".to_string(),
+                            color: self.theme.status_fg,
+                        });
+                    }
+                    for (path, diag) in diags.iter().take(200) {
+                        let file = path
+                            .file_name()
+                            .map(|name| name.to_string_lossy().to_string())
+                            .unwrap_or_else(|| path.display().to_string());
+                        let color = match diag.severity {
+                            1 => [230, 110, 110],
+                            2 => [220, 190, 90],
+                            _ => [120, 170, 220],
+                        };
+                        lines.push(PanelLine {
+                            text: format!(
+                                "{}:{}:{}  {}",
+                                file,
+                                diag.line + 1,
+                                diag.col + 1,
+                                diag.message
+                            ),
+                            color,
+                        });
+                    }
+                    return Some(PanelView {
+                        title: format!("问题 ({})  Ctrl+Shift+M 关闭", diags.len()),
+                        lines,
+                        bg: self.theme.gutter_bg,
+                        title_fg: self.theme.status_fg,
+                    });
+                }
                 if self.debug.active {
                     let mut lines: Vec<PanelLine> = Vec::new();
                     lines.push(PanelLine {

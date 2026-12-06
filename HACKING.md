@@ -1529,3 +1529,13 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - 标题栏固定标记用 `[P] `（ASCII，缺系统字体也能显示）；右键菜单复用现有 `context_kind/context_items`。
 - E2E 新增 `tabmenu`（Ctrl+N 开第二标签 → 右键 → 截图），结果通过；截图 `docs/e2e/tabmenu.png`。
 - 计数：单测 **260**；E2E **60（默认 56 + opt-in 4）**。
+### 3.83 B2：标签溢出滚动 + Problems 面板（2026-12-07）
+
+- 标签栏溢出：`tab_scroll` + `tab_capacity()`，滚轮在顶栏滚动标签；`tab_titles()` 只渲染可见窗口，
+  点击/右键/拖拽都换算成全局索引；切换标签时自动保证可见。
+- Problems 面板：`Ctrl+Shift+M`（或 视图 → 问题）打开底部面板，聚合
+  `LspClient::all_diagnostics()`（按文件/行/列排序），标题显示 `问题 (N)`；
+  空列表提示“LSP 未启动或没有报错”。当前为只读列表，双击跳转下一步做。
+- E2E 新增 `problems`（打开面板 + 断言 `panel.title` 以“问题”开头），通过；
+  截图 `docs/e2e/problems.png`。
+- 计数：E2E **61（默认 57 + opt-in 4）**。
