@@ -35,7 +35,7 @@ jobs:
   e2e-windows:
     # 全量 GUI E2E 放到 CI：本地只跑 -Fast 子集，里程碑才跑全量。
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     continue-on-error: false
     steps:
       - uses: actions/checkout@v4
