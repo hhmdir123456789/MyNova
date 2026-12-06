@@ -1436,3 +1436,12 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - 退出码：0 就绪/已触发，1 预检失败，2 没有 remote。
 - 本机无 remote/gh，实测输出“建仓库 → git remote add → push”的下一步命令，退出 2（符合预期）。
 - `ci_check.ps1` 增加对该脚本的 BOM + 解析检查（6 项 PASS）。
+### 3.75 GitHub 首次远端运行（2026-12-06）
+
+- 创建并推送仓库 <https://github.com/hhmdir123456789/MyNova>（`937739d`）。
+- 结果：`test (ubuntu-latest)` ✅、`test (windows-latest)` ✅；
+  `e2e-windows` 的 build + 文档门禁通过，但**全量 E2E 跑 36.7 分钟后被 40 分钟 job timeout 取消**，
+  artifact 已上传。hosted runner 明显比本地慢（本地约 12–15 分钟）。
+- 修复：`e2e-windows.timeout-minutes` 40 → 90（提交 `6278ff6`）；推送时 GitHub 网络间歇性
+  `Connection reset`，正在后台重试推送，推送成功后会自动触发新一轮。
+- 顺带发现：push 与 workflow_dispatch 同时触发会被 `concurrency` 取消其一，后续只保留一种触发。

@@ -71,3 +71,13 @@ pwsh -File tools/ci_first_run.ps1 -Push -Watch
 
 脚本做的事：`docs_check -SkipTests -FailOnChange` → `ci_check` → 检查 remote →（可选）push →
 （有 `gh` 时）`gh workflow run ci.yml`。没有 `gh` 会直接给出网页操作提示。
+## 首次远端运行（2026-12-06）
+
+- 仓库：<https://github.com/hhmdir123456789/MyNova>（首次推送 `937739d`）。
+- **test (ubuntu-latest)**：✅ success（构建 + 全部测试，2.5 分钟）。
+- **test (windows-latest)**：✅ success（3.8 分钟）。
+- **e2e-windows**：build/docs gate 通过；`运行全量 E2E` 在 **40 分钟 job timeout** 被取消
+  （实际跑了 36.7 分钟，artifact 已上传）。判断是 hosted runner 上 54 条 GUI 用例太慢，
+  已把 `timeout-minutes` 从 40 提到 **90**（提交 `6278ff6`），待推送后重跑。
+- 首次 push 同时触发 push run 与 workflow_dispatch run，`concurrency` 取消了后者；
+  后续只保留 push/单次 dispatch 即可。
