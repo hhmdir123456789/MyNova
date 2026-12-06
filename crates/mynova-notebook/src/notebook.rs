@@ -426,16 +426,39 @@ pub fn inline_image(bytes: &[u8], max_w: u32, max_h: u32) -> Option<(u32, u32, V
     let out_h = max_h.max(1).min(height as u32);
     let mut pixels = Vec::with_capacity((out_w * out_h) as usize);
     for row in 0..out_h as usize {
-        let y = row * height / out_h as usize;
+        let y0 = row * height / out_h as usize;
+        let y1 = (((row + 1) * height + out_h as usize - 1) / out_h as usize)
+            .max(y0 + 1)
+            .min(height);
         for col in 0..out_w as usize {
-            let x = col * width / out_w as usize;
-            let offset = (y * width + x) * channels;
-            let rgb = if channels >= 3 {
-                [buffer[offset], buffer[offset + 1], buffer[offset + 2]]
-            } else {
-                [buffer[offset], buffer[offset], buffer[offset]]
-            };
-            pixels.push(rgb);
+            let x0 = col * width / out_w as usize;
+            let x1 = (((col + 1) * width + out_w as usize - 1) / out_w as usize)
+                .max(x0 + 1)
+                .min(width);
+            let mut sum = [0u32; 3];
+            let mut count = 0u32;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let offset = (y * width + x) * channels;
+                    if channels >= 3 {
+                        sum[0] += buffer[offset] as u32;
+                        sum[1] += buffer[offset + 1] as u32;
+                        sum[2] += buffer[offset + 2] as u32;
+                    } else {
+                        let value = buffer[offset] as u32;
+                        sum[0] += value;
+                        sum[1] += value;
+                        sum[2] += value;
+                    }
+                    count += 1;
+                }
+            }
+            let count = count.max(1);
+            pixels.push([
+                (sum[0] / count) as u8,
+                (sum[1] / count) as u8,
+                (sum[2] / count) as u8,
+            ]);
         }
     }
     Some((out_w, out_h, pixels))
@@ -479,6 +502,10 @@ mod tests {
         assert_eq!(pixels.len(), 8);
         assert_eq!(pixels[0], [0, 0, 0]);
         assert_eq!(pixels[3], [255, 255, 255]);
+        // 2×1 平均降采样：左上块 (0+64+255+128)/4 ≈ 112。
+        let (width, height, avg) = inline_image(&bytes, 2, 1).unwrap();
+        assert_eq!((width, height), (2, 1));
+        assert!(avg[0][0].abs_diff(112) <= 1, "{avg:?}");
     }
 
     #[test]

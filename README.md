@@ -71,7 +71,7 @@
 cargo build --release --bin mynova-app
 cargo run --release --bin mynova-app -- README.md
 cargo run --release --bin mynova-app -- path/to/project   # 打开文件夹
-cargo test --workspace        # 258 passed（2026-12-06）
+cargo test --workspace        # 259 passed（2026-12-06）
 pwsh -File tools\docs_check.ps1 -Write   # 同步 README/STATE 的测试数与 E2E 用例数
 ```
 
@@ -129,7 +129,7 @@ powershell -ExecutionPolicy Bypass -File scripts\import-wsl-alpine.ps1
 
 ## 端到端验证记录（2026-12-04）
 
-- `cargo test --workspace` → **258 passed, 0 failed**（2026-12-06），0 warning
+- `cargo test --workspace` → **259 passed, 0 failed**（2026-12-06），0 warning
 - 启动窗口后键入 `abc`，Ctrl+S → 磁盘文件出现 `abc`
 - 键入 `abc`，Ctrl+Z，Ctrl+S → 磁盘文件回到原文，没有 `abc`
 - 打开 120 行文件，连按 3 次 PageDown → 窗口显示 `LINE 051`–`LINE 076`
@@ -349,7 +349,7 @@ target\debug\mynova-mcp.exe
 | notebook_edit_cell | root?, path, index, source | 改源码并按 `.py`/`.ipynb` 格式原子写回 |
 | notebook_run_cell | root?, path, index | 新内核顺序执行 0..=index 的 code cell（确定性前缀），输出写 sidecar |
 | notebook_run_all | root?, path | 新内核执行全部 code cell，输出写 sidecar（GUI 自动载入） |
-| notebook_outputs | root?, path | 读 `.mynova/notebook/<stem>/outputs.json` sidecar |\n| notebook_gui_run_cell | index（port/token 可省） | 连 GUI 本地内核服务（`Notebook：启动本地内核服务`）；默认从环境变量 `MYNOVA_NOTEBOOK_IPC` / `MYNOVA_NOTEBOOK_IPC_TOKEN` 读（GUI stdout 会打印这一行） |
+| notebook_outputs | root?, path | 读 `.mynova/notebook/<stem>/outputs.json` sidecar |\n| notebook_gui_run_cell | index（port/token 可省） | 连 GUI 本地内核服务（`Notebook：启动本地内核服务`）；port/token 依次取参数、`MYNOVA_NOTEBOOK_IPC*` 环境变量、`.mynova/notebook/ipc.json`（bundle 已配 `MYNOVA_NOTEBOOK_IPC_FILE`） |
 
 说明：`path` 相对路径按 `root` 解析；`notebook_run_*` 使用 `MYNOVA_PYTHON`（默认 python）
 和 `tools/notebook_kernel.py`（可用 `MYNOVA_NOTEBOOK_KERNEL` 覆盖）；`notebook_edit_cell`
@@ -371,4 +371,4 @@ target\debug\mynova-mcp.exe
 - 多光标：状态栏显示 N 光标；Esc 清除额外光标；Tab/Shift+Tab、Enter、粘贴均支持全部光标（一步撤销）。
 - 新增 重新加载文件（别名 
 eload file）：按磁盘重读，保留编码/换行，可撤销。
-- 测试基线：258 passed，0 warnings（2026-12-05）。
+- 测试基线：259 passed，0 warnings（2026-12-05）。

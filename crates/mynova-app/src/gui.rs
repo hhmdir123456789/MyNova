@@ -3662,6 +3662,7 @@ impl GuiApp {
         if self.notebook_ipc.take().is_some() {
             self.notebook_ipc_port = 0;
             self.notebook_ipc_token.clear();
+            let _ = std::fs::remove_file(".mynova/notebook/ipc.json");
             self.show_status("Notebook 内核服务已关闭");
             self.window.request_redraw();
         }
@@ -3693,8 +3694,19 @@ impl GuiApp {
                     "MYNOVA_NOTEBOOK_IPC=127.0.0.1:{} MYNOVA_NOTEBOOK_IPC_TOKEN={}",
                     self.notebook_ipc_port, self.notebook_ipc_token
                 );
+                let ipc_path = std::path::Path::new(".mynova/notebook/ipc.json");
+                if let Some(parent) = ipc_path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::write(
+                    ipc_path,
+                    format!(
+                        "{{\"port\":{},\"token\":\"{}\"}}\n",
+                        self.notebook_ipc_port, self.notebook_ipc_token
+                    ),
+                );
                 self.show_status(&format!(
-                    "Notebook 内核服务已启动：127.0.0.1:{}（token 只走 stdout）",
+                    "Notebook 内核服务已启动：127.0.0.1:{}（token 只走 stdout / .mynova/notebook/ipc.json）",
                     self.notebook_ipc_port
                 ));
             }

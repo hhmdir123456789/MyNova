@@ -6,4 +6,6 @@
         transport: stdio
         command: 'C:\Users\86545\PycharmProjects\pythonProject3\venv\MyNova\target\debug\mynova-mcp.exe'
         args: []
+        env:
+          MYNOVA_NOTEBOOK_IPC_FILE: 'C:\Users\86545\PycharmProjects\pythonProject3\venv\MyNova\.mynova\notebook\ipc.json'
         failOnStartupError: true

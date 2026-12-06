@@ -1298,7 +1298,7 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   `Notebook：查看已有输出` 展示。单测覆盖 rich-42 / image / html / javascript；E2E `notebookoutputs`。
 - **CI**：仍无 remote/gh，第 4 项**无法远端首跑**，只保留本地预检与 `docs/CI.md` 步骤。
 
-计数：`cargo test --workspace` **258 passed / 22 套件 / 0 warning**；E2E 默认 53 条
+计数：`cargo test --workspace` **259 passed / 22 套件 / 0 warning**；E2E 默认 53 条
 （+opt-in 4 条，共 57 条）。
 
 ### 3.64 共享内核 IPC、图片查看、表格富输出（2026-12-06）
@@ -1316,7 +1316,7 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   解析失败退回 `[html] ...`。E2E fixture `outputs.ipynb` 含表格，断言 `[table] a | b`。
 - **CI**：仍无 remote/gh，第 4 项无法远端首跑；本地预检已过。
 
-计数：`cargo test --workspace` **258 passed / 22 套件 / 0 warning**；E2E 默认 53 条
+计数：`cargo test --workspace` **259 passed / 22 套件 / 0 warning**；E2E 默认 53 条
 （+opt-in 4 条，共 57 条）。
 
 ### 3.65 IPC token、表格对齐、PNG 字符缩略图（2026-12-06）
@@ -1333,7 +1333,7 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   把前两张图画进面板。**这是字符缩略图，不是 GPU 纹理内嵌**。
 - **CI**：无 remote/gh，仍无法远端首跑；本地 `ci_check -RunBuild` 已过。
 
-计数：`cargo test --workspace` **258 passed / 22 套件 / 0 warning**；E2E 默认 53 条
+计数：`cargo test --workspace` **259 passed / 22 套件 / 0 warning**；E2E 默认 53 条
 （+opt-in 4 条，共 57 条）。
 
 ### 3.66 面板内嵌 RGB 图片、CJK 宽度、token 生命周期（2026-12-06）
@@ -1350,7 +1350,7 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   不再出现在状态栏。
 - **CI**：无 remote/gh，第 4 项仍无法远端首跑。
 
-计数：`cargo test --workspace` **258 passed / 22 套件 / 0 warning**；E2E 默认 54 条
+计数：`cargo test --workspace` **259 passed / 22 套件 / 0 warning**；E2E 默认 54 条
 （+opt-in 4 条，共 58 条）。
 
 ### 3.67 wgpu 纹理图片、图文共存、token 只走 stdout（2026-12-06）
@@ -1369,10 +1369,23 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   改成 `BufReader::read_line` + 10s 超时后手工验证 `run_cell` 正常回 `hello notebook`。
 - **CI**：无 remote/gh，仍无法远端首跑。
 
-计数：`cargo test --workspace` **258 passed / 22 套件 / 0 warning**；E2E 默认 54 条
+计数：`cargo test --workspace` **259 passed / 22 套件 / 0 warning**；E2E 默认 54 条
 （+opt-in 4 条，共 58 条）。
 
-### 3.68 图片独立行、MCP 环境变量收 token（2026-12-06）
+### 3.69 图片 box-filter 降采样、IPC 文件 + bundle 环境变量（2026-12-06）
+
+- **图片质量**：`inline_image` 从最近邻改成 **box filter 面积平均**（按输出像素覆盖的
+  源块求均值），仍 256×128 上限、纹理线性采样；单测加 4×2→2×1 的平均值断言。
+- **IPC 文件交付**：`Notebook：启动本地内核服务` 同时写 `.mynova/notebook/ipc.json`
+  （`{"port","token"}`），关闭/退出时删除；MCP `notebook_gui_run_cell` 解析顺序：
+  args → 环境变量 → IPC 文件（`MYNOVA_NOTEBOOK_IPC_FILE`，默认 `.mynova/notebook/ipc.json`）。
+  单测新增 `notebook_gui_run_cell_reads_ipc_file`（清空 env、只留文件，假 server 断言 token）。
+- **bundle 配置**：`integrations/dsh-mynova-mcp/cordis.patch.yml` 给 mcp-client 加
+  `env.MYNOVA_NOTEBOOK_IPC_FILE` 指向仓库内 ipc.json，装 bundle 后无需手工 export。
+- **CI**：无 remote/gh，仍无法远端首跑。
+
+计数：`cargo test --workspace` **259 passed / 22 套件 / 0 warning**；E2E 默认 54 条
+（+opt-in 4 条，共 58 条）。
 
 - **图片布局**：改为面板底部独立一行（水平居中，占内容高度 50%），文本行按剩余高度
   截断，不再挤在文本右侧；`inline_image` 上限提到 **256×128**，纹理采样仍为线性
@@ -1382,5 +1395,5 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   `EnvGuard` 设置环境变量、只传 `index`，假 server 断言 `tok-env`。
 - **CI**：无 remote/gh，仍无法远端首跑。
 
-计数：`cargo test --workspace` **258 passed / 22 套件 / 0 warning**；E2E 默认 54 条
+计数：`cargo test --workspace` **259 passed / 22 套件 / 0 warning**；E2E 默认 54 条
 （+opt-in 4 条，共 58 条）。

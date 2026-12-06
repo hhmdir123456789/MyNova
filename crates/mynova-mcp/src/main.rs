@@ -197,6 +197,18 @@ fn notebook_run(path: &Path, limit: Option<usize>) -> anyhow::Result<String> {
     }))?)
 }
 
+fn ipc_from_file() -> Option<(u16, String)> {
+    let path = std::env::var("MYNOVA_NOTEBOOK_IPC_FILE")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| ".mynova/notebook/ipc.json".to_string());
+    let text = std::fs::read_to_string(path).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    let port = value["port"].as_u64()? as u16;
+    let token = value["token"].as_str()?.to_string();
+    Some((port, token))
+}
+
 fn notebook_gui_run_cell(port: u16, token: &str, index: usize) -> anyhow::Result<String> {
     use std::io::{BufRead, BufReader, Write};
     if port == 0 {
@@ -351,7 +363,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "notebook_gui_run_cell",
-            "description": "Run a cell in the MyNova GUI's persistent kernel (true shared session). Start it with the Notebook：启动本地内核服务 command; port/token default to env MYNOVA_NOTEBOOK_IPC / MYNOVA_NOTEBOOK_IPC_TOKEN (printed on stdout). Connect only to 127.0.0.1.",
+            "description": "Run a cell in the MyNova GUI's persistent kernel (true shared session). Start it with the Notebook：启动本地内核服务 command; port/token come from args, env MYNOVA_NOTEBOOK_IPC / MYNOVA_NOTEBOOK_IPC_TOKEN, or the IPC file .mynova/notebook/ipc.json (MYNOVA_NOTEBOOK_IPC_FILE). Connect only to 127.0.0.1.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -404,6 +416,7 @@ fn call_tool(params: &Value) -> Value {
         "notebook_outputs" => notebook_outputs(&notebook_tool_path(Path::new(root), args)),
         "notebook_gui_run_cell" => {
             let endpoint = std::env::var("MYNOVA_NOTEBOOK_IPC").ok();
+            let file_ipc = ipc_from_file();
             let port = args["port"]
                 .as_u64()
                 .map(|value| value as u16)
@@ -413,11 +426,13 @@ fn call_tool(params: &Value) -> Value {
                         .and_then(|value| value.rsplit(':').next())
                         .and_then(|value| value.parse::<u16>().ok())
                 })
+                .or_else(|| file_ipc.as_ref().map(|(port, _)| *port))
                 .unwrap_or(0);
             let token = args["token"]
                 .as_str()
                 .map(str::to_string)
                 .or_else(|| std::env::var("MYNOVA_NOTEBOOK_IPC_TOKEN").ok())
+                .or_else(|| file_ipc.map(|(_, token)| token))
                 .unwrap_or_default();
             notebook_gui_run_cell(
                 port,
@@ -808,6 +823,38 @@ mod tests {
         .unwrap();
         assert!(response_text(&response).contains("\"ok\":true"));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn notebook_gui_run_cell_reads_ipc_file() {
+        use std::io::{BufRead, BufReader, Write};
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(stream.try_clone().unwrap())
+                .read_line(&mut line)
+                .unwrap();
+            assert!(line.contains("\"token\":\"file-tok\""));
+            writeln!(stream, "{{\"ok\":true,\"result\":\"file\"}}").unwrap();
+        });
+        let root = temp_root();
+        let file = root.join("ipc.json");
+        std::fs::write(&file, format!("{{\"port\":{port},\"token\":\"file-tok\"}}")).unwrap();
+        let file_text = file.to_string_lossy().to_string();
+        let _endpoint = EnvGuard::set("MYNOVA_NOTEBOOK_IPC", None);
+        let _token = EnvGuard::set("MYNOVA_NOTEBOOK_IPC_TOKEN", None);
+        let _file = EnvGuard::set("MYNOVA_NOTEBOOK_IPC_FILE", Some(&file_text));
+        let response = handle(&json!({
+            "jsonrpc": "2.0", "id": 12, "method": "tools/call",
+            "params": {"name": "notebook_gui_run_cell", "arguments": {"index": 0}}
+        }))
+        .unwrap();
+        assert!(response_text(&response).contains("\"ok\":true"));
+        server.join().unwrap();
+        cleanup(&root);
     }
 
     #[test]
