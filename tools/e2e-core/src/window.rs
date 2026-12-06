@@ -6,8 +6,9 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, EnumWindows, FindWindowW, GetForegroundWindow, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, MoveWindow, SetForegroundWindow,
-    ShowWindow, SwitchToThisWindow, SW_RESTORE,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, MoveWindow,
+    SetForegroundWindow, SetWindowPos, ShowWindow, SwitchToThisWindow, HWND_NOTOPMOST,
+    HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE,
 };
 
 use crate::error::{E2eError, Result};
@@ -30,7 +31,14 @@ pub fn set_window_rect(hwnd: HWND, x: i32, y: i32, width: i32, height: i32) -> R
             "无效窗口尺寸 {width}x{height}"
         )));
     }
-    unsafe { MoveWindow(hwnd, x, y, width, height, BOOL(1))? };
+    unsafe {
+        // 最大化状态下 MoveWindow 只改还原尺寸，实际窗口仍是最大化尺寸；
+        // hosted runner 上因此出现 1900×1000 请求只得到 930×650 的问题。
+        if IsZoomed(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        MoveWindow(hwnd, x, y, width, height, BOOL(1))?;
+    }
     Ok(())
 }
 
@@ -123,6 +131,25 @@ pub fn focus_window(hwnd: HWND) -> Result<()> {
         let attached = foreground_thread != 0
             && foreground_thread != current_thread
             && AttachThreadInput(current_thread, foreground_thread, BOOL(1)).as_bool();
+        // 先置顶再恢复，绕过 Windows 的前台锁（hosted runner 上 SetForegroundWindow 会被静默拒绝）。
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+        );
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_NOTOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+        );
         let _ = BringWindowToTop(hwnd);
         let _ = SetForegroundWindow(hwnd);
         let _ = SwitchToThisWindow(hwnd, BOOL(1));
