@@ -375,6 +375,7 @@ pub struct Renderer {
     sampler: wgpu::Sampler,
     image_pipeline: wgpu::RenderPipeline,
     image_layout: wgpu::BindGroupLayout,
+    image_sampler: wgpu::Sampler,
     image_texture: Option<wgpu::Texture>,
     image_bind_group: Option<wgpu::BindGroup>,
     image_key: u64,
@@ -609,6 +610,13 @@ impl Renderer {
         if debug {
             eprintln!("BOOT pipeline ready +{:?}", step.elapsed());
         }
+        let image_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Panel Image Sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         Ok(Self {
             surface,
             device,
@@ -622,6 +630,7 @@ impl Renderer {
             sampler,
             image_pipeline,
             image_layout: bind_group_layout,
+            image_sampler,
             image_texture: None,
             image_bind_group: None,
             image_key: 0,
@@ -720,6 +729,7 @@ impl Renderer {
                         for pixel in &image.pixels {
                             rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
                         }
+                        let mips = build_image_mips(&image.pixels, image.width, image.height);
                         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
                             label: Some("Panel Image"),
                             size: wgpu::Extent3d {
@@ -727,7 +737,7 @@ impl Renderer {
                                 height: image.height,
                                 depth_or_array_layers: 1,
                             },
-                            mip_level_count: 1,
+                            mip_level_count: mips.len() as u32,
                             sample_count: 1,
                             dimension: wgpu::TextureDimension::D2,
                             format: wgpu::TextureFormat::Rgba8Unorm,
@@ -735,25 +745,27 @@ impl Renderer {
                                 | wgpu::TextureUsages::COPY_DST,
                             view_formats: &[],
                         });
-                        self.queue.write_texture(
-                            wgpu::ImageCopyTexture {
-                                texture: &texture,
-                                mip_level: 0,
-                                origin: wgpu::Origin3d::ZERO,
-                                aspect: wgpu::TextureAspect::All,
-                            },
-                            &rgba,
-                            wgpu::ImageDataLayout {
-                                offset: 0,
-                                bytes_per_row: Some(image.width * 4),
-                                rows_per_image: Some(image.height),
-                            },
-                            wgpu::Extent3d {
-                                width: image.width,
-                                height: image.height,
-                                depth_or_array_layers: 1,
-                            },
-                        );
+                        for (level, (level_w, level_h, rgba)) in mips.iter().enumerate() {
+                            self.queue.write_texture(
+                                wgpu::ImageCopyTexture {
+                                    texture: &texture,
+                                    mip_level: level as u32,
+                                    origin: wgpu::Origin3d::ZERO,
+                                    aspect: wgpu::TextureAspect::All,
+                                },
+                                rgba,
+                                wgpu::ImageDataLayout {
+                                    offset: 0,
+                                    bytes_per_row: Some(level_w * 4),
+                                    rows_per_image: Some(*level_h),
+                                },
+                                wgpu::Extent3d {
+                                    width: *level_w,
+                                    height: *level_h,
+                                    depth_or_array_layers: 1,
+                                },
+                            );
+                        }
                         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
                         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                             label: Some("Panel Image Bind Group"),
@@ -765,7 +777,7 @@ impl Renderer {
                                 },
                                 wgpu::BindGroupEntry {
                                     binding: 1,
-                                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                                    resource: wgpu::BindingResource::Sampler(&self.image_sampler),
                                 },
                             ],
                         });
@@ -2484,6 +2496,57 @@ fn load_fallback_font() -> Option<Font> {
         }
     }
     None
+}
+
+/// 生成图片 mip 链（每级 RGBA 行优先，2×2 box filter）。
+fn build_image_mips(
+    pixels: &[[u8; 3]],
+    width: u32,
+    height: u32,
+) -> Vec<(u32, u32, Vec<u8>)> {
+    let mut levels = Vec::new();
+    let mut current = pixels.to_vec();
+    let mut w = width as usize;
+    let mut h = height as usize;
+    loop {
+        let mut rgba = Vec::with_capacity(w * h * 4);
+        for pixel in &current {
+            rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+        }
+        levels.push((w as u32, h as u32, rgba));
+        if w == 1 && h == 1 {
+            break;
+        }
+        let next_w = (w / 2).max(1);
+        let next_h = (h / 2).max(1);
+        let mut next = Vec::with_capacity(next_w * next_h);
+        for y in 0..next_h {
+            for x in 0..next_w {
+                let mut sum = [0u32; 3];
+                let mut count = 0u32;
+                for dy in 0..2 {
+                    for dx in 0..2 {
+                        let sx = (x * 2 + dx).min(w - 1);
+                        let sy = (y * 2 + dy).min(h - 1);
+                        let pixel = current[sy * w + sx];
+                        sum[0] += pixel[0] as u32;
+                        sum[1] += pixel[1] as u32;
+                        sum[2] += pixel[2] as u32;
+                        count += 1;
+                    }
+                }
+                next.push([
+                    (sum[0] / count) as u8,
+                    (sum[1] / count) as u8,
+                    (sum[2] / count) as u8,
+                ]);
+            }
+        }
+        current = next;
+        w = next_w;
+        h = next_h;
+    }
+    levels
 }
 
 const IMAGE_SHADER: &str = r#"

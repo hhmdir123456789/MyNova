@@ -214,6 +214,11 @@ pub fn send_key_sequence(hwnd: HWND, spec: &str, delay_ms: u64) -> Result<()> {
             std::thread::sleep(Duration::from_millis(delay_ms));
         }
         send_keys(item)?;
+        // 组合键后给应用一帧时间切 UI（例如 Ctrl+Shift+P 打开命令面板），
+        // 否则紧随其后的字母可能落进正文。
+        if item.contains('+') {
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
     Ok(())
 }

@@ -1397,3 +1397,14 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 
 计数：`cargo test --workspace` **259 passed / 22 套件 / 0 warning**；E2E 默认 54 条
 （+opt-in 4 条，共 58 条）。
+### 3.70 图片 mipmap、E2E 组合键后停顿（2026-12-06）
+
+- **mipmap**：`build_image_mips` 在 CPU 生成 2×2 box-filter 链（RGB→RGBA），纹理
+  `mip_level_count` = 链长度，逐 mip 上传；新增 `image_sampler`（mag/min/mipmap 都 Linear），
+  图片 bind group 改用它。适用于面板缩小时避免锯齿/摩尔纹。
+- **E2E 稳定性**：`send_key_sequence` 在**组合键后额外停 100ms**，给 UI 切面板的时间；
+  直接针对“Ctrl+Shift+P 后字母落进正文（标题变 `*`）”的偶发失败。`key_delay` 默认仍 300ms。
+- **CI**：无 remote/gh，仍无法远端首跑。
+
+计数：`cargo test --workspace` **259 passed / 22 套件 / 0 warning**；E2E 默认 54 条
+（+opt-in 4 条，共 58 条）。
