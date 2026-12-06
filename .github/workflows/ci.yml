@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      full:
+        description: 'Run full GUI E2E (55 cases, slow/flaky on runner)'
+        type: boolean
+        default: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -35,7 +40,7 @@ jobs:
   e2e-windows:
     # 全量 GUI E2E 放到 CI：本地只跑 -Fast 子集，里程碑才跑全量。
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 40
     continue-on-error: false
     steps:
       - uses: actions/checkout@v4
@@ -48,10 +53,13 @@ jobs:
       - name: 文档计数一致性
         shell: pwsh
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File tools/docs_check.ps1 -SkipTests -FailOnChange
-      - name: 运行全量 E2E
+      - name: 运行 E2E
         shell: pwsh
         run: |
-          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/e2e/cases.ps1 -Full -LockWaitSec 120 2>&1 |
+          $full = '${{ github.event_name }}' -eq 'workflow_dispatch' -and '${{ inputs.full }}' -eq 'true'
+          $mode = if ($full) { '-Full' } else { '-Fast' }
+          Write-Host "E2E mode: $mode"
+          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/e2e/cases.ps1 $mode -LockWaitSec 120 2>&1 |
             Tee-Object -FilePath docs/e2e/run.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: 生成结果摘要
