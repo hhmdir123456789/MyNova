@@ -1766,6 +1766,25 @@ $cases = @(
         Expect = '自动导入：codeAction only=source.organizeImports，插入 import os'
     },
     @{
+        Name   = 'extractfunc'
+        Fast        = $true
+        Fixture = 'debug_demo.py'
+        AllowModified = $true
+        Steps = @(
+            @{ Keys = 'ESC,CTRL+G,2,ENTER'; PostMs = 300 },
+            @{ Keys = 'CTRL+SHIFT+P,extract,SPACE,function,ENTER'; PostMs = 400 },
+            @{ Keys = 'taken,ENTER'; PostMs = 900; Png = 'extractfunc.png' }
+        )
+        Check = {
+            param($ctx)
+            $state = @($ctx.States)[-1]
+            $text = (@($state.lines) -join "`n")
+            if ($text -notmatch 'def taken\(\):') { throw "没有生成函数：$text" }
+            if ($text -notmatch 'taken\(\)') { throw "没有替换为调用：$text" }
+        }
+        Expect = '提取函数：当前行 → 命令面板 extract function → def + 调用'
+    },
+    @{
         Name   = 'tomlsyntax'
         Fast        = $true
         Fixture = 'syntax.toml'

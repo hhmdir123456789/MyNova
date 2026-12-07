@@ -407,6 +407,8 @@ pub struct GuiApp {
     pub rename_symbol_input: Option<String>,
     pub extract_input: Option<String>,
     pub extract_range: Option<(usize, usize)>,
+    pub rename_calls_old: Option<String>,
+    pub rename_calls_input: Option<String>,
     pub scheme_title_input: Option<String>,
     pub scheme_goal_input: Option<String>,
     pub scheme_acceptance_input: Option<String>,
@@ -611,6 +613,8 @@ impl GuiApp {
             rename_symbol_input: None,
             extract_input: None,
             extract_range: None,
+            rename_calls_old: None,
+            rename_calls_input: None,
             scheme_title_input: None,
             scheme_goal_input: None,
             scheme_acceptance_input: None,
@@ -1016,6 +1020,59 @@ impl GuiApp {
         self.extract_range = Some((start, end));
         self.extract_input = Some(String::new());
         self.show_status("提取函数：输入函数名，Enter 确认 / Esc 取消");
+        self.window.request_redraw();
+    }
+
+    fn start_rename_callsites(&mut self) {
+        let line = self
+            .editor
+            .rope
+            .lines()
+            .get(self.editor.cursor.line)
+            .cloned()
+            .unwrap_or_default();
+        let chars: Vec<char> = line.chars().collect();
+        let mut start = self.editor.cursor.col.min(chars.len());
+        let mut end = start;
+        while start > 0 && (chars[start - 1].is_alphanumeric() || chars[start - 1] == '_') {
+            start -= 1;
+        }
+        while end < chars.len() && (chars[end].is_alphanumeric() || chars[end] == '_') {
+            end += 1;
+        }
+        let word: String = chars[start..end].iter().collect();
+        if word.is_empty() {
+            self.show_status("光标不在标识符上");
+            return;
+        }
+        self.rename_calls_old = Some(word);
+        self.rename_calls_input = Some(String::new());
+        self.show_status("项目重命名调用：输入新函数名，Enter 确认 / Esc 取消");
+        self.window.request_redraw();
+    }
+
+    fn apply_rename_callsites(&mut self) {
+        let Some(old) = self.rename_calls_old.take() else {
+            return;
+        };
+        let Some(new) = self.rename_calls_input.take() else {
+            return;
+        };
+        let new = new.trim().to_string();
+        if new.is_empty() {
+            self.show_status("新函数名不能为空");
+            return;
+        }
+        let root = std::env::current_dir().unwrap_or_default();
+        match crate::refactor::rename_callsites(&root, &old, &new) {
+            Ok((files, edits)) => {
+                self.show_status(&format!(
+                    "项目重命名调用：{old} → {new}，{edits} 处（{files} 个文件）"
+                ));
+                self.reload_from_disk();
+            }
+            Err(err) => self.show_status(&format!("项目重命名失败：{err}")),
+        }
         self.window.request_redraw();
     }
 
@@ -1702,6 +1759,7 @@ impl GuiApp {
             "编码：UTF-16" => self.reload_with_encoding(mynova_core::TextEncoding::Utf16Le),
             "重命名符号" => self.rename_symbol_input = Some(String::new()),
             "自动导入" => self.open_auto_import(),
+            "项目重命名调用" => self.start_rename_callsites(),
             "提取函数" => self.start_extract_function(),
             "逐块对比" => self.open_hunks(),
             "重命名方案" => self.scheme_title_input = Some(String::new()),
@@ -6999,6 +7057,34 @@ impl GuiApp {
             }
         }
 
+        if let Some(input) = self.rename_calls_input.clone() {
+            match &key_event.logical_key {
+                Key::Character(ch) if !self.modifiers.control_key() && !ch.is_empty() => {
+                    self.rename_calls_input = Some(format!("{input}{ch}"));
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Backspace) => {
+                    let mut next = input;
+                    next.pop();
+                    self.rename_calls_input = Some(next);
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    self.apply_rename_callsites();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.rename_calls_input = None;
+                    self.rename_calls_old = None;
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => return true,
+            }
+        }
+
         if let Some(input) = self.extract_input.clone() {
             match &key_event.logical_key {
                 Key::Character(ch) if !self.modifiers.control_key() && !ch.is_empty() => {
@@ -9776,6 +9862,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "重命名方案",
     "提取函数",
     "自动导入",
+    "项目重命名调用",
     "编辑方案目标",
     "编辑验收命令",
     "运行方案验收",
@@ -9963,6 +10050,7 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("rename symbol", "重命名符号"),
         ("extract function", "提取函数"),
         ("auto import", "自动导入"),
+        ("rename callsites", "项目重命名调用"),
         ("hunks", "逐块对比"),
         ("rename scheme", "重命名方案"),
         ("edit scheme goal", "编辑方案目标"),
@@ -9977,6 +10065,7 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
     ("rename symbol", "重命名符号"),
     ("extract function", "提取函数"),
     ("auto import", "自动导入"),
+    ("rename callsites", "项目重命名调用"),
     ("feedback", "反馈 Bug"),
     ("check update", "检查更新"),
     ("open downloads", "打开下载页"),

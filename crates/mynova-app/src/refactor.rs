@@ -176,6 +176,87 @@ pub fn extract_function(
     Some(format!("{before}{}\n{call}{after}", function.join("\n")))
 }
 
+
+/// 项目级 AST 调用点重命名：只改 `old(...)` 的 callee，不动定义/属性调用。
+pub fn rename_callsites(
+    root: &std::path::Path,
+    old: &str,
+    new: &str,
+) -> std::io::Result<(usize, usize)> {
+    fn walk(
+        dir: &std::path::Path,
+        old: &str,
+        new: &str,
+        files: &mut usize,
+        edits: &mut usize,
+    ) -> std::io::Result<()> {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Ok(());
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = path.file_name().and_then(|value| value.to_str()).unwrap_or("");
+            if path.is_dir() {
+                if matches!(name, ".git" | "target" | ".mynova" | "node_modules" | ".venv" | "venv") {
+                    continue;
+                }
+                walk(&path, old, new, files, edits)?;
+            } else if path.extension().and_then(|value| value.to_str()) == Some("py") {
+                let Ok(text) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                let mut parser = Parser::new();
+                if parser
+                    .set_language(&tree_sitter_python::LANGUAGE.into())
+                    .is_err()
+                {
+                    continue;
+                }
+                let Some(tree) = parser.parse(&text, None) else {
+                    continue;
+                };
+                let mut ranges = Vec::new();
+                collect_calls(tree.root_node(), &text, old, &mut ranges);
+                if ranges.is_empty() {
+                    continue;
+                }
+                let mut updated = text.clone();
+                ranges.sort_by(|left, right| right.0.cmp(&left.0));
+                for (start, end) in &ranges {
+                    if *end <= updated.len() {
+                        updated.replace_range(*start..*end, new);
+                    }
+                }
+                std::fs::write(&path, updated)?;
+                *files += 1;
+                *edits += ranges.len();
+            }
+        }
+        Ok(())
+    }
+    fn collect_calls(node: Node, source: &str, old: &str, out: &mut Vec<(usize, usize)>) {
+        if node.kind() == "call" {
+            if let Some(function) = node.child_by_field_name("function") {
+                if function.kind() == "identifier" {
+                    if let Ok(text) = function.utf8_text(source.as_bytes()) {
+                        if text == old {
+                            out.push((function.start_byte(), function.end_byte()));
+                        }
+                    }
+                }
+            }
+        }
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            collect_calls(child, source, old, out);
+        }
+    }
+    let mut files = 0;
+    let mut edits = 0;
+    walk(root, old, new, &mut files, &mut edits)?;
+    Ok((files, edits))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,6 +300,22 @@ mod tests {
         let written = std::fs::read_to_string(&path).unwrap();
         assert!(written.starts_with("def calc(a, b):"));
         assert!(written.contains("calc(a, b)"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn renames_callsites_across_files() {
+        let dir = std::env::temp_dir().join(format!("mynova-calls-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.py"), "def foo():\n    pass\n").unwrap();
+        std::fs::write(dir.join("b.py"), "foo()\nprint(foo())\n").unwrap();
+        let (files, edits) = rename_callsites(&dir, "foo", "bar").unwrap();
+        assert_eq!((files, edits), (1, 2));
+        let a = std::fs::read_to_string(dir.join("a.py")).unwrap();
+        assert!(a.contains("def foo"));
+        let b = std::fs::read_to_string(dir.join("b.py")).unwrap();
+        assert!(b.contains("bar()"));
+        assert!(b.contains("print(bar())"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

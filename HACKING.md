@@ -2009,3 +2009,17 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   自动导入 E2E，跨文件重命名 E2E，真实 UI 离屏快照。
 - release 构建 + Inno 安装包（9.7 MB）；静默安装 exit 0。
 - 测试 **296 passed**；E2E 83。
+### 3.134 项目级调用点重命名（AST，2026-12-08）
+
+- `refactor::rename_callsites(root, old, new)`：递归扫描 `.py`（跳过 .git/target/.mynova/venv），
+  tree-sitter 找 `call` 节点的 identifier callee，只替换 `old(...)`，不动定义/属性调用；
+  逆序 byte 替换，返回 (files, edits)。
+- GUI 命令 `项目重命名调用`（别名 `rename callsites`）：光标处取标识符 → 输入新名 → 全项目替换。
+- 单测 `renames_callsites_across_files`：a.py 定义不变，b.py 两处调用变 bar()。
+- 限制：只改 callee 标识符，不处理 `obj.old()`、字符串引用、跨语言；不做备份。
+
+### 3.135 提取函数 GUI E2E（2026-12-08）
+
+- 之前失败的 `extractfunc` 重新启用：当前行 → 命令面板 `extract function` → 输入 taken；
+- 断言 buffer 出现 `def taken():` 与 `taken()`，通过；截图 `docs/e2e/extractfunc.png`。
+- E2E 总数 **84（默认 80 + opt-in 4）**；单测 **297 passed**。

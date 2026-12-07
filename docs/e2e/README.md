@@ -380,7 +380,7 @@ cargo build --manifest-path tools\e2e\Cargo.toml
 
 # 日常（默认）：只跑 Fast 标记的 10 条语义用例（约 2 分钟）
 #   pwsh -File tools\e2e\cases.ps1 -Fast
-# 默认全量 79 条（本地里程碑 / CI；opt-in 的 debug-real / debugattachreal / ssh / sshread 仍跳过）
+# 默认全量 80 条（本地里程碑 / CI；opt-in 的 debug-real / debugattachreal / ssh / sshread 仍跳过）
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -Full
 
 # 只跑某几条 / 临时换文件
@@ -405,7 +405,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\cases.ps1 -Full -N
 ## 工具单测
 
 `tools/e2e-core` 13 passed（含 3 条中心比例 + 3 条区域墨迹 + 拖拽解析断言）、`tools/e2e` 的 CLI 测试 3 passed
-（新增「坏修饰键在找窗口前就失败」）；`mynova-gpu` 4 passed（模态几何 + scissor 矩形 + 光标列边界 + 折叠标记范围）；`mynova-core` 67 passed（含 2 条列块选择）；`mynova-debug` 10 passed（分帧 / 断点 / 调用栈与变量解析）；`mynova-wasm` 7 passed（沙箱燃料/能力/解析）；`mynova-notebook` 6 passed（nbformat 解析/内核执行）；`mynova-remote` 7 passed（SSH 目标/参数/假 ssh）；`mynova-lsp` 7 passed、`mynova-terminal` 15 passed（从 app 迁入）；`mynova-core` 查找改滑窗（+2 测试）；`mynova-app` 新增侧栏新建/刷新、Content 工具窗、标签 ×；`cargo build` 0 warning。全工作区 `cargo test --workspace` → **296 passed / 22 套件**。
+（新增「坏修饰键在找窗口前就失败」）；`mynova-gpu` 4 passed（模态几何 + scissor 矩形 + 光标列边界 + 折叠标记范围）；`mynova-core` 67 passed（含 2 条列块选择）；`mynova-debug` 10 passed（分帧 / 断点 / 调用栈与变量解析）；`mynova-wasm` 7 passed（沙箱燃料/能力/解析）；`mynova-notebook` 6 passed（nbformat 解析/内核执行）；`mynova-remote` 7 passed（SSH 目标/参数/假 ssh）；`mynova-lsp` 7 passed、`mynova-terminal` 15 passed（从 app 迁入）；`mynova-core` 查找改滑窗（+2 测试）；`mynova-app` 新增侧栏新建/刷新、Content 工具窗、标签 ×；`cargo build` 0 warning。全工作区 `cargo test --workspace` → **297 passed / 22 套件**。
 
 ## 崩溃恢复用例（`tools/e2e/recovery.ps1`）
 
