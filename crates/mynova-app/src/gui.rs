@@ -299,6 +299,7 @@ pub struct GuiApp {
     pub agent_panel: bool,
     pub agent_proposals: Vec<AgentProposal>,
     pub agent_diff: Option<AgentDiffView>,
+    pub agent_diff_side: bool,
     pub agent_registry: Vec<(String, String, String, String)>,
     pub python_envs: Vec<crate::envdetect::PythonEnv>,
     pub python_env_index: usize,
@@ -526,6 +527,7 @@ impl GuiApp {
             agent_panel: false,
             agent_proposals: Vec::new(),
             agent_diff: None,
+            agent_diff_side: false,
             agent_registry: Vec::new(),
             python_envs: crate::envdetect::detect(
                 &std::env::current_dir().unwrap_or_default(),
@@ -5989,6 +5991,83 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn side_diff_view(&self) -> Option<mynova_gpu::SideDiffView> {
+        use crate::agent_diff::DiffKind;
+        use mynova_gpu::{SideDiffRow, SideDiffView};
+
+        #[derive(Clone)]
+        struct Entry {
+            text: String,
+            kind: DiffKind,
+        }
+
+        let view = self.agent_diff.as_ref()?;
+        let same = self.theme.fg;
+        let add = [110, 220, 150];
+        let del = [235, 120, 120];
+        let dim = [120, 120, 120];
+        let mut left: Vec<Entry> = Vec::new();
+        let mut right: Vec<Entry> = Vec::new();
+        let mut scroll = 0usize;
+        let mut selected_seen = false;
+        for line in &view.diff.lines {
+            if !selected_seen && line.hunk == Some(view.selected) {
+                scroll = left.len().max(right.len()).saturating_sub(1);
+                selected_seen = true;
+            }
+            match line.kind {
+                DiffKind::Same => {
+                    left.push(Entry {
+                        text: line.text.clone(),
+                        kind: DiffKind::Same,
+                    });
+                    right.push(Entry {
+                        text: line.text.clone(),
+                        kind: DiffKind::Same,
+                    });
+                }
+                DiffKind::Delete => left.push(Entry {
+                    text: line.text.clone(),
+                    kind: DiffKind::Delete,
+                }),
+                DiffKind::Add => right.push(Entry {
+                    text: line.text.clone(),
+                    kind: DiffKind::Add,
+                }),
+            }
+        }
+        let count = left.len().max(right.len());
+        let mut rows = Vec::with_capacity(count);
+        for index in 0..count {
+            let left_entry = left.get(index);
+            let right_entry = right.get(index);
+            rows.push(SideDiffRow {
+                left: left_entry.map(|entry| entry.text.clone()).unwrap_or_default(),
+                right: right_entry.map(|entry| entry.text.clone()).unwrap_or_default(),
+                left_color: match left_entry.map(|entry| entry.kind) {
+                    Some(DiffKind::Delete) => del,
+                    Some(DiffKind::Same) => same,
+                    _ => dim,
+                },
+                right_color: match right_entry.map(|entry| entry.kind) {
+                    Some(DiffKind::Add) => add,
+                    Some(DiffKind::Same) => same,
+                    _ => dim,
+                },
+            });
+        }
+        Some(SideDiffView {
+            title: format!(
+                "Diff 左右分屏 · {} · V 切回统一 · A 接受/拒绝",
+                view.path
+            ),
+            rows,
+            scroll,
+            bg: self.theme.gutter_bg,
+            fg: self.theme.fg,
+            divider: self.theme.status_bg,
+        })
+    }
     fn toggle_agent_diff_hunk(&mut self) {
         let Some(view) = self.agent_diff.as_mut() else {
             return;
@@ -6332,6 +6411,16 @@ impl GuiApp {
                             view.selected += 1;
                         }
                     }
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Character(ch) if ch.eq_ignore_ascii_case("v") => {
+                    self.agent_diff_side = !self.agent_diff_side;
+                    self.show_status(if self.agent_diff_side {
+                        "Diff 左右分屏：V 切回统一视图，↑/↓ 选块"
+                    } else {
+                        "Diff 统一视图：V 切换左右分屏"
+                    });
                     self.window.request_redraw();
                     return true;
                 }
@@ -9131,10 +9220,15 @@ impl GuiApp {
             tab_active_bg: self.theme.line_highlight,
             sidebar: sidebar_view,
             sidebar_width: self.visible_sidebar_width(),
-            panel: if terminal_view.is_some() {
+            panel: if terminal_view.is_some() || self.agent_diff_side {
                 None
             } else {
                 panel_view
+            },
+            side_diff: if self.agent_diff.is_some() && self.agent_diff_side {
+                self.side_diff_view()
+            } else {
+                None
             },
             panel_image: self.notebook_image.clone(),
             completion: completion_view,

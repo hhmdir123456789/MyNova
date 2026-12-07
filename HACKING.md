@@ -2134,3 +2134,14 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   `force=true` 才覆盖。
 - 测试 **306 passed**；E2E 84。
 - 未做：GUI batch 审阅、左右分屏 Diff、真实 pyright 矩阵、Authenticode/公证。
+### 3.148 左右分屏 Diff（2026-12-08）
+
+- `mynova-gpu` 新增 `SideDiffRow` / `SideDiffView`，`Frame.side_diff`；
+  面板区画左右两列、中缝分隔线，左右各自截断。
+- GUI：Agent 提案 Diff 按 **V** 在统一视图/左右分屏间切换；`A` 仍接受/拒绝 hunk，
+  Enter 应用；左右视图按行号对齐（old 侧 Same+Delete，new 侧 Same+Add），
+  自动滚到当前 hunk 的上一行上下文。
+- 状态栏/标题提示：`Diff 左右分屏 · path · V 切回统一 · A 接受/拒绝`。
+- E2E `agentdiff` 增加 V 步骤，截图 `docs/e2e/agentdiff-side.png`（1/1 PASS）。
+- 测试 **307 passed**；E2E 84。
+- 限制：按行号对齐，纯插入/删除后行会错位；没有词级高亮、没有左右独立滚动/行号。

@@ -161,6 +161,22 @@ pub struct PanelView {
     pub title_fg: [u8; 3],
 }
 
+pub struct SideDiffRow {
+    pub left: String,
+    pub right: String,
+    pub left_color: [u8; 3],
+    pub right_color: [u8; 3],
+}
+
+pub struct SideDiffView {
+    pub title: String,
+    pub rows: Vec<SideDiffRow>,
+    pub scroll: usize,
+    pub bg: [u8; 3],
+    pub fg: [u8; 3],
+    pub divider: [u8; 3],
+}
+
 pub struct HoverView {
     pub x: f32,
     pub y: f32,
@@ -342,6 +358,7 @@ pub struct Frame {
     /// 侧栏宽度（像素）；`sidebar` 为 None 时忽略。
     pub sidebar_width: f32,
     pub panel: Option<PanelView>,
+    pub side_diff: Option<SideDiffView>,
     /// 面板内嵌图片（优先于文本行显示）。
     pub panel_image: Option<PanelImage>,
     pub completion: Option<CompletionView>,
@@ -1523,7 +1540,7 @@ impl Renderer {
         self.image_draw = None;
         let width = self.config.width as f32;
         let height = self.config.height as f32;
-        let panel_h = if frame.panel.is_some() || frame.terminal.is_some() {
+        let panel_h = if frame.panel.is_some() || frame.side_diff.is_some() || frame.terminal.is_some() {
             PANEL_H
         } else {
             0.0
@@ -2226,6 +2243,68 @@ impl Renderer {
                         &mut vertices,
                     );
                 }
+            }
+        } else if let Some(diff) = &frame.side_diff {
+            let panel_top = content_bottom;
+            self.push_rect(
+                0.0,
+                panel_top,
+                width,
+                PANEL_H,
+                self.color(diff.bg, 1.0),
+                &mut vertices,
+            );
+            self.push_rect(
+                0.0,
+                panel_top,
+                width,
+                1.0,
+                self.color(diff.divider, 1.0),
+                &mut vertices,
+            );
+            let title = self.fit_text(&diff.title, SMALL_PX, width - 20.0);
+            self.push_text(
+                &title,
+                10.0,
+                panel_top + PANEL_TITLE_H / 2.0 + self.ascent(SMALL_PX) / 2.0,
+                SMALL_PX,
+                self.color(diff.fg, 1.0),
+                &mut vertices,
+            );
+            let half = width / 2.0;
+            self.push_rect(
+                half,
+                panel_top + PANEL_TITLE_H,
+                1.0,
+                PANEL_H - PANEL_TITLE_H,
+                self.color(diff.divider, 1.0),
+                &mut vertices,
+            );
+            let visible = ((PANEL_H - PANEL_TITLE_H - 8.0) / PANEL_LINE_H)
+                .floor()
+                .max(1.0) as usize;
+            let start = diff.scroll.min(diff.rows.len());
+            for (index, row) in diff.rows[start..].iter().take(visible).enumerate() {
+                let y = panel_top + PANEL_TITLE_H + index as f32 * PANEL_LINE_H;
+                let baseline = y + PANEL_LINE_H / 2.0 + self.ascent(PANEL_PX) / 2.0;
+                let left = self.fit_text(&row.left, PANEL_PX, half - 24.0);
+                self.push_text(
+                    &left,
+                    10.0,
+                    baseline,
+                    PANEL_PX,
+                    self.color(row.left_color, 1.0),
+                    &mut vertices,
+                );
+                let right = self.fit_text(&row.right, PANEL_PX, half - 24.0);
+                self.push_text(
+                    &right,
+                    half + 12.0,
+                    baseline,
+                    PANEL_PX,
+                    self.color(row.right_color, 1.0),
+                    &mut vertices,
+                );
             }
         } else if let Some(panel) = &frame.panel {
             let panel_top = content_bottom;

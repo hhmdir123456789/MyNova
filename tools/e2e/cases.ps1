@@ -1688,6 +1688,7 @@ $cases = @(
         Steps = @(
             @{ Keys = 'ESC,CTRL+SHIFT+P,agent,SPACE,proposals,ENTER'; PostMs = 900 },
             @{ Keys = 'D'; PostMs = 900; Png = 'agentdiff.png' },
+            @{ Keys = 'V'; PostMs = 900; Png = 'agentdiff-side.png' },
             @{ Keys = 'A,ENTER'; PostMs = 900; Png = 'agentdiff-applied.png' }
         )
         Check = {
