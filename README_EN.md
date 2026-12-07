@@ -21,8 +21,8 @@ It is an exploration of a native GUI editor, **not a production IDE**.
 
 ## Install (Windows)
 
-- Installer: `dist\MyNova-Setup-0.6.5.exe` (per-user, includes uninstaller)
-- Portable: `dist\MyNova-0.6.5-portable.zip`
+- Installer: `dist\MyNova-Setup-0.6.6.exe` (per-user, includes uninstaller)
+- Portable: `dist\MyNova-0.6.6-portable.zip`
 - Build from source: Rust 1.75+, MSVC; `cargo build --release --bin mynova-app`
 
 ## Build / test

@@ -16,7 +16,7 @@ members = [
 default-members = ["crates/mynova-app"]
 
 [workspace.package]
-version = "0.6.5"
+version = "0.6.6"
 edition = "2021"
 license = "MIT"
 

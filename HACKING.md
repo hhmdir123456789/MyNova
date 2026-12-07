@@ -1876,3 +1876,9 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - 已有 `three_way_merge()`（palette `merge`）+ `open_conflicts()`（`冲突块`，o/t/b 选择）；
 - E2E `merge` 本轮复跑通过（结果含 theirs 的 `value = 99`）；截图 `docs/e2e/merge.png`。
 - 未做：三栏并排 wgpu 视图、逐块差异高亮；当前是冲突块面板 + 新标签结果。
+### 3.119 0.6.6 发布（2026-12-07）
+
+- 0.6.6 汇总：AI Diff 逐 hunk、Python 环境探测（venv/conda + LSP/Run 复用）、
+  轻量代码索引、反馈 ZIP、启动更新检查、Bearer HTTP MCP。
+- release 构建 + Inno 安装包（9.7 MB）；静默安装 exit 0，卸载仍受 UAC 限制。
+- 测试 **286 passed**，E2E **81**；Fast 27/27（manifest 未变）。
