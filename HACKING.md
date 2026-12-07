@@ -2043,3 +2043,9 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   `def foo` 与 `foo()`/`obj.foo()` 改名，`def local(foo): return foo` 保持不动；2 文件 3 处。
 - 测试 **299 passed**；E2E 84。
 - 限制：只按词法作用域近似；不处理闭包捕获、global/nonlocal、跨文件导入别名解析。
+### 3.138 0.7.1 发布：作用域感知 AST 重命名（2026-12-08）
+
+- 0.7.1：作用域感知重命名（跳过局部遮蔽）、完整 AST 重命名、提取函数 AST/多 return、
+  项目调用点替换。
+- release 构建 + Inno 安装包（9.7 MB）；静默安装 exit 0。
+- 测试 **299 passed**；E2E 84。
