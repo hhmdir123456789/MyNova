@@ -996,8 +996,13 @@ impl GuiApp {
                 .as_deref()
                 .map(|summary| format!("    {summary}"))
                 .unwrap_or_default();
+            let python = self
+                .python_envs
+                .get(self.python_env_index)
+                .map(|env| format!("  |  {}", env.label))
+                .unwrap_or_default();
             let status = format!(
-                "{}{}  ({language} · {} · {})   |   行 {}，列 {}   |   {} 字符{}{}{}{}   |   {}",
+                "{}{}  ({language} · {} · {})   |   行 {}，列 {}   |   {} 字符{}{}{}{}{}   |   {}",
                 modified,
                 self.editor.file_name,
                 crate::fileio::encoding_label(self.editor.encoding),
@@ -1009,6 +1014,7 @@ impl GuiApp {
                 cursors,
                 task,
                 git,
+                python,
                 self.lsp_short_status()
             );
 

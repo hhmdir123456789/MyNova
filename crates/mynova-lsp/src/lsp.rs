@@ -668,12 +668,19 @@ fn store_diagnostics(
     diagnostics.lock().unwrap().insert(path, parsed);
 }
 
-/// 依次尝试 MYNOVA_LSP、pyright、pylsp。
+/// 依次尝试 MYNOVA_LSP、项目解释器、pyright、pylsp。
 pub fn start_default(root: PathBuf) -> Receiver<Result<Arc<LspClient>, String>> {
+    start_default_with_python(root, None)
+}
+
+pub fn start_default_with_python(
+    root: PathBuf,
+    python: Option<PathBuf>,
+) -> Receiver<Result<Arc<LspClient>, String>> {
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
         let mut last_error = String::from("没有可用的 LSP 服务端（可用 MYNOVA_LSP 指定）");
-        for (program, args) in server_candidates() {
+        for (program, args) in server_candidates(python.as_deref()) {
             match LspClient::start(&program, &args, &root) {
                 Ok(client) => {
                     let _ = sender.send(Ok(Arc::new(client)));
@@ -689,7 +696,7 @@ pub fn start_default(root: PathBuf) -> Receiver<Result<Arc<LspClient>, String>> 
     receiver
 }
 
-fn server_candidates() -> Vec<(String, Vec<String>)> {
+fn server_candidates(python: Option<&std::path::Path>) -> Vec<(String, Vec<String>)> {
     if let Ok(value) = std::env::var("MYNOVA_LSP") {
         let mut parts = value.split_whitespace();
         if let Some(program) = parts.next() {
@@ -700,6 +707,17 @@ fn server_candidates() -> Vec<(String, Vec<String>)> {
         }
     }
     let mut candidates = Vec::new();
+    if let Some(python) = python {
+        let program = python.display().to_string();
+        candidates.push((
+            program.clone(),
+            vec!["-m".to_string(), "pyright".to_string()],
+        ));
+        candidates.push((
+            program,
+            vec!["-m".to_string(), "pylsp".to_string()],
+        ));
+    }
     if cfg!(windows) {
         candidates.push((
             "pyright-langserver.cmd".to_string(),

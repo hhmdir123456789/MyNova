@@ -1,7 +1,9 @@
+#![recursion_limit = "256"]
 //! MyNova 应用入口
 
 mod agent_diff;
 mod backup;
+mod envdetect;
 mod explorer;
 mod fileio;
 #[allow(dead_code)] // 进程层已测试；UI 接入在下一批

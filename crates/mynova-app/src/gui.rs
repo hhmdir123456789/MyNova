@@ -116,10 +116,11 @@ pub struct LspState {
 impl LspState {
     fn new() -> Self {
         let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let python = crate::envdetect::active(&root);
         Self {
             status: "LSP 启动中…".to_string(),
             client: None,
-            receiver: Some(lsp::start_default(root.clone())),
+            receiver: Some(lsp::start_default_with_python(root.clone(), python)),
             last_opened: None,
             last_synced: String::new(),
             show_diagnostics: false,
@@ -298,6 +299,8 @@ pub struct GuiApp {
     pub agent_proposals: Vec<AgentProposal>,
     pub agent_diff: Option<AgentDiffView>,
     pub agent_registry: Vec<(String, String, String, String)>,
+    pub python_envs: Vec<crate::envdetect::PythonEnv>,
+    pub python_env_index: usize,
     pub agent_selected: usize,
     pub lsp: LspState,
     pub debug: DebugUi,
@@ -512,6 +515,10 @@ impl GuiApp {
             agent_proposals: Vec::new(),
             agent_diff: None,
             agent_registry: Vec::new(),
+            python_envs: crate::envdetect::detect(
+                &std::env::current_dir().unwrap_or_default(),
+            ),
+            python_env_index: 0,
             agent_selected: 0,
             lsp: LspState::new(),
             debug: DebugUi::new(),
@@ -2614,6 +2621,13 @@ impl GuiApp {
                 "编码（打开命令面板）".to_string(),
                 format!("换行：{}（切换）", if lf { "LF" } else { "CRLF" }),
                 "切换主题".to_string(),
+                format!(
+                    "Python：{}（切换）",
+                    self.python_envs
+                        .get(self.python_env_index)
+                        .map(|env| env.label.as_str())
+                        .unwrap_or("未探测")
+                ),
             ];
             self.context_kind = 4;
             self.context_menu = Some(ContextMenuState {
@@ -2995,6 +3009,13 @@ impl GuiApp {
                 self.show_status("已切换换行符（保存时生效）");
             }
             2 => self.toggle_theme(),
+            3 => {
+                if !self.python_envs.is_empty() {
+                    self.python_env_index =
+                        (self.python_env_index + 1) % self.python_envs.len();
+                }
+                self.show_status(&format!("Python 解释器：{}", self.python_interpreter()));
+            }
             _ => {}
         }
         self.context_menu = None;
@@ -4042,7 +4063,7 @@ impl GuiApp {
         if self.notebook_kernel.is_some() {
             return true;
         }
-        let python = std::env::var("MYNOVA_PYTHON").unwrap_or_else(|_| "python".to_string());
+        let python = self.python_interpreter();
         let script = std::env::var("MYNOVA_NOTEBOOK_KERNEL")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|_| std::path::PathBuf::from("tools/notebook_kernel.py"));
@@ -4656,7 +4677,7 @@ impl GuiApp {
                 }
             };
             cells = notebook.cells.len();
-            let python = std::env::var("MYNOVA_PYTHON").unwrap_or_else(|_| "python".to_string());
+            let python = self.python_interpreter();
             let script = std::env::var("MYNOVA_NOTEBOOK_KERNEL")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|_| std::path::PathBuf::from("tools/notebook_kernel.py"));
@@ -5633,6 +5654,13 @@ impl GuiApp {
         ));
         self.load_agent_proposals();
         self.window.request_redraw();
+    }
+
+    fn python_interpreter(&self) -> String {
+        self.python_envs
+            .get(self.python_env_index)
+            .map(|env| env.interpreter.display().to_string())
+            .unwrap_or_else(|| "python".to_string())
     }
 
     fn load_theme_json(&mut self) {
@@ -7780,7 +7808,7 @@ impl GuiApp {
             self.show_status("先保存文件（Ctrl+S）再运行");
             return;
         };
-        let program = runner::python_program();
+        let program = self.python_interpreter();
         let args = vec![path.display().to_string()];
         {
             let mut output = self.panel.output.lock().unwrap();
@@ -7879,7 +7907,10 @@ impl GuiApp {
                 self.lsp.client = None;
                 self.lsp.awaiting_diagnostics = false;
                 if let Some(root) = self.lsp.root.clone() {
-                    self.lsp.receiver = Some(crate::lsp::start_default(root));
+                    self.lsp.receiver = Some(crate::lsp::start_default_with_python(
+                        root.clone(),
+                        crate::envdetect::active(&root),
+                    ));
                     self.lsp.status = "LSP 重启中".to_string();
                     self.show_status("LSP 服务端已退出，正在自动重启");
                 } else {
@@ -8815,6 +8846,15 @@ impl GuiApp {
                     "clip_right": frame.clip_right.map(|value| value as f64),
                 },
                 "frame_vertices": self.renderer.last_vertex_count(),
+                "python_envs": self
+                    .python_envs
+                    .iter()
+                    .map(|env| env.label.clone())
+                    .collect::<Vec<_>>(),
+                "python_env": self
+                    .python_envs
+                    .get(self.python_env_index)
+                    .map(|env| env.label.clone()),
                 "sidebar": {
                     "root": self.sidebar.root.as_ref().map(|path| path.to_string_lossy().to_string()),                    "rows": self
                         .sidebar

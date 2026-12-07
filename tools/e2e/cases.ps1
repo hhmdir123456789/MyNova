@@ -1699,6 +1699,23 @@ $cases = @(
         Expect = 'AI Diff：D 打开红删绿增面板，A 拒绝 hunk 1，Enter 只应用 hunk 2'
     },
     @{
+        Name   = 'pythonenv'
+        Fast        = $true
+        Fixture = 'debug_demo.py'
+        Env    = @{ MYNOVA_PYTHON = 'python' }
+        Keys   = 'ESC'
+        PostMs = 500
+        Png    = 'pythonenv.png'
+        Check  = {
+            param($ctx)
+            $state = @($ctx.States)[-1]
+            $labels = @($state.python_envs) -join ','
+            if ($labels -notmatch 'MYNOVA_PYTHON') { throw "没有选中 MYNOVA_PYTHON 环境（$labels）" }
+            if ($state.status -notmatch 'Python') { throw "状态栏没有 Python 环境（$($state.status)）" }
+        }
+        Expect = 'Python 环境探测：MYNOVA_PYTHON 出现在下拉与状态栏'
+    },
+    @{
         Name   = 'tomlsyntax'
         Fast        = $true
         Fixture = 'syntax.toml'

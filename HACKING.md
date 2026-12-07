@@ -1818,3 +1818,30 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   截图 `docs/e2e/agentdiff.png`。
 - 测试 **280 passed**，E2E **80（默认 76 + opt-in 4）**。
 - 未做：左右分屏 wgpu 视图、词级高亮、逐行（而非逐块）选择；当前是底部统一 diff。
+### 3.112 环境探测：项目 venv / conda / 系统（2026-12-07）
+
+- 新增 `envdetect.rs`：探测顺序 `MYNOVA_PYTHON` → 激活的 `VIRTUAL_ENV` → 项目
+  `.venv/venv/env` → `CONDA_PREFIX` → PATH 上的 python；返回标签 + canonical 解释器。
+- GUI：启动时探测；状态栏菜单新增 `Python：<label>（切换）`，重复点击轮换；
+  运行（F5）与 LSP 启动/重启都使用当前选中解释器（LSP 依次尝试 `<python> -m pyright`、
+  `<python> -m pylsp`，再回退全局 pyright/pylsp）。
+- 状态栏文本显示环境标签；STATE 增加 `python_envs` / `python_env`。
+- 测试：`detects_project_venv`、`missing_venv_is_not_reported`；E2E `pythonenv` 断言
+  `MYNOVA_PYTHON` 出现在候选且状态栏含 Python，通过；截图 `docs/e2e/pythonenv.png`。
+- 限制：Conda 只探测 `CONDA_PREFIX`；Poetry 通过 `.venv` 间接支持；未运行解释器做版本号展示。
+
+### 3.113 本地代码索引（轻量符号 RAG）（2026-12-07）
+
+- MCP 新工具（22 → **24**）：`code_index_build` 扫描项目 Python/Rust 的
+  `def/class/fn/struct/enum/trait`，写 `.mynova/index/symbols.json`；
+  `code_index_search` 按符号/路径子串检索，前缀命中优先，limit 1..50。
+- 跳过 `.git/target/.mynova/node_modules/.venv/venv/dist`；单文件 ≤2 MiB；不是完整 AST。
+- 测试 `code_index_builds_and_searches_symbols`（4 符号；alpha/gamma 命中）。
+- 限制：无引用关系/调用图、无向量检索、无增量更新；需显式 build。
+
+### 3.114 #7 自动保存/恢复：已有实现，补记录（2026-12-07）
+
+- `poll_backup()` 每 2 秒在 `is_modified` 时写备份（临时文件 + rename）；
+  `prompt_restore()` 启动时列出备份，Enter 恢复为标签、Esc 忽略；干净退出会清空备份。
+- 模块测试：`backup_write_and_list`、`clear_all_removes_backup_files`。
+- 本轮未新增实现；**没有新增“异常退出判定”逻辑**，靠“备份存在 + 干净退出清理”推断。

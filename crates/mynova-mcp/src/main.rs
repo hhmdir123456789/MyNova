@@ -445,6 +445,28 @@ fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "code_index_build",
+            "description": "Scan the project for Python/Rust symbols (def/class/fn/struct/enum/trait) and write a lightweight index to <root>/.mynova/index/symbols.json. Skips .git/target/.mynova/node_modules/venv dirs.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "root": { "type": "string" } },
+                "required": ["root"]
+            }
+        },
+        {
+            "name": "code_index_search",
+            "description": "Search the lightweight code index by symbol/path substring; returns path, line, name, kind.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root": { "type": "string" },
+                    "query": { "type": "string" },
+                    "limit": { "type": "integer" }
+                },
+                "required": ["root", "query"]
+            }
+        },
+        {
             "name": "notebook_cells",
             "description": "List cells of a .py (py:percent) or .ipynb notebook.",
             "inputSchema": {
@@ -558,6 +580,8 @@ fn call_tool(params: &Value) -> Value {
         "agent_register" => agent_register(args),
         "agent_update" => agent_update(args),
         "agent_board" => agent_board(args),
+        "code_index_build" => code_index_build(args),
+        "code_index_search" => code_index_search(args),
         "task_run" => {
             let command = args["command"].as_str().unwrap_or("");
             let scheme_id = args["scheme_id"].as_str().unwrap_or("");
@@ -1140,6 +1164,151 @@ fn agent_board(args: &Value) -> anyhow::Result<String> {
     Ok(json!({"ok": true, "agents": agents, "proposals": proposals, "locks": locks}).to_string())
 }
 
+fn index_dir(root: &Path) -> PathBuf {
+    root.join(".mynova").join("index")
+}
+
+fn skip_index_dir(name: &str) -> bool {
+    matches!(
+        name,
+        ".git" | "target" | ".mynova" | "node_modules" | ".venv" | "venv" | "dist"
+    )
+}
+
+fn extract_symbols(relative: &str, text: &str, out: &mut Vec<Value>) {
+    let python = relative.ends_with(".py");
+    let rust = relative.ends_with(".rs");
+    if !python && !rust {
+        return;
+    }
+    for (index, line) in text.lines().enumerate() {
+        let trimmed = line.trim_start();
+        let (kind, rest) = if python && trimmed.starts_with("class ") {
+            ("class", &trimmed[6..])
+        } else if python && trimmed.starts_with("def ") {
+            ("def", &trimmed[4..])
+        } else if python && trimmed.starts_with("async def ") {
+            ("def", &trimmed[10..])
+        } else if rust && trimmed.starts_with("pub fn ") {
+            ("fn", &trimmed[7..])
+        } else if rust && trimmed.starts_with("fn ") {
+            ("fn", &trimmed[3..])
+        } else if rust && trimmed.starts_with("pub struct ") {
+            ("struct", &trimmed[11..])
+        } else if rust && trimmed.starts_with("struct ") {
+            ("struct", &trimmed[7..])
+        } else if rust && trimmed.starts_with("pub enum ") {
+            ("enum", &trimmed[9..])
+        } else if rust && trimmed.starts_with("enum ") {
+            ("enum", &trimmed[5..])
+        } else if rust && trimmed.starts_with("pub trait ") {
+            ("trait", &trimmed[10..])
+        } else if rust && trimmed.starts_with("trait ") {
+            ("trait", &trimmed[6..])
+        } else {
+            continue;
+        };
+        let name: String = rest
+            .chars()
+            .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+            .collect();
+        if name.is_empty() {
+            continue;
+        }
+        out.push(json!({
+            "path": relative.replace('\\', "/"),
+            "line": index + 1,
+            "name": name,
+            "kind": kind,
+        }));
+    }
+}
+
+fn scan_index(dir: &Path, root: &Path, out: &mut Vec<Value>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        if path.is_dir() {
+            if skip_index_dir(name) {
+                continue;
+            }
+            scan_index(&path, root, out);
+        } else if let Ok(relative) = path.strip_prefix(root) {
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                if text.len() <= 2 * 1024 * 1024 {
+                    extract_symbols(&relative.to_string_lossy(), &text, out);
+                }
+            }
+        }
+    }
+}
+
+fn code_index_build(args: &Value) -> anyhow::Result<String> {
+    let root = Path::new(args["root"].as_str().unwrap_or("."));
+    let root_canon = root
+        .canonicalize()
+        .map_err(|err| anyhow::anyhow!("项目根不可用: {err}"))?;
+    let mut symbols = Vec::new();
+    scan_index(&root_canon, &root_canon, &mut symbols);
+    let dir = index_dir(root);
+    std::fs::create_dir_all(&dir)?;
+    let payload = json!({
+        "generated_at": now_secs(),
+        "symbols": symbols,
+    });
+    std::fs::write(
+        dir.join("symbols.json"),
+        serde_json::to_vec_pretty(&payload)?,
+    )?;
+    audit_json(
+        root,
+        json!({"event":"code_index_build","symbols":payload["symbols"].as_array().map(|items| items.len()).unwrap_or(0)}),
+    );
+    Ok(json!({
+        "ok": true,
+        "symbols": payload["symbols"].as_array().map(|items| items.len()).unwrap_or(0),
+        "path": ".mynova/index/symbols.json",
+    })
+    .to_string())
+}
+
+fn code_index_search(args: &Value) -> anyhow::Result<String> {
+    let root = Path::new(args["root"].as_str().unwrap_or("."));
+    let query = args["query"].as_str().unwrap_or("").trim().to_lowercase();
+    if query.is_empty() {
+        anyhow::bail!("query 不能为空");
+    }
+    let limit = args["limit"].as_u64().unwrap_or(10).clamp(1, 50) as usize;
+    let text = std::fs::read_to_string(index_dir(root).join("symbols.json"))
+        .map_err(|err| anyhow::anyhow!("请先 code_index_build：{err}"))?;
+    let value: Value = serde_json::from_str(&text)?;
+    let mut hits: Vec<Value> = value["symbols"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter(|item| {
+                    let name = item["name"].as_str().unwrap_or("").to_lowercase();
+                    let path = item["path"].as_str().unwrap_or("").to_lowercase();
+                    name.contains(&query) || path.contains(&query)
+                })
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    hits.sort_by_key(|item| {
+        let name = item["name"].as_str().unwrap_or("").to_lowercase();
+        (!name.starts_with(&query), name, item["path"].as_str().unwrap_or("").to_string())
+    });
+    hits.truncate(limit);
+    Ok(json!({"ok": true, "query": query, "hits": hits}).to_string())
+}
+
 fn scheme_get(root: &Path, id: &str) -> anyhow::Result<String> {
     let path = scheme_dir(root).join(format!("{id}.json"));
     let text = std::fs::read_to_string(&path)?;
@@ -1407,7 +1576,7 @@ mod tests {
         assert_eq!(response["result"]["serverInfo"]["name"], "mynova-mcp");
         let list = handle(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 22);
+        assert_eq!(tools.len(), 24);
         assert!(tools.iter().any(|tool| tool["name"] == "task_run"));
         assert!(tools.iter().any(|tool| tool["name"] == "notebook_cells"));
         assert!(tools.iter().any(|tool| tool["name"] == "notebook_gui_run_cell"));
@@ -1867,6 +2036,26 @@ mod tests {
             std::fs::read_to_string(root.join(".mynova/agent/staging/out.txt")).unwrap(),
             "hello"
         );
+        cleanup(&root);
+    }
+
+    #[test]
+    fn code_index_builds_and_searches_symbols() {
+        let _lock = test_lock();
+        let root = temp_root();
+        std::fs::write(root.join("a.py"), "class Beta:\n    pass\n\ndef alpha():\n    pass\n").unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/b.rs"), "pub fn gamma() {}\nstruct Delta;\n").unwrap();
+        let root_s = root.to_string_lossy().to_string();
+        let built = code_index_build(&json!({"root": root_s})).unwrap();
+        let value: Value = serde_json::from_str(&built).unwrap();
+        assert_eq!(value["symbols"], 4);
+        let hits = code_index_search(&json!({"root": root_s, "query": "alp"})).unwrap();
+        let value: Value = serde_json::from_str(&hits).unwrap();
+        assert_eq!(value["hits"][0]["name"], "alpha");
+        let hits = code_index_search(&json!({"root": root_s, "query": "gam"})).unwrap();
+        let value: Value = serde_json::from_str(&hits).unwrap();
+        assert_eq!(value["hits"][0]["path"], "src/b.rs");
         cleanup(&root);
     }
 }

@@ -80,10 +80,6 @@ pub fn spawn_capture(
     });
 }
 
-/// Python 解释器：可用 `MYNOVA_PYTHON` 覆盖（例如 py -3 或绝对路径）。
-pub fn python_program() -> String {
-    std::env::var("MYNOVA_PYTHON").unwrap_or_else(|_| "python".to_string())
-}
 
 /// 把一条 shell 命令包装成 (程序, 参数)。
 pub fn shell_command(command: &str) -> (String, Vec<String>) {
