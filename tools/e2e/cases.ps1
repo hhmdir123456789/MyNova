@@ -1619,6 +1619,43 @@ $cases = @(
         Expect = 'Inlay Hints：字面量赋值行末显示 : int/: str/: list/: bool'
     },
     @{
+        Name   = 'agentpanel'
+        Fast        = $true
+        Fixture = 'debug_demo.py'
+        Prepare = {
+            $root = (Get-Location).Path
+            $dir = Join-Path $root '.mynova\agent\proposals'
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $proposal = @{
+                id = 'e2e-proposal'
+                path = '.mynova/agent/e2e-out.txt'
+                content = "AGENT OK`n"
+                reason = 'e2e proposal'
+                created_at = 0
+            } | ConvertTo-Json
+            [System.IO.File]::WriteAllText((Join-Path $dir 'e2e-proposal.json'), $proposal)
+            $script:agentOut = Join-Path $root '.mynova\agent\e2e-out.txt'
+            return (Join-Path $root 'tools\e2e\fixtures\debug_demo.py')
+        }
+        Cleanup = {
+            $root = (Get-Location).Path
+            Remove-Item -LiteralPath (Join-Path $root '.mynova\agent\e2e-out.txt') -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath (Join-Path $root '.mynova\agent\proposals\e2e-proposal.json') -Force -ErrorAction SilentlyContinue
+        }
+        Steps = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,agent,SPACE,proposals,ENTER'; PostMs = 900; Png = 'agentpanel.png' },
+            @{ Keys = 'ENTER'; PostMs = 900; Png = 'agentapply.png' }
+        )
+        Check = {
+            param($ctx)
+            $out = Join-Path (Get-Location).Path '.mynova\agent\e2e-out.txt'
+            if (-not (Test-Path -LiteralPath $out)) { throw '批准后文件没有落盘' }
+            $content = Get-Content -LiteralPath $out -Raw
+            if ($content -notmatch 'AGENT OK') { throw "落盘内容不对：$content" }
+        }
+        Expect = 'AI 提案面板：列出提案，Enter 批准并写入 .mynova/agent/e2e-out.txt'
+    },
+    @{
         Name   = 'tomlsyntax'
         Fast        = $true
         Fixture = 'syntax.toml'

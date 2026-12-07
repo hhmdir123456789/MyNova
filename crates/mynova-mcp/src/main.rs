@@ -300,6 +300,54 @@ fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "agent_propose_patch",
+            "description": "Stage a file change as a proposal (never writes the project file). Path must stay inside root; content size <= 1 MiB. Human/agent applies it later with agent_apply_patch + authorized=true. Audit under <root>/.mynova/audit.log.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root": { "type": "string" },
+                    "path": { "type": "string" },
+                    "content": { "type": "string" },
+                    "reason": { "type": "string" }
+                },
+                "required": ["root", "path", "content"]
+            }
+        },
+        {
+            "name": "agent_list_patches",
+            "description": "List staged agent proposals under <root>/.mynova/agent/proposals.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "root": { "type": "string" } },
+                "required": ["root"]
+            }
+        },
+        {
+            "name": "agent_apply_patch",
+            "description": "Apply one staged proposal to the project (atomic write); requires authorized=true and is rejected when MYNOVA_MCP_READONLY=1. Path is re-validated against the project root. Audited.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root": { "type": "string" },
+                    "id": { "type": "string" },
+                    "authorized": { "type": "boolean" }
+                },
+                "required": ["root", "id", "authorized"]
+            }
+        },
+        {
+            "name": "agent_reject_patch",
+            "description": "Drop one staged proposal without touching the project file.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root": { "type": "string" },
+                    "id": { "type": "string" }
+                },
+                "required": ["root", "id"]
+            }
+        },
+        {
             "name": "notebook_cells",
             "description": "List cells of a .py (py:percent) or .ipynb notebook.",
             "inputSchema": {
@@ -402,6 +450,10 @@ fn call_tool(params: &Value) -> Value {
             scheme_get(Path::new(root), id)
         }
         "sandbox_run" => sandbox_run(args),
+        "agent_propose_patch" => agent_propose_patch(args),
+        "agent_list_patches" => agent_list_patches(args),
+        "agent_apply_patch" => agent_apply_patch(args),
+        "agent_reject_patch" => agent_reject_patch(args),
         "task_run" => {
             let command = args["command"].as_str().unwrap_or("");
             let scheme_id = args["scheme_id"].as_str().unwrap_or("");
@@ -542,6 +594,187 @@ fn sandbox_run(args: &Value) -> anyhow::Result<String> {
         }
     }
     Ok(result.to_string())
+}
+
+fn audit_json(root: &Path, value: Value) {
+    let dir = root.join(".mynova");
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("audit.log"))
+    {
+        use std::io::Write;
+        let _ = writeln!(file, "{value}");
+    }
+}
+
+fn proposal_dir(root: &Path) -> PathBuf {
+    root.join(".mynova").join("agent").join("proposals")
+}
+
+fn proposal_path(root: &Path, id: &str) -> anyhow::Result<PathBuf> {
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+    {
+        anyhow::bail!("非法提案 id");
+    }
+    Ok(proposal_dir(root).join(format!("{id}.json")))
+}
+
+/// 拒绝绝对路径/`..`/盘符，并确保已存在的祖先 canonicalize 后仍在 root 内。
+fn jailed_path(root: &Path, relative: &str) -> anyhow::Result<PathBuf> {
+    use std::path::Component;
+    if relative.trim().is_empty() {
+        anyhow::bail!("path 不能为空");
+    }
+    let rel = Path::new(relative);
+    if rel.is_absolute() {
+        anyhow::bail!("拒绝绝对路径");
+    }
+    for component in rel.components() {
+        match component {
+            Component::Normal(_) | Component::CurDir => {}
+            _ => anyhow::bail!("拒绝路径穿越（{relative}）"),
+        }
+    }
+    let root_canon = root
+        .canonicalize()
+        .map_err(|err| anyhow::anyhow!("项目根不可用: {err}"))?;
+    let target = root_canon.join(rel);
+    if target.exists() {
+        let target_canon = target
+            .canonicalize()
+            .map_err(|err| anyhow::anyhow!("目标路径不可用: {err}"))?;
+        if !target_canon.starts_with(&root_canon) {
+            anyhow::bail!("拒绝写出项目根（符号链接/挂载点）");
+        }
+        return Ok(target_canon);
+    }
+    let mut ancestor = target.parent().unwrap_or(&root_canon).to_path_buf();
+    loop {
+        if ancestor.exists() {
+            let canon = ancestor
+                .canonicalize()
+                .map_err(|err| anyhow::anyhow!("路径不可用: {err}"))?;
+            if !canon.starts_with(&root_canon) {
+                anyhow::bail!("拒绝写出项目根");
+            }
+            break;
+        }
+        match ancestor.parent() {
+            Some(parent) => ancestor = parent.to_path_buf(),
+            None => break,
+        }
+    }
+    Ok(target)
+}
+
+fn agent_propose_patch(args: &Value) -> anyhow::Result<String> {
+    let root = Path::new(args["root"].as_str().unwrap_or("."));
+    let relative = args["path"].as_str().unwrap_or("");
+    let content = args["content"].as_str().unwrap_or("");
+    if content.len() > 1024 * 1024 {
+        anyhow::bail!("content 超过 1 MiB 上限");
+    }
+    jailed_path(root, relative)?;
+    let id = format!(
+        "{}-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis())
+            .unwrap_or(0),
+        std::process::id()
+    );
+    let dir = proposal_dir(root);
+    std::fs::create_dir_all(&dir)?;
+    let proposal = json!({
+        "id": id,
+        "path": relative,
+        "content": content,
+        "reason": args["reason"].as_str().unwrap_or(""),
+        "created_at": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0),
+    });
+    std::fs::write(proposal_path(root, &id)?, serde_json::to_vec_pretty(&proposal)?)?;
+    audit_json(
+        root,
+        json!({"event":"agent_propose_patch","id":id,"path":relative,"bytes":content.len()}),
+    );
+    Ok(json!({"ok": true, "id": id, "path": relative, "bytes": content.len()}).to_string())
+}
+
+fn agent_list_patches(args: &Value) -> anyhow::Result<String> {
+    let root = Path::new(args["root"].as_str().unwrap_or("."));
+    let dir = proposal_dir(root);
+    let mut proposals = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                continue;
+            }
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                if let Ok(value) = serde_json::from_str::<Value>(&text) {
+                    proposals.push(value);
+                }
+            }
+        }
+    }
+    Ok(json!({"ok": true, "proposals": proposals}).to_string())
+}
+
+fn load_proposal(root: &Path, id: &str) -> anyhow::Result<Value> {
+    let path = proposal_path(root, id)?;
+    let text = std::fs::read_to_string(&path)
+        .map_err(|err| anyhow::anyhow!("找不到提案 {id}: {err}"))?;
+    Ok(serde_json::from_str(&text)?)
+}
+
+fn agent_apply_patch(args: &Value) -> anyhow::Result<String> {
+    if std::env::var("MYNOVA_MCP_READONLY").as_deref() == Ok("1") {
+        anyhow::bail!("MCP is read-only");
+    }
+    if args["authorized"].as_bool() != Some(true) {
+        anyhow::bail!("需要 authorized=true 才能落盘");
+    }
+    let root = Path::new(args["root"].as_str().unwrap_or("."));
+    let id = args["id"].as_str().unwrap_or("");
+    let proposal = load_proposal(root, id)?;
+    let relative = proposal["path"].as_str().unwrap_or("");
+    let content = proposal["content"].as_str().unwrap_or("");
+    let target = jailed_path(root, relative)?;
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = target.with_extension(format!(
+        "mynova-tmp-{}",
+        std::process::id()
+    ));
+    std::fs::write(&tmp, content)?;
+    if target.exists() {
+        std::fs::remove_file(&target)?;
+    }
+    std::fs::rename(&tmp, &target)?;
+    audit_json(
+        root,
+        json!({"event":"agent_apply_patch","id":id,"path":relative,"bytes":content.len()}),
+    );
+    let _ = std::fs::remove_file(proposal_path(root, id)?);
+    Ok(json!({"ok": true, "id": id, "path": relative, "bytes": content.len()}).to_string())
+}
+
+fn agent_reject_patch(args: &Value) -> anyhow::Result<String> {
+    let root = Path::new(args["root"].as_str().unwrap_or("."));
+    let id = args["id"].as_str().unwrap_or("");
+    let path = proposal_path(root, id)?;
+    std::fs::remove_file(&path).map_err(|err| anyhow::anyhow!("删除提案失败: {err}"))?;
+    audit_json(root, json!({"event":"agent_reject_patch","id":id}));
+    Ok(json!({"ok": true, "id": id}).to_string())
 }
 
 fn scheme_get(root: &Path, id: &str) -> anyhow::Result<String> {
@@ -811,7 +1044,7 @@ mod tests {
         assert_eq!(response["result"]["serverInfo"]["name"], "mynova-mcp");
         let list = handle(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 11);
+        assert_eq!(tools.len(), 15);
         assert!(tools.iter().any(|tool| tool["name"] == "task_run"));
         assert!(tools.iter().any(|tool| tool["name"] == "notebook_cells"));
         assert!(tools.iter().any(|tool| tool["name"] == "notebook_gui_run_cell"));
@@ -1114,5 +1347,73 @@ mod tests {
         let value: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(value["ok"], false);
         assert!(value["error"].as_str().unwrap_or("").to_lowercase().contains("fuel"));
+    }
+
+    #[test]
+    fn agent_propose_rejects_traversal_and_absolute_paths() {
+        let _lock = test_lock();
+        let root = temp_root();
+        let root_s = root.to_string_lossy().to_string();
+        let bad = agent_propose_patch(&json!({
+            "root": root_s, "path": "../escape.txt", "content": "x"
+        }));
+        assert!(bad.is_err());
+        let absolute = agent_propose_patch(&json!({
+            "root": root_s, "path": "C:\\evil.txt", "content": "x"
+        }));
+        assert!(absolute.is_err());
+        cleanup(&root);
+    }
+
+    #[test]
+    fn agent_propose_then_apply_writes_only_after_authorization() {
+        let _lock = test_lock();
+        let root = temp_root();
+        let root_s = root.to_string_lossy().to_string();
+        let proposed = agent_propose_patch(&json!({
+            "root": root_s, "path": "src/new.py", "content": "print(42)\n"
+        }))
+        .unwrap();
+        let value: Value = serde_json::from_str(&proposed).unwrap();
+        let id = value["id"].as_str().unwrap().to_string();
+        assert!(!root.join("src/new.py").exists());
+
+        let unauthorized = agent_apply_patch(&json!({
+            "root": root_s, "id": id, "authorized": false
+        }));
+        assert!(unauthorized.is_err());
+
+        let applied = agent_apply_patch(&json!({
+            "root": root_s, "id": id, "authorized": true
+        }))
+        .unwrap();
+        let value: Value = serde_json::from_str(&applied).unwrap();
+        assert_eq!(value["ok"], true);
+        assert_eq!(
+            std::fs::read_to_string(root.join("src/new.py")).unwrap(),
+            "print(42)\n"
+        );
+        let listed = agent_list_patches(&json!({ "root": root_s })).unwrap();
+        let value: Value = serde_json::from_str(&listed).unwrap();
+        assert_eq!(value["proposals"].as_array().unwrap().len(), 0);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn agent_apply_respects_readonly_mode() {
+        let _lock = test_lock();
+        let root = temp_root();
+        let root_s = root.to_string_lossy().to_string();
+        let proposed = agent_propose_patch(&json!({
+            "root": root_s, "path": "a.txt", "content": "x"
+        }))
+        .unwrap();
+        let id: Value = serde_json::from_str::<Value>(&proposed).unwrap()["id"].clone();
+        let _guard = EnvGuard::set("MYNOVA_MCP_READONLY", Some("1"));
+        let result = agent_apply_patch(&json!({
+            "root": root_s, "id": id, "authorized": true
+        }));
+        assert!(result.is_err());
+        cleanup(&root);
     }
 }

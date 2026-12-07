@@ -45,6 +45,44 @@ impl GuiApp {
                         title_fg: self.theme.status_fg,
                     });
                 }
+                if self.agent_panel {
+                    let mut lines: Vec<PanelLine> = vec![PanelLine {
+                        text: "↑/↓ 选择  Enter 批准并落盘  Esc 关闭".to_string(),
+                        color: self.theme.status_fg,
+                    }];
+                    if self.agent_proposals.is_empty() {
+                        lines.push(PanelLine {
+                            text: "没有待批准的 AI 提案".to_string(),
+                            color: self.theme.status_fg,
+                        });
+                    }
+                    for (index, proposal) in self.agent_proposals.iter().enumerate() {
+                        let marker = if index == self.agent_selected { ">" } else { " " };
+                        let reason = if proposal.reason.is_empty() {
+                            String::new()
+                        } else {
+                            format!("  — {}", proposal.reason)
+                        };
+                        lines.push(PanelLine {
+                            text: format!(
+                                "{marker} {}  ({} 字节){reason}",
+                                proposal.path,
+                                proposal.content.len()
+                            ),
+                            color: if index == self.agent_selected {
+                                self.theme.fg
+                            } else {
+                                self.theme.status_fg
+                            },
+                        });
+                    }
+                    return Some(PanelView {
+                        title: format!("AI 提案 ({})", self.agent_proposals.len()),
+                        lines,
+                        bg: self.theme.gutter_bg,
+                        title_fg: self.theme.status_fg,
+                    });
+                }
                 if self.debug.active {
                     let mut lines: Vec<PanelLine> = Vec::new();
                     lines.push(PanelLine {

@@ -164,6 +164,13 @@ impl TerminalState {
     }
 }
 
+pub struct AgentProposal {
+    pub id: String,
+    pub path: String,
+    pub content: String,
+    pub reason: String,
+}
+
 pub struct ContextMenuState {
     pub x: f32,
     pub y: f32,
@@ -265,6 +272,9 @@ pub struct GuiApp {
     pub search_index: explorer::SearchIndex,
     pub panel: BottomPanel,
     pub problems_panel: bool,
+    pub agent_panel: bool,
+    pub agent_proposals: Vec<AgentProposal>,
+    pub agent_selected: usize,
     pub lsp: LspState,
     pub debug: DebugUi,
     /// WASM 沙箱面板内容（`None` 表示没跑过）。
@@ -474,6 +484,9 @@ impl GuiApp {
             search_index: explorer::SearchIndex::new(),
             panel: BottomPanel::new(),
             problems_panel: false,
+            agent_panel: false,
+            agent_proposals: Vec::new(),
+            agent_selected: 0,
             lsp: LspState::new(),
             debug: DebugUi::new(),
             wasm_lines: None,
@@ -1553,6 +1566,7 @@ impl GuiApp {
             "终端：切换分屏焦点" => self.toggle_terminal_focus(),
             "诊断" => self.toggle_diagnostics(),
             "问题" => self.toggle_problems(),
+            "AI 提案" => self.toggle_agent_panel(),
             "关闭标签" => self.close_tab(),
             "方案列表" => self.toggle_schemes(),
             "导出方案" => self.export_scheme_selected(),
@@ -5334,6 +5348,94 @@ impl GuiApp {
         self.goto_match(true);
     }
 
+    fn load_agent_proposals(&mut self) {
+        self.agent_proposals.clear();
+        let dir = std::env::current_dir()
+            .unwrap_or_default()
+            .join(".mynova")
+            .join("agent")
+            .join("proposals");
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                    continue;
+                }
+                let Ok(text) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+                    continue;
+                };
+                self.agent_proposals.push(AgentProposal {
+                    id: value["id"].as_str().unwrap_or("").to_string(),
+                    path: value["path"].as_str().unwrap_or("").to_string(),
+                    content: value["content"].as_str().unwrap_or("").to_string(),
+                    reason: value["reason"].as_str().unwrap_or("").to_string(),
+                });
+            }
+        }
+        self.agent_proposals.sort_by(|a, b| a.id.cmp(&b.id));
+        self.agent_selected = self
+            .agent_selected
+            .min(self.agent_proposals.len().saturating_sub(1));
+    }
+
+    fn toggle_agent_panel(&mut self) {
+        if self.panel.visible && self.agent_panel {
+            self.panel.visible = false;
+            self.agent_panel = false;
+        } else {
+            self.load_agent_proposals();
+            self.agent_panel = true;
+            self.problems_panel = false;
+            self.panel.visible = true;
+            self.show_status(&format!(
+                "AI 提案：{} 个（↑/↓ 选择，Enter 批准落盘，Esc 关闭）",
+                self.agent_proposals.len()
+            ));
+        }
+        self.window.request_redraw();
+    }
+
+    fn apply_agent_proposal(&mut self) {
+        let Some(proposal) = self.agent_proposals.get(self.agent_selected) else {
+            return;
+        };
+        let relative = proposal.path.clone();
+        let content = proposal.content.clone();
+        let id = proposal.id.clone();
+        let path = std::path::Path::new(&relative);
+        if path.is_absolute()
+            || path
+                .components()
+                .any(|component| matches!(component, std::path::Component::ParentDir))
+        {
+            self.show_status("提案路径非法，拒绝写入");
+            return;
+        }
+        let root = std::env::current_dir().unwrap_or_default();
+        let target = root.join(path);
+        if let Some(parent) = target.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let tmp = target.with_extension("mynova-tmp");
+        if std::fs::write(&tmp, &content).is_err() || std::fs::rename(&tmp, &target).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            self.show_status("写入失败");
+            return;
+        }
+        let _ = std::fs::remove_file(
+            root.join(".mynova")
+                .join("agent")
+                .join("proposals")
+                .join(format!("{id}.json")),
+        );
+        self.show_status(&format!("已批准 AI 提案：{relative}"));
+        self.load_agent_proposals();
+        self.window.request_redraw();
+    }
+
     fn load_theme_json(&mut self) {
         if self.custom_theme_loaded {
             return;
@@ -5561,6 +5663,39 @@ impl GuiApp {
                 }
             }
         }
+        if self.agent_panel && self.panel.visible && self.palette.is_none() {
+            match &key_event.logical_key {
+                Key::Named(NamedKey::ArrowUp) => {
+                    self.agent_selected = self.agent_selected.saturating_sub(1);
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::ArrowDown) => {
+                    if self.agent_selected + 1 < self.agent_proposals.len() {
+                        self.agent_selected += 1;
+                    }
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    self.apply_agent_proposal();
+                    return true;
+                }
+                Key::Character(ch) if ch.eq_ignore_ascii_case("r") => {
+                    self.load_agent_proposals();
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.agent_panel = false;
+                    self.panel.visible = false;
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => return true,
+            }
+        }
+
         if self.quick_fixes.is_some() {
             match &key_event.logical_key {
                 Key::Named(NamedKey::ArrowUp) => {
@@ -9031,6 +9166,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "终端：切换分屏焦点",
     "诊断",
     "问题",
+    "AI 提案",
     "关闭标签",
     "关于 MyNova",
     "与磁盘比较",
@@ -9246,6 +9382,7 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("reload file", "重新加载文件"),
         ("settings", "设置"),
         ("toggle right panel", "切换右侧面板"),
+    ("agent proposals", "AI 提案"),
     ("terminal split", "终端：左右分屏"),
     ("terminal focus", "终端：切换分屏焦点"),
         ("content outline", "内容面板：大纲"),

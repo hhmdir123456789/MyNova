@@ -1689,3 +1689,17 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - release 构建 + Inno 安装包重新生成：`MyNova-Setup-0.6.2.exe` 9.6 MB、便携 zip 12.1 MB；
   静默安装通过（首次 exit 2 为瞬时占用，重跑 exit 0）；卸载在非提权 shell 下等待 UAC，未完成自动化复测。
 - 全量 E2E **73/73**（默认用例；opt-in 4 条另计），单测 **266 passed**。
+### 3.99 Agent OS A0：AI 提案/审批链（2026-12-07）
+
+- MCP 新增工具（工具数 15）：`agent_propose_patch`（只写 staging，不碰项目文件）/
+  `agent_list_patches` / `agent_apply_patch`（需 `authorized=true`，readonly 拒绝）/
+  `agent_reject_patch`。
+- 路径 jail：拒绝绝对路径、`..`、盘符；已存在目标与祖先 canonicalize 后必须仍在项目根内；
+  content <= 1 MiB；每次 propose/apply/reject 写 `.mynova/audit.log`。
+- 落盘用临时文件 + rename；提案存 `.mynova/agent/proposals/<id>.json`。
+- GUI：命令面板 `AI 提案`（别名 `agent proposals`）打开底部面板，↑/↓ 选择、Enter 批准落盘、
+  `R` 刷新、Esc 关闭；批准后再校验路径并原子写入。
+- 测试：MCP `agent_*` 3 个（防穿越/未授权拒绝/readonly/apply 写入与列表清空）；
+  E2E `agentpanel`（Prepare 造提案 → 面板 → Enter → 断言文件内容 AGENT OK）通过。
+- 测试 **269 passed**，E2E **78（默认 74 + opt-in 4）**。
+- 未做：WASM 虚拟 FS host function、幽灵文本（Ghost Text）与 Diff 弹窗、沙箱透视面板。
