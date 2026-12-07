@@ -313,6 +313,7 @@ pub struct GuiApp {
     pub wasm_logs: Vec<String>,
     pub plugin_rx: Option<Receiver<Result<crate::plugins::PluginRun, String>>>,
     pub plugin_name: String,
+    pub llm_rx: Option<Receiver<Result<String, String>>>,
     /// Notebook 面板内容（`None` 表示没跑过）。
     pub notebook_lines: Option<Vec<String>>,
     pub notebook_cells: usize,
@@ -546,6 +547,7 @@ impl GuiApp {
             wasm_logs: Vec::new(),
             plugin_rx: None,
             plugin_name: String::new(),
+            llm_rx: None,
             notebook_lines: None,
             notebook_cells: 0,
             notebook_outputs: Vec::new(),
@@ -1791,6 +1793,7 @@ impl GuiApp {
             "自动导入" => self.open_auto_import(),
             "项目重命名调用" => self.start_rename_ast(false),
             "项目重命名符号" => self.start_rename_ast(true),
+            "AI：解释选中" => self.explain_selection(),
             "提取函数" => self.start_extract_function(),
             "逐块对比" => self.open_hunks(),
             "重命名方案" => self.scheme_title_input = Some(String::new()),
@@ -5729,6 +5732,59 @@ impl GuiApp {
         self.run_plugin(&path);
     }
 
+    fn explain_selection(&mut self) {
+        let Some(config) = crate::llm::Config::from_env() else {
+            self.show_status("未配置 LLM：设置 MYNOVA_LLM_URL / MYNOVA_LLM_KEY / MYNOVA_LLM_MODEL");
+            return;
+        };
+        let mut text = self.editor.get_selected_text();
+        if text.trim().is_empty() {
+            text = self
+                .editor
+                .rope
+                .lines()
+                .get(self.editor.cursor.line)
+                .cloned()
+                .unwrap_or_default();
+        }
+        if text.trim().is_empty() {
+            self.show_status("没有可解释的代码");
+            return;
+        }
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let prompt = format!("请解释这段代码的作用、潜在问题与改进建议：\n```python\n{text}\n```");
+            let _ = sender.send(crate::llm::ask(&config, "你是代码审查助手，只输出解释，不要编造 API。", &prompt));
+        });
+        self.llm_rx = Some(receiver);
+        self.wasm_lines = Some(vec!["AI 解释中…".to_string()]);
+        self.panel.visible = true;
+        self.panel.title = "AI 解释".to_string();
+        self.show_status("AI 解释中…");
+        self.window.request_redraw();
+    }
+
+    fn poll_llm(&mut self) {
+        let Some(receiver) = self.llm_rx.take() else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(Ok(answer)) => {
+                let lines = answer.lines().map(|line| line.to_string()).collect();
+                self.wasm_lines = Some(lines);
+                self.show_status("AI 解释完成");
+                self.window.request_redraw();
+            }
+            Ok(Err(err)) => {
+                self.wasm_lines = Some(vec![format!("AI 解释失败：{err}")]);
+                self.show_status("AI 解释失败");
+                self.window.request_redraw();
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => self.llm_rx = Some(receiver),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+        }
+    }
+
     fn run_plugin(&mut self, path: &std::path::Path) {
         let name = path.display().to_string();
         let plugin_path = path.to_path_buf();
@@ -8714,6 +8770,7 @@ impl GuiApp {
         self.poll_notebook_file();
         self.poll_notebook_ipc();
         self.poll_plugin();
+        self.poll_llm();
         self.poll_update();
         self.maybe_record_debug_snapshot();
         self.load_theme_json();
@@ -9942,6 +9999,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "自动导入",
     "项目重命名调用",
     "项目重命名符号",
+    "AI：解释选中",
     "编辑方案目标",
     "编辑验收命令",
     "运行方案验收",
@@ -10131,6 +10189,7 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("auto import", "自动导入"),
         ("rename callsites", "项目重命名调用"),
         ("rename symbols ast", "项目重命名符号"),
+    ("ai explain", "AI：解释选中"),
         ("hunks", "逐块对比"),
         ("rename scheme", "重命名方案"),
         ("edit scheme goal", "编辑方案目标"),
@@ -10147,6 +10206,7 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
     ("auto import", "自动导入"),
     ("rename callsites", "项目重命名调用"),
     ("rename symbols ast", "项目重命名符号"),
+    ("ai explain", "AI：解释选中"),
     ("feedback", "反馈 Bug"),
     ("check update", "检查更新"),
     ("open downloads", "打开下载页"),

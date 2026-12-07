@@ -55,6 +55,22 @@ pub fn fetch_latest() -> Option<String> {
     }
 }
 
+pub fn sha256_file(path: &std::path::Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let data = std::fs::read(path)?;
+    Ok(format!("{:x}", Sha256::digest(&data)))
+}
+
+/// 校验下载包/安装包的 SHA-256；大小写不敏感，失败返回说明。
+pub fn verify_sha256(path: &std::path::Path, expected: &str) -> Result<(), String> {
+    let actual = sha256_file(path).map_err(|err| format!("读取失败: {err}"))?;
+    if actual.eq_ignore_ascii_case(expected.trim()) {
+        Ok(())
+    } else {
+        Err(format!("SHA-256 不匹配：期望 {expected}，实际 {actual}"))
+    }
+}
+
 pub fn open_url(url: &str) {
     if cfg!(windows) {
         let _ = Command::new("cmd").args(["/C", "start", "", url]).spawn();
@@ -72,6 +88,16 @@ pub fn open_releases() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verifies_sha256_of_file() {
+        let path = std::env::temp_dir().join(format!("mynova-sha-{}.txt", std::process::id()));
+        std::fs::write(&path, b"hello").unwrap();
+        let hash = sha256_file(&path).unwrap();
+        assert!(verify_sha256(&path, &hash).is_ok());
+        assert!(verify_sha256(&path, "00").is_err());
+        let _ = std::fs::remove_file(path);
+    }
 
     #[test]
     fn compares_versions() {

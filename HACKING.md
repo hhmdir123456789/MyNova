@@ -2079,3 +2079,19 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   仍不能中途取消 Wasmtime（燃料上限兜底）。
 - 未实现：重构扫描仍同步；LLM provider、签名更新未做。
 - 测试 **300 passed**；E2E 84。
+### 3.143 LLM provider：OpenAI 兼容解释（2026-12-08）
+
+- 新增 `llm.rs`：`MYNOVA_LLM_URL/KEY/MODEL` → curl POST `/chat/completions`，
+  解析 `choices[0].message.content`；12000 字符上限、60s 超时。
+- GUI 命令 `AI：解释选中`（别名 `ai explain`）：有选区用选区，否则当前行；
+  worker thread 请求，`poll_llm` 结果写底部面板；**不注册工具、不自动改文件**。
+- 测试：请求体结构、响应/错误解析（2 个，不联网）。
+- 限制：无流式、无 token 计费、无 provider 多选；prompt 只做代码解释。
+
+### 3.144 更新包 SHA-256 校验（2026-12-08）
+
+- `update::sha256_file/verify_sha256`；CLI `mynova-app --verify-sha256 <file> <hash>`。
+- 单测 `verifies_sha256_of_file`。
+- 限制：**不是签名更新**；没有 Authenticode/Apple 公证，也没有自动下载/替换 exe。
+  签名需要密钥与 CI secret，当前只做完整性校验。
+- 测试 **303 passed**；E2E 84。

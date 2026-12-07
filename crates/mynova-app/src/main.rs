@@ -7,6 +7,7 @@ mod envdetect;
 mod feedback;
 mod update;
 mod plugins;
+mod llm;
 mod explorer;
 mod fileio;
 #[allow(dead_code)] // 进程层已测试；UI 接入在下一批
@@ -431,7 +432,27 @@ fn run_snapshot_from_args() -> Option<Result<()>> {
     Some(result)
 }
 
+fn run_verify_from_args() -> Option<Result<()>> {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) != Some("--verify-sha256") {
+        return None;
+    }
+    let (Some(path), Some(expected)) = (args.get(2), args.get(3)) else {
+        return Some(Err(anyhow::anyhow!(
+            "用法: mynova-app --verify-sha256 <file> <sha256>"
+        )));
+    };
+    Some(
+        crate::update::verify_sha256(std::path::Path::new(path), expected)
+            .map(|()| println!("SHA-256 OK: {path}"))
+            .map_err(anyhow::Error::msg),
+    )
+}
+
 fn main() -> Result<()> {
+    if let Some(result) = run_verify_from_args() {
+        return result;
+    }
     if let Some(result) = run_snapshot_from_args() {
         return result;
     }
