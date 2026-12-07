@@ -1948,3 +1948,15 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - 限制：**提取函数/自动导入未实现**；自动导入依赖 LSP codeAction 返回带 edit 的 quickfix，
   当前 Quick Fix 链路可直接应用，但没有独立“自动导入”命令。
 - E2E 总数 **82（默认 78 + opt-in 4）**。
+### 3.127 #4 收尾：跨文件重命名 + 最小提取函数（2026-12-07）
+
+- 跨文件重命名：`workspaceedit` E2E 已验证（当前 buffer + 第二文件），见 3.126。
+- 新增 `refactor.rs::extract_function`：把选中行（或无选区时的当前行）搬进
+  `def name():`，原地替换为 `name()`；按最小缩进对齐，不做参数/返回值推断。
+- GUI：命令面板 `提取函数`（别名 `extract function`）、快捷键 `F12`/`Ctrl+Shift+U`；
+  输入函数名 Enter 应用（未保存）。
+- 单测：`extracts_top_level_lines`、`rejects_invalid_name_and_empty_selection`；
+  全套 **293 passed**。
+- **未完成/未验证**：自动导入仍没有独立命令（Quick Fix 可应用 LSP codeAction）；
+  提取函数的 E2E 因按键注入/选区问题未落地，只做了单测；F12/命令面板未做截图。
+- E2E 总数 **82（默认 78 + opt-in 4）**。

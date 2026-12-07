@@ -12,6 +12,7 @@ mod fileio;
 #[allow(dead_code)] // 进程层已测试；UI 接入在下一批
 mod git;
 mod gui;
+mod refactor;
 mod runner;
 mod run;
 mod scheme;
