@@ -14,6 +14,7 @@ mod fileio;
 mod git;
 mod gui;
 mod refactor;
+mod redact;
 mod runner;
 mod run;
 mod scheme;
@@ -475,7 +476,35 @@ fn run_manifest_from_args() -> Option<Result<()>> {
     }
 }
 
+fn install_crash_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        let dir = std::env::current_dir()
+            .unwrap_or_default()
+            .join(".mynova");
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("crash.log"))
+        {
+            use std::io::Write;
+            let _ = writeln!(
+                file,
+                "[{}] {}\nbacktrace: {}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|duration| duration.as_secs())
+                    .unwrap_or(0),
+                info,
+                std::backtrace::Backtrace::force_capture()
+            );
+        }
+        eprintln!("MyNova panic: {info}");
+    }));
+}
+
 fn main() -> Result<()> {
+    install_crash_hook();
     if let Some(result) = run_manifest_from_args() {
         return result;
     }

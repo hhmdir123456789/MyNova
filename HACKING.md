@@ -2110,3 +2110,16 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - 单测 `ed25519_manifest_roundtrip`：正确签名通过、篡改失败；另用 CLI 实测签名/验签 roundtrip。
 - 限制：**代码签名/公证仍未做**；内嵌公钥对应的私钥必须由维护者转入 CI secret，
   当前 0.7.1 及之前 Release 没有签名 manifest。
+### 3.146 实用化补丁：脱敏 / 插件权限 / 崩溃日志 / 基准 / 跨平台 CI（2026-12-08）
+
+- 反馈包脱敏：新增 `redact.rs`，对 audit/timeline/环境路径中的 token、Bearer、API key、
+  `C:\Users\<name>`、`/home/<name>` 打码；feedback bundle 使用脱敏后的内容。
+- 插件权限：`<name>.plugin.json` 可声明 permissions；只允许
+  `log/read_file/stage_write`，出现 `network/shell/write_file` 直接拒绝运行。
+- panic hook：写 `.mynova/crash.log`（时间、panic、backtrace），不覆盖原默认 hook 输出。
+- 基准：`tools/bench.ps1` 用 release 版离屏快照测 3 次，写 `.mynova/bench.json`；
+  本机热身约 **2.06s**，冷启动约 4.2s。
+- 文档：`docs/QUICKSTART.md` 5 分钟上手。
+- CI：test matrix 增加 `macos-latest`（单元测试，不含 GUI E2E）。
+- 测试 **305 passed**；E2E 84。
+- 仍未做：Authenticode/公证、自动下载+验签替换、多文件事务、左右分屏 Diff、全异步。

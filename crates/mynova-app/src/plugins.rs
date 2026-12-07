@@ -6,6 +6,33 @@ use std::path::{Path, PathBuf};
 pub struct Plugin {
     pub name: String,
     pub path: PathBuf,
+    pub permissions: Vec<String>,
+}
+
+fn manifest_path(wasm: &Path) -> PathBuf {
+    let stem = wasm
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("plugin");
+    wasm.with_file_name(format!("{stem}.plugin.json"))
+}
+
+fn permissions_for(wasm: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(manifest_path(wasm)) else {
+        return vec!["log".to_string()];
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Vec::new();
+    };
+    value["permissions"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 pub fn plugin_dir(root: &Path) -> PathBuf {
@@ -25,6 +52,7 @@ pub fn scan(root: &Path) -> Vec<Plugin> {
         if let Some(name) = path.file_stem().and_then(|value| value.to_str()) {
             plugins.push(Plugin {
                 name: name.to_string(),
+                permissions: permissions_for(&path),
                 path,
             });
         }
@@ -42,6 +70,13 @@ pub struct PluginRun {
 
 /// 依次尝试 `on_load` / `run`；两者都没有时返回明确错误。
 pub fn run(path: &Path) -> anyhow::Result<PluginRun> {
+    let permissions = permissions_for(path);
+    if let Some(bad) = permissions
+        .iter()
+        .find(|permission| !matches!(permission.as_str(), "log" | "read_file" | "stage_write"))
+    {
+        anyhow::bail!("插件声明了不允许的权限: {bad}");
+    }
     let bytes = std::fs::read(path)
         .map_err(|err| anyhow::anyhow!("读取插件 {} 失败: {err}", path.display()))?;
     if bytes.len() > 8 * 1024 * 1024 {
@@ -108,6 +143,22 @@ mod tests {
         assert_eq!(run.logs, vec!["hi"]);
         assert!(run.fuel_used > 0);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn rejects_disallowed_permissions() {
+        let dir = std::env::temp_dir().join(format!("mynova-plugin-perm-{}", std::process::id()));
+        std::fs::create_dir_all(plugin_dir(&dir)).unwrap();
+        let wasm = plugin_dir(&dir).join("bad.wasm");
+        std::fs::write(&wasm, b"x").unwrap();
+        std::fs::write(
+            plugin_dir(&dir).join("bad.plugin.json"),
+            br#"{"permissions":["network"]}"#,
+        )
+        .unwrap();
+        let error = run(&wasm).unwrap_err().to_string();
+        assert!(error.contains("不允许的权限"), "actual: {error}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

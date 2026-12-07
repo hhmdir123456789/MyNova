@@ -103,7 +103,12 @@ pub fn bundle(root: &Path) -> io::Result<PathBuf> {
         ".mynova/agent/locks.json",
     ] {
         if let Ok(data) = std::fs::read(root.join(name)) {
-            push_entry(&mut entries, name, data);
+            let text = String::from_utf8_lossy(&data);
+            push_entry(
+                &mut entries,
+                name,
+                crate::redact::redact(&text).into_bytes(),
+            );
         }
     }
     let env = format!(
@@ -111,7 +116,7 @@ pub fn bundle(root: &Path) -> io::Result<PathBuf> {
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH,
-        root.display()
+        crate::redact::redact(&root.display().to_string())
     );
     push_entry(&mut entries, "environment.txt", env.into_bytes());
     push_entry(
