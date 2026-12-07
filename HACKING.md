@@ -1932,3 +1932,9 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - CI 增加“无头快照对比（无 GPU 自动跳过）”步骤。
 - gpu 6 passed，全套 **291 passed**。
 - 限制：隐藏窗口仍需桌面/事件循环；CI 无 GPU 会 skip；快照含少量 LSP 启动状态差异。
+### 3.125 0.6.8 发布（2026-12-07）
+
+- 0.6.8：真实 GuiApp `build_frame` 离屏快照（`--snapshot-ui`）、离屏 `panel_image`、
+  CI 无头快照对比（无 GPU skip）。
+- release 构建 + Inno 安装包（9.7 MB）；静默安装 exit 0。
+- 测试 **291 passed**；E2E 81；snapshot_check 真实 UI 模式 diff=68/960000（0.007%）。
