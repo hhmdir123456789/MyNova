@@ -2049,3 +2049,19 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   项目调用点替换。
 - release 构建 + Inno 安装包（9.7 MB）；静默安装 exit 0。
 - 测试 **299 passed**；E2E 84。
+### 3.139 P0：提案 base hash + 重构备份（2026-12-08）
+
+- `agent_propose_patch` 记录目标文件 `base_sha256`；`agent_apply_patch` 在未 `force` 时
+  比对当前 hash，不一致拒绝；目标从“不存在”变为存在也拒绝。
+- GUI 批准提案同样校验 `base_sha256`，不再盲目覆盖。
+- `rename_symbols/callsites/scoped` 写盘前备份到
+  `.mynova/refactor/<secs>/<相对路径>`（临时目录测试覆盖）。
+- 未做：多文件事务回滚、重构 dry-run 预览/确认；当前是“写前备份 + 直接执行”。
+
+### 3.140 P1：崩溃标记 + 虚拟环境激活（2026-12-08）
+
+- `backup` 新增 session marker：启动 `begin_session`，干净关闭 `end_session`；
+  只有 marker 存在（异常退出）才 `prompt_restore`。
+- `runner` 对 venv 解释器设置 `VIRTUAL_ENV`、prepend `Scripts/bin` 到 PATH、移除 `PYTHONHOME`。
+- 未做：LSP/Notebook 同样注入环境变量；`conda` 根目录 python 探测修正；
+  插件/重构移出 UI 线程；LLM provider 与签名更新。

@@ -177,6 +177,7 @@ pub struct AgentProposal {
     pub path: String,
     pub content: String,
     pub reason: String,
+    pub base_sha256: String,
 }
 
 pub struct ContextMenuState {
@@ -5608,6 +5609,7 @@ impl GuiApp {
                     path: value["path"].as_str().unwrap_or("").to_string(),
                     content: value["content"].as_str().unwrap_or("").to_string(),
                     reason: value["reason"].as_str().unwrap_or("").to_string(),
+                    base_sha256: value["base_sha256"].as_str().unwrap_or("").to_string(),
                 });
             }
         }
@@ -5641,6 +5643,7 @@ impl GuiApp {
         let relative = proposal.path.clone();
         let content = proposal.content.clone();
         let id = proposal.id.clone();
+        let base_sha256 = proposal.base_sha256.clone();
         let path = std::path::Path::new(&relative);
         if path.is_absolute()
             || path
@@ -5652,6 +5655,15 @@ impl GuiApp {
         }
         let root = std::env::current_dir().unwrap_or_default();
         let target = root.join(path);
+        if !base_sha256.is_empty() {
+            use sha2::{Digest, Sha256};
+            let current = std::fs::read(&target).unwrap_or_default();
+            let hash = format!("{:x}", Sha256::digest(&current));
+            if hash != base_sha256 {
+                self.show_status("提案生成后文件已变化，拒绝覆盖；请重新生成提案");
+                return;
+            }
+        }
         if let Some(parent) = target.parent() {
             let _ = std::fs::create_dir_all(parent);
         }

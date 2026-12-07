@@ -49,6 +49,33 @@ pub fn write(original: Option<&Path>, name: &str, content: &str) -> std::io::Res
 }
 
 /// 列出所有备份文件，按修改时间从新到旧。
+fn session_marker() -> PathBuf {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    dir().join(format!("session-{}.lock", key(None, &cwd.to_string_lossy())))
+}
+
+pub fn begin_session() {
+    let _ = std::fs::create_dir_all(dir());
+    let marker = session_marker();
+    let text = format!(
+        "{} {}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0)
+    );
+    let _ = std::fs::write(marker, text);
+}
+
+pub fn end_session() {
+    let _ = std::fs::remove_file(session_marker());
+}
+
+pub fn crashed() -> bool {
+    session_marker().exists()
+}
+
 pub fn list() -> Vec<PathBuf> {
     let Ok(read_dir) = std::fs::read_dir(dir()) else {
         return Vec::new();

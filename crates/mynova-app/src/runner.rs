@@ -3,6 +3,7 @@
 //! GUI 只负责把 `spawn_capture` 的结果显示出来。这里不依赖 winit/wgpu，
 //! 因此可以直接跑单元测试。
 
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -23,10 +24,42 @@ pub struct OutputLine {
 }
 
 /// 同步运行一条命令，返回 stdout/stderr 行和退出码。
+fn venv_root(program: &str) -> Option<PathBuf> {
+    let path = Path::new(program);
+    let parent = path.parent()?;
+    let name = parent.file_name()?.to_str()?;
+    if !matches!(name, "Scripts" | "bin") {
+        return None;
+    }
+    parent.parent().map(|root| root.to_path_buf())
+}
+
+fn apply_python_env(command: &mut Command, program: &str) {
+    let Some(root) = venv_root(program) else {
+        return;
+    };
+    command.env("VIRTUAL_ENV", &root);
+    let bin = if cfg!(windows) {
+        root.join("Scripts")
+    } else {
+        root.join("bin")
+    };
+    if let Some(path) = std::env::var_os("PATH") {
+        let mut paths = vec![bin];
+        paths.extend(std::env::split_paths(&path));
+        if let Ok(joined) = std::env::join_paths(paths) {
+            command.env("PATH", joined);
+        }
+    }
+    command.env_remove("PYTHONHOME");
+}
+
 pub fn run_capture(program: &str, args: &[String], tag: &str) -> Vec<OutputLine> {
     let mut lines = Vec::new();
     // Windows 下 Python 的管道输出默认走 GBK；强制 UTF-8，否则中文会变成乱码。
-    let output = Command::new(program)
+    let mut command = Command::new(program);
+    apply_python_env(&mut command, program);
+    let output = command
         .args(args)
         .env("PYTHONIOENCODING", "utf-8")
         .env("PYTHONUTF8", "1")

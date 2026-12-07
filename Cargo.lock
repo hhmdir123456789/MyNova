@@ -1635,6 +1635,7 @@ dependencies = [
  "regex",
  "rfd",
  "serde_json",
+ "sha2",
  "tree-sitter",
  "tree-sitter-json",
  "tree-sitter-md",
@@ -1704,6 +1705,7 @@ dependencies = [
  "mynova-notebook",
  "mynova-wasm",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

@@ -185,6 +185,7 @@ pub fn rename_callsites(
 ) -> std::io::Result<(usize, usize)> {
     fn walk(
         dir: &std::path::Path,
+        backup_root: &std::path::Path,
         old: &str,
         new: &str,
         files: &mut usize,
@@ -200,7 +201,7 @@ pub fn rename_callsites(
                 if matches!(name, ".git" | "target" | ".mynova" | "node_modules" | ".venv" | "venv") {
                     continue;
                 }
-                walk(&path, old, new, files, edits)?;
+                walk(&path, backup_root, old, new, files, edits)?;
             } else if path.extension().and_then(|value| value.to_str()) == Some("py") {
                 let Ok(text) = std::fs::read_to_string(&path) else {
                     continue;
@@ -227,6 +228,7 @@ pub fn rename_callsites(
                         updated.replace_range(*start..*end, new);
                     }
                 }
+                backup_file(backup_root, &path)?;
                 std::fs::write(&path, updated)?;
                 *files += 1;
                 *edits += ranges.len();
@@ -253,7 +255,7 @@ pub fn rename_callsites(
     }
     let mut files = 0;
     let mut edits = 0;
-    walk(root, old, new, &mut files, &mut edits)?;
+    walk(root, root, old, new, &mut files, &mut edits)?;
     Ok((files, edits))
 }
 
@@ -267,6 +269,7 @@ pub fn rename_symbols(
 ) -> std::io::Result<(usize, usize)> {
     fn walk(
         dir: &std::path::Path,
+        backup_root: &std::path::Path,
         old: &str,
         new: &str,
         files: &mut usize,
@@ -282,7 +285,7 @@ pub fn rename_symbols(
                 if matches!(name, ".git" | "target" | ".mynova" | "node_modules" | ".venv" | "venv") {
                     continue;
                 }
-                walk(&path, old, new, files, edits)?;
+                walk(&path, backup_root, old, new, files, edits)?;
             } else if path.extension().and_then(|value| value.to_str()) == Some("py") {
                 let Ok(text) = std::fs::read_to_string(&path) else {
                     continue;
@@ -311,6 +314,7 @@ pub fn rename_symbols(
                         updated.replace_range(*start..*end, new);
                     }
                 }
+                backup_file(backup_root, &path)?;
                 std::fs::write(&path, updated)?;
                 *files += 1;
                 *edits += ranges.len();
@@ -333,7 +337,7 @@ pub fn rename_symbols(
     }
     let mut files = 0;
     let mut edits = 0;
-    walk(root, old, new, &mut files, &mut edits)?;
+    walk(root, root, old, new, &mut files, &mut edits)?;
     Ok((files, edits))
 }
 
@@ -389,6 +393,7 @@ pub fn rename_symbols_scoped(
 ) -> std::io::Result<(usize, usize)> {
     fn walk(
         dir: &std::path::Path,
+        backup_root: &std::path::Path,
         old: &str,
         new: &str,
         files: &mut usize,
@@ -404,7 +409,7 @@ pub fn rename_symbols_scoped(
                 if matches!(name, ".git" | "target" | ".mynova" | "node_modules" | ".venv" | "venv") {
                     continue;
                 }
-                walk(&path, old, new, files, edits)?;
+                walk(&path, backup_root, old, new, files, edits)?;
             } else if path.extension().and_then(|value| value.to_str()) == Some("py") {
                 let Ok(text) = std::fs::read_to_string(&path) else {
                     continue;
@@ -433,6 +438,7 @@ pub fn rename_symbols_scoped(
                         updated.replace_range(*start..*end, new);
                     }
                 }
+                backup_file(backup_root, &path)?;
                 std::fs::write(&path, updated)?;
                 *files += 1;
                 *edits += ranges.len();
@@ -460,8 +466,26 @@ pub fn rename_symbols_scoped(
     }
     let mut files = 0;
     let mut edits = 0;
-    walk(root, old, new, &mut files, &mut edits)?;
+    walk(root, root, old, new, &mut files, &mut edits)?;
     Ok((files, edits))
+}
+
+fn backup_file(root: &std::path::Path, path: &std::path::Path) -> std::io::Result<()> {
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let target = root
+        .join(".mynova")
+        .join("refactor")
+        .join(secs.to_string())
+        .join(relative);
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::copy(path, target)?;
+    Ok(())
 }
 
 #[cfg(test)]

@@ -10,5 +10,6 @@ path = "src/main.rs"
 [dependencies]
 serde_json.workspace = true
 anyhow.workspace = true
+sha2 = "0.10"
 mynova-notebook = { path = "../mynova-notebook" }
 mynova-wasm = { path = "../mynova-wasm" }

@@ -471,7 +471,8 @@ fn tool_definitions() -> Value {
                 "properties": {
                     "root": { "type": "string" },
                     "id": { "type": "string" },
-                    "authorized": { "type": "boolean" }
+                    "authorized": { "type": "boolean" },
+                    "force": { "type": "boolean" }
                 },
                 "required": ["root", "id", "authorized"]
             }
@@ -875,6 +876,11 @@ fn audit_json(root: &Path, value: Value) {
     }
 }
 
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(bytes))
+}
+
 fn proposal_dir(root: &Path) -> PathBuf {
     root.join(".mynova").join("agent").join("proposals")
 }
@@ -959,11 +965,16 @@ fn agent_propose_patch(args: &Value) -> anyhow::Result<String> {
     );
     let dir = proposal_dir(root);
     std::fs::create_dir_all(&dir)?;
+    let base_sha256 = std::fs::read(jailed_path(root, relative)?)
+        .ok()
+        .map(|bytes| sha256_hex(&bytes))
+        .unwrap_or_default();
     let proposal = json!({
         "id": id,
         "path": relative,
         "content": content,
         "reason": args["reason"].as_str().unwrap_or(""),
+        "base_sha256": base_sha256,
         "created_at": std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|duration| duration.as_secs())
@@ -1016,7 +1027,20 @@ fn agent_apply_patch(args: &Value) -> anyhow::Result<String> {
     let proposal = load_proposal(root, id)?;
     let relative = proposal["path"].as_str().unwrap_or("");
     let content = proposal["content"].as_str().unwrap_or("");
+    let base_sha256 = proposal["base_sha256"].as_str().unwrap_or("");
     let target = jailed_path(root, relative)?;
+    let force = args["force"].as_bool() == Some(true);
+    if !force {
+        if base_sha256.is_empty() && target.exists() {
+            anyhow::bail!("提案基于“文件不存在”，但目标现在已存在；请重新生成提案");
+        }
+        if !base_sha256.is_empty() {
+            let current = std::fs::read(&target).unwrap_or_default();
+            if sha256_hex(&current) != base_sha256 {
+                anyhow::bail!("目标文件在提案生成后已变化；请重新生成 diff（或显式 force）");
+            }
+        }
+    }
     if let Some((_, owner, _)) = load_locks(root)
         .into_iter()
         .find(|(path, _, _)| path == relative)
@@ -2008,6 +2032,29 @@ mod tests {
         let value: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(value["ok"], false);
         assert!(value["error"].as_str().unwrap_or("").to_lowercase().contains("fuel"));
+    }
+
+    #[test]
+    fn agent_apply_rejects_stale_base_hash() {
+        let _lock = test_lock();
+        let root = temp_root();
+        std::fs::write(root.join("a.txt"), "old\n").unwrap();
+        let root_s = root.to_string_lossy().to_string();
+        let proposed = agent_propose_patch(&json!({
+            "root": root_s, "path": "a.txt", "content": "new\n"
+        })).unwrap();
+        let id = serde_json::from_str::<Value>(&proposed).unwrap()["id"].clone();
+        std::fs::write(root.join("a.txt"), "changed\n").unwrap();
+        let stale = agent_apply_patch(&json!({
+            "root": root_s, "id": id, "authorized": true
+        }));
+        assert!(stale.is_err());
+        let forced = agent_apply_patch(&json!({
+            "root": root_s, "id": id, "authorized": true, "force": true
+        }));
+        assert!(forced.is_ok());
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "new\n");
+        cleanup(&root);
     }
 
     #[test]

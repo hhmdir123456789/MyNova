@@ -9,6 +9,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+sha2 = "0.10"
 winit.workspace = true
 rfd.workspace = true
 pollster.workspace = true
