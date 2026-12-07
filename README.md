@@ -75,8 +75,8 @@
 > **DejaVu Sans Mono**（ASCII/标点），不会再因为缺字体直接退出。如需换字体，设置
 > `MYNOVA_FONT=<路径>`；测试内置字体可设 `MYNOVA_FORCE_EMBEDDED_FONT=1`。## 安装（Windows）
 
-- 安装包：`dist\MyNova-Setup-0.6.3.exe`（Inno Setup，**per-user** 安装到 `%LOCALAPPDATA%\Programs\MyNova`，自带卸载）
-- 便携版：`dist\MyNova-0.6.3-portable.zip`（解压后直接运行 `mynova-app.exe`）
+- 安装包：`dist\MyNova-Setup-0.6.4.exe`（Inno Setup，**per-user** 安装到 `%LOCALAPPDATA%\Programs\MyNova`，自带卸载）
+- 便携版：`dist\MyNova-0.6.4-portable.zip`（解压后直接运行 `mynova-app.exe`）
 - 重新生成：`pwsh -File scripts\build_installer.ps1`（先 `cargo build --release`，再用本机 Inno Setup 6 的 `ISCC.exe` 编译）
 
 安装包包含：`mynova-app.exe`、`mynova-mcp.exe`、`tools\notebook_kernel.py`、README/HACKING。

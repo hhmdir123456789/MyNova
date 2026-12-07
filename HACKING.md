@@ -1774,3 +1774,9 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - 真实 stdio 验证：`tools/mcp_agent_e2e.ps1` 启动 `target/release/mynova-mcp.exe`，走
   initialize → register → propose → lock → apply（被拒绝）→ unlock → apply → board，输出
   `PASS real-mcp stdio...`。
+### 3.107 0.6.4 发布（2026-12-07）
+
+- 0.6.4：WASM 虚拟 FS（jailed read_file + staging stage_write，仅注入根时开放）、
+  MCP 并发状态/审计锁、真实 stdio 回归脚本 `tools/mcp_agent_e2e.ps1`。
+- release 构建 + Inno 安装包（9.7 MB）；静默安装 exit 0，卸载仍受 UAC 限制未自动化。
+- 测试 **277 passed**，E2E 79；Fast 27/27 本轮未变。
