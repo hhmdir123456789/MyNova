@@ -1938,3 +1938,13 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   CI 无头快照对比（无 GPU skip）。
 - release 构建 + Inno 安装包（9.7 MB）；静默安装 exit 0。
 - 测试 **291 passed**；E2E 81；snapshot_check 真实 UI 模式 diff=68/960000（0.007%）。
+### 3.126 LSP WorkspaceEdit：跨文件重命名 E2E（2026-12-07）
+
+- 已有 `LspClient::rename` + `apply_symbol_rename`：按 URI 分组写回多个文件，
+  当前文件改内存（需 Ctrl+S），其它文件直接落盘。
+- mock LSP 增加 `textDocument/rename`，同时返回 `debug_demo.py` 与 `rename_second.py` 两处编辑。
+- E2E `workspaceedit`：光标定位 compute → 命令面板 `重命名符号` → 输入 calc；
+  断言当前 buffer 变成 `def calc()`，第二文件变成 `calc()`，通过；截图 `docs/e2e/workspaceedit.png`。
+- 限制：**提取函数/自动导入未实现**；自动导入依赖 LSP codeAction 返回带 edit 的 quickfix，
+  当前 Quick Fix 链路可直接应用，但没有独立“自动导入”命令。
+- E2E 总数 **82（默认 78 + opt-in 4）**。

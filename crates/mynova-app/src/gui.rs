@@ -9836,6 +9836,7 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("toggle right panel", "切换右侧面板"),
     ("debug timeline", "调试：时间轴"),
     ("agent board", "Agent 看板"),
+    ("rename symbol", "重命名符号"),
     ("feedback", "反馈 Bug"),
     ("check update", "检查更新"),
     ("open downloads", "打开下载页"),

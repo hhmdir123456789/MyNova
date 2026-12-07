@@ -133,6 +133,38 @@ def main():
                     },
                 }
             )
+        elif method == "textDocument/rename":
+            uri = message["params"]["textDocument"]["uri"]
+            parent = uri.rsplit("/", 1)[0]
+            second = parent + "/rename_second.py"
+            send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "result": {
+                        "changes": {
+                            uri: [
+                                {
+                                    "range": {
+                                        "start": {"line": 0, "character": 4},
+                                        "end": {"line": 0, "character": 11},
+                                    },
+                                    "newText": "calc",
+                                }
+                            ],
+                            second: [
+                                {
+                                    "range": {
+                                        "start": {"line": 0, "character": 6},
+                                        "end": {"line": 0, "character": 13},
+                                    },
+                                    "newText": "calc",
+                                }
+                            ],
+                        }
+                    },
+                }
+            )
         elif method == "textDocument/codeAction":
             uri = message["params"]["textDocument"]["uri"]
             send(

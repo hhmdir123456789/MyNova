@@ -1716,6 +1716,37 @@ $cases = @(
         Expect = 'Python 环境探测：MYNOVA_PYTHON 出现在下拉与状态栏'
     },
     @{
+        Name   = 'workspaceedit'
+        Fast        = $true
+        Fixture = 'debug_demo.py'
+        Env    = @{ MYNOVA_LSP = ("python " + (Join-Path $Root 'tools\mock_lsp.py')) }
+        AllowModified = $true
+        Prepare = {
+            $root = (Get-Location).Path
+            [System.IO.File]::WriteAllText((Join-Path $root 'tools\e2e\fixtures\rename_second.py'), "print(compute())`n")
+            return (Join-Path $root 'tools\e2e\fixtures\debug_demo.py')
+        }
+        Cleanup = {
+            $root = (Get-Location).Path
+            Remove-Item -LiteralPath (Join-Path $root 'tools\e2e\fixtures\rename_second.py') -Force -ErrorAction SilentlyContinue
+            git -C $root checkout -- tools/e2e/fixtures/debug_demo.py 2>$null
+        }
+        Steps = @(
+            @{ Keys = 'ESC,CTRL+G,1,ENTER,RIGHT,RIGHT,RIGHT,RIGHT,CTRL+SHIFT+P,rename,SPACE,symbol,ENTER'; PostMs = 500 },
+            @{ Keys = 'calc,ENTER'; PostMs = 1500; Png = 'workspaceedit.png' }
+        )
+        Check = {
+            param($ctx)
+            $state = @($ctx.States)[-1]
+            $first = (@($state.lines) -join "`n")
+            if ($first -notmatch 'def calc\(\)') { throw "第一处没有重命名：$first" }
+            $root = (Get-Location).Path
+            $second = Get-Content -LiteralPath (Join-Path $root 'tools\e2e\fixtures\rename_second.py') -Raw
+            if ($second -notmatch 'calc\(\)') { throw "第二处没有重命名：$second" }
+        }
+        Expect = 'LSP WorkspaceEdit：一次重命名同时改 debug_demo.py 与 rename_second.py'
+    },
+    @{
         Name   = 'tomlsyntax'
         Fast        = $true
         Fixture = 'syntax.toml'
