@@ -301,6 +301,8 @@ pub struct GuiApp {
     pub agent_registry: Vec<(String, String, String, String)>,
     pub python_envs: Vec<crate::envdetect::PythonEnv>,
     pub python_env_index: usize,
+    pub update_latest: Option<String>,
+    pub update_rx: Option<std::sync::mpsc::Receiver<Option<String>>>,
     pub agent_selected: usize,
     pub lsp: LspState,
     pub debug: DebugUi,
@@ -519,6 +521,14 @@ impl GuiApp {
                 &std::env::current_dir().unwrap_or_default(),
             ),
             python_env_index: 0,
+            update_latest: None,
+            update_rx: {
+                let (sender, receiver) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = sender.send(crate::update::fetch_latest());
+                });
+                Some(receiver)
+            },
             agent_selected: 0,
             lsp: LspState::new(),
             debug: DebugUi::new(),
@@ -1601,6 +1611,9 @@ impl GuiApp {
             "问题" => self.toggle_problems(),
             "AI 提案" => self.toggle_agent_panel(),
             "Agent 看板" => self.toggle_agent_panel(),
+            "反馈 Bug" => self.feedback_bundle(),
+            "检查更新" => self.check_update(),
+            "打开下载页" => crate::update::open_releases(),
             "调试：时间轴" => self.toggle_debug_timeline(),
             "关闭标签" => self.close_tab(),
             "方案列表" => self.toggle_schemes(),
@@ -5498,6 +5511,43 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn poll_update(&mut self) {
+        let Some(receiver) = self.update_rx.take() else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(Some(tag)) => {
+                if crate::update::is_newer(&tag, env!("CARGO_PKG_VERSION")) {
+                    self.update_latest = Some(tag.clone());
+                    self.show_status(&format!("发现新版本 {tag}（命令面板：打开下载页）"));
+                }
+            }
+            Ok(None) => {}
+            Err(std::sync::mpsc::TryRecvError::Empty) => self.update_rx = Some(receiver),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+        }
+    }
+
+    fn feedback_bundle(&mut self) {
+        let root = std::env::current_dir().unwrap_or_default();
+        match crate::feedback::bundle(&root) {
+            Ok(path) => {
+                self.show_status(&format!("反馈包已生成：{}", path.display()));
+                crate::update::open_url(crate::feedback::ISSUE_URL);
+            }
+            Err(err) => self.show_status(&format!("反馈包生成失败：{err}")),
+        }
+    }
+
+    fn check_update(&mut self) {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(crate::update::fetch_latest());
+        });
+        self.update_rx = Some(receiver);
+        self.show_status("正在检查更新…");
+    }
+
     fn maybe_record_debug_snapshot(&mut self) {
         if !self.debug.active || self.debug.variables.is_empty() {
             return;
@@ -8294,6 +8344,7 @@ impl GuiApp {
         self.poll_lsp();
         self.poll_notebook_file();
         self.poll_notebook_ipc();
+        self.poll_update();
         self.maybe_record_debug_snapshot();
         self.load_theme_json();
         self.update_ts_spans();
@@ -9475,6 +9526,9 @@ const PALETTE_COMMANDS: &[&str] = &[
     "问题",
     "AI 提案",
     "Agent 看板",
+    "反馈 Bug",
+    "检查更新",
+    "打开下载页",
     "调试：时间轴",
     "关闭标签",
     "关于 MyNova",
@@ -9693,6 +9747,9 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("toggle right panel", "切换右侧面板"),
     ("debug timeline", "调试：时间轴"),
     ("agent board", "Agent 看板"),
+    ("feedback", "反馈 Bug"),
+    ("check update", "检查更新"),
+    ("open downloads", "打开下载页"),
     ("agent proposals", "AI 提案"),
     ("terminal split", "终端：左右分屏"),
     ("terminal focus", "终端：切换分屏焦点"),

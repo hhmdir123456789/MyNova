@@ -1845,3 +1845,34 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   `prompt_restore()` 启动时列出备份，Enter 恢复为标签、Esc 忽略；干净退出会清空备份。
 - 模块测试：`backup_write_and_list`、`clear_all_removes_backup_files`。
 - 本轮未新增实现；**没有新增“异常退出判定”逻辑**，靠“备份存在 + 干净退出清理”推断。
+### 3.115 反馈打包：诊断 ZIP + Issues 入口（2026-12-07）
+
+- 新增 `feedback.rs`：手写 stored ZIP（无压缩，CRC32），打包
+  `.mynova/audit.log`、`.debug/timeline.json`、`.agent/agents.json`、`.agent/locks.json`、
+  `environment.txt`、`README.txt` 到 `.mynova/feedback/feedback-<secs>.zip`。
+- 命令面板 `反馈 Bug`（别名 `feedback`）：生成后打开 GitHub Issues 新建页，用户自己上传 zip。
+- 测试：`bundle_writes_zip_with_environment`、`empty_project_still_gets_readme`。
+- 限制：不自动上传、不附带截图/最近日志；ZIP 未压缩。
+
+### 3.116 更新检查：GitHub Release 静默提示（2026-12-07）
+
+- 新增 `update.rs`：启动后台线程用系统 `curl` 请求 releases/latest，比较版本；
+  发现新版本时状态栏提示；命令面板 `检查更新` / `打开下载页`。
+- `is_newer` 支持 `v` 前缀与 `-pre` 后缀；无 curl/无网络静默失败。
+- 测试 `compares_versions`；不做自动替换 exe（self_update 未引入）。
+
+### 3.117 MCP over HTTP/SSE（最小 HTTP）（2026-12-07）
+
+- `mynova-mcp` 新增 HTTP 模式：设置 `MYNOVA_MCP_HTTP=127.0.0.1:PORT` 启动，
+  必须设置 `MYNOVA_MCP_TOKEN`；只允许 loopback，`Authorization: Bearer <token>`。
+- 路由：`GET /health`（无认证）、`POST /mcp`（JSON-RPC，body ≤1 MiB，header ≤128 KiB）。
+- 每连接一线程；token 比较为等长 XOR；无认证返回 401。
+- 验证脚本 `tools/mcp_http_e2e.ps1`：health + 无 token 401 + Bearer initialize 成功，
+  输出 `PASS HTTP MCP...`。
+- 限制：未实现 SSE/流式；TLS/公网由 Tailscale/Cloudflare Tunnel 负责；不是 MCP 官方 HTTP transport 全实现。
+
+### 3.118 #5 三向合并：已有实现，E2E 复核（2026-12-07）
+
+- 已有 `three_way_merge()`（palette `merge`）+ `open_conflicts()`（`冲突块`，o/t/b 选择）；
+- E2E `merge` 本轮复跑通过（结果含 theirs 的 `value = 99`）；截图 `docs/e2e/merge.png`。
+- 未做：三栏并排 wgpu 视图、逐块差异高亮；当前是冲突块面板 + 新标签结果。

@@ -23,6 +23,13 @@ static AGENT_STATE_LOCK: Mutex<()> = Mutex::new(());
 static AUDIT_LOCK: Mutex<()> = Mutex::new(());
 
 fn main() {
+    if let Ok(addr) = std::env::var("MYNOVA_MCP_HTTP") {
+        if let Err(err) = run_http(&addr) {
+            eprintln!("mynova-mcp http: {err:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let stdin = io::stdin();
     let stdout = std::sync::Arc::new(std::sync::Mutex::new(io::stdout()));
     let mut handles = Vec::new();
@@ -47,6 +54,128 @@ fn main() {
     for handle in handles {
         let _ = handle.join();
     }
+}
+
+fn token_ok(expected: &str, header: &str) -> bool {
+    let got = header
+        .strip_prefix("Bearer ")
+        .or_else(|| header.strip_prefix("bearer "))
+        .unwrap_or("");
+    if expected.len() != got.len() {
+        return false;
+    }
+    expected
+        .bytes()
+        .zip(got.bytes())
+        .fold(0u8, |acc, (left, right)| acc | (left ^ right))
+        == 0
+}
+
+fn read_http_request(stream: &mut std::net::TcpStream) -> anyhow::Result<(String, String, Vec<u8>)> {
+    use std::io::Read;
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let header_end;
+    loop {
+        let read = stream.read(&mut chunk)?;
+        if read == 0 {
+            anyhow::bail!("empty request");
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+        if buffer.len() > 128 * 1024 {
+            anyhow::bail!("header too large");
+        }
+        if let Some(index) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+            header_end = index + 4;
+            break;
+        }
+    }
+    let header_text = String::from_utf8_lossy(&buffer[..header_end]).to_string();
+    let mut lines = header_text.split("\r\n");
+    let request_line = lines.next().unwrap_or("");
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or("").to_string();
+    let path = parts.next().unwrap_or("/").to_string();
+    let mut content_length = 0usize;
+    let mut auth = String::new();
+    for line in lines {
+        if let Some((name, value)) = line.split_once(':') {
+            let name = name.trim().to_ascii_lowercase();
+            let value = value.trim();
+            if name == "content-length" {
+                content_length = value.parse().unwrap_or(0);
+            } else if name == "authorization" {
+                auth = value.to_string();
+            }
+        }
+    }
+    if content_length > 1024 * 1024 {
+        anyhow::bail!("body too large");
+    }
+    let mut body = buffer[header_end..].to_vec();
+    while body.len() < content_length {
+        let read = stream.read(&mut chunk)?;
+        if read == 0 {
+            break;
+        }
+        body.extend_from_slice(&chunk[..read]);
+    }
+    body.truncate(content_length);
+    Ok((format!("{method} {path}"), auth, body))
+}
+
+fn write_http(stream: &mut std::net::TcpStream, status: &str, body: &str) {
+    let response = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.as_bytes().len()
+    );
+    let _ = stream.write_all(response.as_bytes());
+}
+
+fn run_http(addr: &str) -> anyhow::Result<()> {
+    use std::net::TcpListener;
+    let token = std::env::var("MYNOVA_MCP_TOKEN").unwrap_or_default();
+    if token.trim().is_empty() {
+        anyhow::bail!("MYNOVA_MCP_TOKEN 必须设置（HTTP 模式拒绝无认证）");
+    }
+    let listener = TcpListener::bind(addr)?;
+    let local = listener.local_addr()?;
+    if !local.ip().is_loopback() {
+        anyhow::bail!("只允许绑定 loopback（当前 {}）", local.ip());
+    }
+    eprintln!("mynova-mcp http listening on http://{local}/mcp");
+    for stream in listener.incoming() {
+        let Ok(mut stream) = stream else { continue };
+        let token = token.clone();
+        std::thread::spawn(move || {
+            let Ok((request_line, auth, body)) = read_http_request(&mut stream) else {
+                write_http(&mut stream, "400 Bad Request", "{\"error\":\"bad request\"}");
+                return;
+            };
+            if request_line == "GET /health" {
+                write_http(&mut stream, "200 OK", "{\"ok\":true}");
+                return;
+            }
+            if request_line != "POST /mcp" {
+                write_http(&mut stream, "404 Not Found", "{\"error\":\"not found\"}");
+                return;
+            }
+            if !token_ok(&token, &auth) {
+                write_http(&mut stream, "401 Unauthorized", "{\"error\":\"unauthorized\"}");
+                return;
+            }
+            let Ok(request) = serde_json::from_slice::<Value>(&body) else {
+                write_http(&mut stream, "400 Bad Request", "{\"error\":\"invalid json\"}");
+                return;
+            };
+            match handle(&request) {
+                Some(response) => write_http(&mut stream, "200 OK", &response.to_string()),
+                None => write_http(&mut stream, "200 OK", "{}"),
+            }
+        });
+    }
+    Ok(())
 }
 
 fn handle(request: &Value) -> Option<Value> {

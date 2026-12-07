@@ -4,6 +4,8 @@
 mod agent_diff;
 mod backup;
 mod envdetect;
+mod feedback;
+mod update;
 mod explorer;
 mod fileio;
 #[allow(dead_code)] // 进程层已测试；UI 接入在下一批
