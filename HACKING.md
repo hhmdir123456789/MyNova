@@ -1968,3 +1968,10 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   `["source.organizeImports","quickfix"]` 请求动作，结果复用 Quick Fix 列表
   （↑/↓ 选择，Enter 应用）；没有动作时状态栏提示。
 - 未新增单测/E2E；依赖真实 LSP 返回 organizeImports/auto-import codeAction。
+### 3.129 0.6.9 发布：重跑 macOS 资产（2026-12-07）
+
+- 0.6.8 的 macOS job 因 **hosted runner 容量**被取消，不是代码失败；
+  0.6.9 重新构建并再触发 macOS 任务。
+- 0.6.9 包含：跨文件重命名 E2E、自动导入命令、最小提取函数、真实 UI 快照等。
+- 本地安装包 `MyNova-Setup-0.6.9.exe` 9.7 MB，静默安装 exit 0。
+- 测试 **293 passed**；E2E 82。

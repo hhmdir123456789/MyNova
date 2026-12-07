@@ -6,7 +6,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$version = '0.6.8'
+$version = '0.6.9'
 $stage = Join-Path $root "dist\MyNova-$version"
 
 # 1) release 构建
