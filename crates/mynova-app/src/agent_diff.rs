@@ -62,6 +62,65 @@ impl LineDiff {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SideRow {
+    pub left: String,
+    pub right: String,
+    pub left_kind: Option<DiffKind>,
+    pub right_kind: Option<DiffKind>,
+}
+
+/// 把逐行 diff 排成左右两列：同一变更块内 Delete/Add 按顺序配对，
+/// 纯插入/删除只占一侧；返回当前 hunk 的滚动位置（带一行上下文）。
+pub fn side_rows(lines: &[DiffLine], selected: usize) -> (Vec<SideRow>, usize) {
+    fn flush(
+        dels: &mut Vec<&DiffLine>,
+        adds: &mut Vec<&DiffLine>,
+        rows: &mut Vec<SideRow>,
+    ) {
+        let count = dels.len().max(adds.len());
+        for index in 0..count {
+            let left = dels.get(index);
+            let right = adds.get(index);
+            rows.push(SideRow {
+                left: left.map(|line| line.text.clone()).unwrap_or_default(),
+                right: right.map(|line| line.text.clone()).unwrap_or_default(),
+                left_kind: left.map(|line| line.kind),
+                right_kind: right.map(|line| line.kind),
+            });
+        }
+        dels.clear();
+        adds.clear();
+    }
+
+    let mut rows = Vec::new();
+    let mut dels: Vec<&DiffLine> = Vec::new();
+    let mut adds: Vec<&DiffLine> = Vec::new();
+    let mut scroll = 0usize;
+    let mut selected_seen = false;
+    for line in lines {
+        if !selected_seen && line.hunk == Some(selected) {
+            scroll = rows.len().saturating_sub(1);
+            selected_seen = true;
+        }
+        match line.kind {
+            DiffKind::Same => {
+                flush(&mut dels, &mut adds, &mut rows);
+                rows.push(SideRow {
+                    left: line.text.clone(),
+                    right: line.text.clone(),
+                    left_kind: Some(DiffKind::Same),
+                    right_kind: Some(DiffKind::Same),
+                });
+            }
+            DiffKind::Delete => dels.push(line),
+            DiffKind::Add => adds.push(line),
+        }
+    }
+    flush(&mut dels, &mut adds, &mut rows);
+    (rows, scroll)
+}
+
 fn split_lines(text: &str) -> Vec<&str> {
     text.split('\n').collect()
 }

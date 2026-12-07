@@ -5995,67 +5995,29 @@ impl GuiApp {
         use crate::agent_diff::DiffKind;
         use mynova_gpu::{SideDiffRow, SideDiffView};
 
-        #[derive(Clone)]
-        struct Entry {
-            text: String,
-            kind: DiffKind,
-        }
-
         let view = self.agent_diff.as_ref()?;
+        let (side_rows, scroll) = crate::agent_diff::side_rows(&view.diff.lines, view.selected);
         let same = self.theme.fg;
         let add = [110, 220, 150];
         let del = [235, 120, 120];
         let dim = [120, 120, 120];
-        let mut left: Vec<Entry> = Vec::new();
-        let mut right: Vec<Entry> = Vec::new();
-        let mut scroll = 0usize;
-        let mut selected_seen = false;
-        for line in &view.diff.lines {
-            if !selected_seen && line.hunk == Some(view.selected) {
-                scroll = left.len().max(right.len()).saturating_sub(1);
-                selected_seen = true;
-            }
-            match line.kind {
-                DiffKind::Same => {
-                    left.push(Entry {
-                        text: line.text.clone(),
-                        kind: DiffKind::Same,
-                    });
-                    right.push(Entry {
-                        text: line.text.clone(),
-                        kind: DiffKind::Same,
-                    });
-                }
-                DiffKind::Delete => left.push(Entry {
-                    text: line.text.clone(),
-                    kind: DiffKind::Delete,
-                }),
-                DiffKind::Add => right.push(Entry {
-                    text: line.text.clone(),
-                    kind: DiffKind::Add,
-                }),
-            }
-        }
-        let count = left.len().max(right.len());
-        let mut rows = Vec::with_capacity(count);
-        for index in 0..count {
-            let left_entry = left.get(index);
-            let right_entry = right.get(index);
-            rows.push(SideDiffRow {
-                left: left_entry.map(|entry| entry.text.clone()).unwrap_or_default(),
-                right: right_entry.map(|entry| entry.text.clone()).unwrap_or_default(),
-                left_color: match left_entry.map(|entry| entry.kind) {
+        let rows = side_rows
+            .into_iter()
+            .map(|row| SideDiffRow {
+                left: row.left,
+                right: row.right,
+                left_color: match row.left_kind {
                     Some(DiffKind::Delete) => del,
                     Some(DiffKind::Same) => same,
                     _ => dim,
                 },
-                right_color: match right_entry.map(|entry| entry.kind) {
+                right_color: match row.right_kind {
                     Some(DiffKind::Add) => add,
                     Some(DiffKind::Same) => same,
                     _ => dim,
                 },
-            });
-        }
+            })
+            .collect();
         Some(SideDiffView {
             title: format!(
                 "Diff 左右分屏 · {} · V 切回统一 · A 接受/拒绝",

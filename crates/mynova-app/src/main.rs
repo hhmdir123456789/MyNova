@@ -2,6 +2,9 @@
 //! MyNova 应用入口
 
 mod agent_diff;
+
+#[cfg(test)]
+mod diff_tests;
 mod backup;
 mod envdetect;
 mod feedback;

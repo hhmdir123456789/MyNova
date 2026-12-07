@@ -2145,3 +2145,19 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - E2E `agentdiff` 增加 V 步骤，截图 `docs/e2e/agentdiff-side.png`（1/1 PASS）。
 - 测试 **307 passed**；E2E 84。
 - 限制：按行号对齐，纯插入/删除后行会错位；没有词级高亮、没有左右独立滚动/行号。
+### 3.149 逐行 diff 综合测试文件（2026-12-08）
+
+- 抽出纯函数 `agent_diff::side_rows(lines, selected)`，GUI 只做颜色映射；
+  左右分屏按“同一变更块内 Delete/Add 顺序配对”，纯插入/删除只占一侧。
+- 新增 `crates/mynova-app/src/diff_tests.rs`（`#[cfg(test)]`，单文件 11 个测试）：
+  - 替换按块配对（a/a、b/B、c/c、d/D）；
+  - 纯插入/纯删除只占一侧；
+  - 多行删除/新增按顺序配对；
+  - 滚动带一行上下文；
+  - 全部接受/只接受一个 hunk/全部拒绝；
+  - 相同输入无行无 hunk；
+  - 无尾换行不合并；
+  - 越界 hunk 滚到顶部。
+- E2E `agentdiff` 仍 1/1 PASS，截图 `docs/e2e/agentdiff-side.png`。
+- 测试 **318 passed**；E2E 84。
+- 说明：只合并了 diff/左右分屏相关测试到单文件；没有把所有 crate 单测塞进一个文件（那会破坏模块隔离）。
