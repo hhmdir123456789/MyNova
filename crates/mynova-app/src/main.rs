@@ -35,6 +35,15 @@ use winit::{
     window::{Window, WindowId},
 };
 
+fn snapshot_ui_path() -> Option<std::path::PathBuf> {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--snapshot-ui") {
+        args.get(2).map(std::path::PathBuf::from)
+    } else {
+        None
+    }
+}
+
 struct MyApp {
     app: Option<GuiApp>,
     selfcheck: Option<(bool, String)>,
@@ -43,14 +52,20 @@ struct MyApp {
 
 impl MyApp {
     fn create(event_loop: &ActiveEventLoop) -> Result<GuiApp> {
+        let snapshot_ui = snapshot_ui_path();
         let session = settings::load();
-        let size = session
-            .window_size()
-            .map(|(width, height)| LogicalSize::new(width, height))
-            .unwrap_or_else(|| preferred_window_size(event_loop));
+        let size = if snapshot_ui.is_some() {
+            LogicalSize::new(1200.0, 800.0)
+        } else {
+            session
+                .window_size()
+                .map(|(width, height)| LogicalSize::new(width, height))
+                .unwrap_or_else(|| preferred_window_size(event_loop))
+        };
         let attributes = Window::default_attributes()
             .with_title("MyNova 编辑器")
             .with_inner_size(size)
+            .with_visible(snapshot_ui.is_none())
             .with_position(
                 session
                     .window_position()
@@ -65,7 +80,11 @@ impl MyApp {
                 .create_window(attributes)
                 .context("创建窗口失败")?,
         );
-        let renderer = pollster::block_on(Renderer::new(window.clone()))?;
+        let renderer = if snapshot_ui.is_some() {
+            pollster::block_on(Renderer::new_headless(1200, 800))?
+        } else {
+            pollster::block_on(Renderer::new(window.clone()))?
+        };
         if std::env::var_os("MYNOVA_DEBUG_START").is_some() {
             eprintln!("BOOT renderer ready +{:?}", step.elapsed());
         }
@@ -96,6 +115,18 @@ impl ApplicationHandler for MyApp {
         }
         match Self::create(event_loop) {
             Ok(mut app) => {
+                if let Some(path) = snapshot_ui_path() {
+                    let fixture = std::env::current_dir()
+                        .unwrap_or_default()
+                        .join("tools/e2e/fixtures/debug_demo.py");
+                    let _ = app.open_path(fixture);
+                    match app.snapshot_to(&path) {
+                        Ok(()) => eprintln!("snapshot-ui written: {}", path.display()),
+                        Err(err) => eprintln!("snapshot-ui failed: {err:#}"),
+                    }
+                    event_loop.exit();
+                    return;
+                }
                 if let Some((ok, distro)) = &self.selfcheck {
                     app.set_selfcheck(*ok, distro);
                 }

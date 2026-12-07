@@ -8412,7 +8412,7 @@ impl GuiApp {
         self.notebook_doc.is_some()
     }
 
-    pub fn render(&mut self) -> Result<()> {
+    pub fn build_frame(&mut self) -> Result<Frame> {
         self.poll_lsp();
         self.poll_notebook_file();
         self.poll_notebook_ipc();
@@ -9152,12 +9152,27 @@ impl GuiApp {
             });
             eprintln!("STATE {state}");
         }
+        Ok(frame)
+    }
+
+    pub fn render(&mut self) -> Result<()> {
+        let frame = self.build_frame()?;
         let result = self.renderer.render(&frame);
         if result.is_ok() && !self.ready_emitted {
             self.ready_emitted = true;
             println!("MYNOVA_READY 1");
         }
         result
+    }
+
+    pub fn snapshot_to(&mut self, path: &std::path::Path) -> Result<()> {
+        self.renderer
+            .wait_for_cjk(std::time::Duration::from_secs(2));
+        let frame = self.build_frame()?;
+        let size = self.renderer.size();
+        let pixels = self.renderer.render_offscreen(&frame, size.width, size.height)?;
+        mynova_gpu::save_png(path, &pixels, size.width, size.height)?;
+        Ok(())
     }
 
     fn is_dark(&self) -> bool {

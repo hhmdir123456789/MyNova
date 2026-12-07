@@ -1919,3 +1919,16 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - 基线 `docs/e2e/headless-snapshot.png` 更新；`snapshot_check` 实测 **960000 像素 diff=0**。
 - 限制：Frame 仍是手写 demo 状态，不是 GuiApp 实时状态；离屏仍不绘制 panel_image；
   1200×800 固定。
+### 3.124 真实 UI 快照 + 离屏图片 + CI 对比（2026-12-07）
+
+- `--snapshot-ui out.png`：隐藏 winit 窗口 + `Renderer::new_headless`，打开
+  `tools/e2e/fixtures/debug_demo.py`，调用 `GuiApp::build_frame()` 后 `render_offscreen`，
+  结果就是真实编辑器 UI（非 demo Frame）；基线 `docs/e2e/headless-ui.png`。
+- `render` 拆成 `build_frame()` + `render()`；`snapshot_to()` 等 CJK 字体、构建真实 frame。
+- 离屏 pass 补 `panel_image`：同一套 mip/纹理/bind group，单测
+  `offscreen_draws_panel_image`（红色图片可见）。
+- `tools/snapshot_check.ps1` 优先 `--snapshot-ui`，失败回退 `--snapshot` demo；
+  实测 `pixels=960000 diff=68 ratio=0.007% PASS`（LSP 状态文字带来的少量差异）。
+- CI 增加“无头快照对比（无 GPU 自动跳过）”步骤。
+- gpu 6 passed，全套 **291 passed**。
+- 限制：隐藏窗口仍需桌面/事件循环；CI 无 GPU 会 skip；快照含少量 LSP 启动状态差异。

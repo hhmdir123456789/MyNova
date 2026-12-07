@@ -54,6 +54,9 @@ jobs:
       - name: 文档计数一致性
         shell: pwsh
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File tools/docs_check.ps1 -SkipTests -FailOnChange
+      - name: 无头快照对比（无 GPU 自动跳过）
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File tools/snapshot_check.ps1
       - name: 运行 E2E
         shell: pwsh
         env:

@@ -840,6 +840,101 @@ impl Renderer {
         let (body_start, body_end) = self.body_range;
         let scissor = scissor_rect(self.clip_right, width, height);
 
+        let mut image_buffer = None;
+        if let Some((x0, y0, w, h)) = self.image_draw {
+            if let Some(image) = &frame.panel_image {
+                if image.width > 0 && image.height > 0 {
+                    use std::hash::{Hash, Hasher};
+                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                    image.width.hash(&mut hasher);
+                    image.height.hash(&mut hasher);
+                    image.pixels.hash(&mut hasher);
+                    let key = hasher.finish();
+                    if key != self.image_key || self.image_bind_group.is_none() {
+                        let mut rgba = Vec::with_capacity(image.pixels.len() * 4);
+                        for pixel in &image.pixels {
+                            rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+                        }
+                        let mips = build_image_mips(&image.pixels, image.width, image.height);
+                        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                            label: Some("Panel Image"),
+                            size: wgpu::Extent3d {
+                                width: image.width,
+                                height: image.height,
+                                depth_or_array_layers: 1,
+                            },
+                            mip_level_count: mips.len() as u32,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            format: wgpu::TextureFormat::Rgba8Unorm,
+                            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                                | wgpu::TextureUsages::COPY_DST,
+                            view_formats: &[],
+                        });
+                        for (level, (level_w, level_h, rgba)) in mips.iter().enumerate() {
+                            self.queue.write_texture(
+                                wgpu::ImageCopyTexture {
+                                    texture: &texture,
+                                    mip_level: level as u32,
+                                    origin: wgpu::Origin3d::ZERO,
+                                    aspect: wgpu::TextureAspect::All,
+                                },
+                                rgba,
+                                wgpu::ImageDataLayout {
+                                    offset: 0,
+                                    bytes_per_row: Some(level_w * 4),
+                                    rows_per_image: Some(*level_h),
+                                },
+                                wgpu::Extent3d {
+                                    width: *level_w,
+                                    height: *level_h,
+                                    depth_or_array_layers: 1,
+                                },
+                            );
+                        }
+                        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some("Panel Image Bind Group"),
+                            layout: &self.image_layout,
+                            entries: &[
+                                wgpu::BindGroupEntry {
+                                    binding: 0,
+                                    resource: wgpu::BindingResource::TextureView(&view),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 1,
+                                    resource: wgpu::BindingResource::Sampler(&self.image_sampler),
+                                },
+                            ],
+                        });
+                        self.image_texture = Some(texture);
+                        self.image_bind_group = Some(bind_group);
+                        self.image_key = key;
+                    }
+                    let wpx = width as f32;
+                    let hpx = height as f32;
+                    let clip = |x: f32, y: f32| [x / wpx * 2.0 - 1.0, 1.0 - y / hpx * 2.0];
+                    let vertices = [
+                        ImageVertex { position: clip(x0, y0), uv: [0.0, 0.0] },
+                        ImageVertex { position: clip(x0 + w, y0), uv: [1.0, 0.0] },
+                        ImageVertex { position: clip(x0 + w, y0 + h), uv: [1.0, 1.0] },
+                        ImageVertex { position: clip(x0, y0), uv: [0.0, 0.0] },
+                        ImageVertex { position: clip(x0 + w, y0 + h), uv: [1.0, 1.0] },
+                        ImageVertex { position: clip(x0, y0 + h), uv: [0.0, 1.0] },
+                    ];
+                    let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("Panel Image Vertex Buffer"),
+                        size: (vertices.len() * std::mem::size_of::<ImageVertex>()) as u64,
+                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    });
+                    self.queue
+                        .write_buffer(&buffer, 0, bytemuck::cast_slice(&vertices));
+                    image_buffer = Some(buffer);
+                }
+            }
+        }
+
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Offscreen Frame"),
             size: wgpu::Extent3d {
@@ -905,6 +1000,14 @@ impl Renderer {
                 if total > body_end {
                     pass.draw(body_end..total, 0..1);
                 }
+            }
+            if let (Some(buffer), Some(bind_group)) =
+                (image_buffer.as_ref(), self.image_bind_group.as_ref())
+            {
+                pass.set_pipeline(&self.image_pipeline);
+                pass.set_bind_group(0, bind_group, &[]);
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..6, 0..1);
             }
         }
         let unpadded = width * 4;
@@ -3142,7 +3245,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{caret_col, fold_marker_bounds_at, modal_geometry, scissor_rect, save_png, Frame, Renderer};
+    use super::{caret_col, fold_marker_bounds_at, modal_geometry, scissor_rect, save_png, Frame, PanelImage, PanelView, Renderer};
 
     #[test]
     fn modal_geometry_centers_and_buttons_stay_inside() {
@@ -3217,5 +3320,34 @@ mod tests {
         let data = std::fs::read(&path).unwrap();
         assert_eq!(&data[0..8], b"\x89PNG\r\n\x1a\n");
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn offscreen_draws_panel_image() {
+        let run = pollster::block_on(async {
+            let mut renderer = Renderer::new_headless(200, 160).await?;
+            let mut frame = Frame {
+                bg: [10, 10, 10],
+                ..Default::default()
+            };
+            frame.panel = Some(PanelView {
+                title: "image".to_string(),
+                lines: Vec::new(),
+                bg: [20, 20, 20],
+                title_fg: [220, 220, 220],
+            });
+            frame.panel_image = Some(PanelImage {
+                width: 4,
+                height: 4,
+                pixels: vec![[255, 0, 0]; 16],
+            });
+            renderer.render_offscreen(&frame, 200, 160)
+        });
+        let Ok(pixels) = run else {
+            return;
+        };
+        assert!(pixels
+            .chunks_exact(4)
+            .any(|px| px[0] > 180 && px[1] < 60 && px[2] < 60));
     }
 }
