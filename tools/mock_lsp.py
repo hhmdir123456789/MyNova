@@ -167,6 +167,34 @@ def main():
             )
         elif method == "textDocument/codeAction":
             uri = message["params"]["textDocument"]["uri"]
+            only = message["params"].get("context", {}).get("only") or []
+            if "source.organizeImports" in only:
+                send(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": request_id,
+                        "result": [
+                            {
+                                "title": "mock: 自动导入 os",
+                                "kind": "quickfix",
+                                "edit": {
+                                    "changes": {
+                                        uri: [
+                                            {
+                                                "range": {
+                                                    "start": {"line": 0, "character": 0},
+                                                    "end": {"line": 0, "character": 0},
+                                                },
+                                                "newText": "import os\n",
+                                            }
+                                        ]
+                                    }
+                                },
+                            }
+                        ],
+                    }
+                )
+                return
             send(
                 {
                     "jsonrpc": "2.0",

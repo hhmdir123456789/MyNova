@@ -1747,6 +1747,25 @@ $cases = @(
         Expect = 'LSP WorkspaceEdit：一次重命名同时改 debug_demo.py 与 rename_second.py'
     },
     @{
+        Name   = 'autoimport'
+        Fast        = $true
+        Fixture = 'debug_demo.py'
+        Env    = @{ MYNOVA_LSP = ("python " + (Join-Path $Root 'tools\mock_lsp.py')) }
+        AllowModified = $true
+        Steps = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,auto,SPACE,import,ENTER'; PostMs = 500 },
+            @{ Keys = 'ENTER'; PostMs = 900; Png = 'autoimport.png' }
+        )
+        Check = {
+            param($ctx)
+            $lines = @(@($ctx.States)[-1].lines)
+            if ($lines.Count -eq 0 -or $lines[0] -notmatch 'import os') {
+                throw "没有自动导入：$($lines -join ' / ')"
+            }
+        }
+        Expect = '自动导入：codeAction only=source.organizeImports，插入 import os'
+    },
+    @{
         Name   = 'tomlsyntax'
         Fast        = $true
         Fixture = 'syntax.toml'

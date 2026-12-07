@@ -1975,3 +1975,19 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - 0.6.9 包含：跨文件重命名 E2E、自动导入命令、最小提取函数、真实 UI 快照等。
 - 本地安装包 `MyNova-Setup-0.6.9.exe` 9.7 MB，静默安装 exit 0。
 - 测试 **293 passed**；E2E 82。
+### 3.130 提取函数：自由变量/return 推断 + headless 文件测试（2026-12-08）
+
+- `extract_function` 现在做启发式分析：
+  - 识别赋值/import/for/with 绑定，剔除关键字/内建名，剩余标识符作为参数；
+  - 选中块最后一行 `return expr` 搬进新函数作为返回值；
+  - 调用处生成 `name(params)`；
+- 单测新增：`infers_free_variables_and_return`（`def add_one(a)`）、
+  `writes_extracted_file_headlessly`（临时文件写入/读回）；refactor 4 passed。
+- 限制：不是完整作用域分析，属性/闭包/多返回/async 未处理；提取后不会自动替换调用方之外的引用。
+
+### 3.131 自动导入 E2E（mock codeAction only，2026-12-08）
+
+- mock LSP：当 `context.only` 含 `source.organizeImports` 时返回“插入 import os”的 WorkspaceEdit；
+- E2E `autoimport`：命令面板 `auto import` → Enter 应用，断言 buffer 第一行 `import os`，通过；
+  截图 `docs/e2e/autoimport.png`。
+- E2E 总数 **83（默认 79 + opt-in 4）**；单测 **295 passed**。
