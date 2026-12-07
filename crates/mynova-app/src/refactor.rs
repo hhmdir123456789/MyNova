@@ -259,6 +259,7 @@ pub fn rename_callsites(
 
 
 /// 完整 AST 重命名：定义点、调用 callee、属性名（obj.method）、变量引用都替换。
+#[allow(dead_code)] // 无作用域版本保留给脚本/测试
 pub fn rename_symbols(
     root: &std::path::Path,
     old: &str,
@@ -328,6 +329,133 @@ pub fn rename_symbols(
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
             collect_identifiers(child, source, old, out);
+        }
+    }
+    let mut files = 0;
+    let mut edits = 0;
+    walk(root, old, new, &mut files, &mut edits)?;
+    Ok((files, edits))
+}
+
+
+fn definition_name(node: Node) -> bool {
+    node.parent()
+        .map(|parent| {
+            matches!(parent.kind(), "function_definition" | "class_definition")
+                && parent
+                    .child_by_field_name("name")
+                    .map(|name| name.id() == node.id())
+                    .unwrap_or(false)
+        })
+        .unwrap_or(false)
+}
+
+fn scope_binds(scope: Node, old: &str, source: &str) -> bool {
+    let mut cursor = scope.walk();
+    for child in scope.children(&mut cursor) {
+        if matches!(child.kind(), "function_definition" | "class_definition" | "lambda") {
+            continue;
+        }
+        if child.kind() == "identifier" && is_store(child) {
+            if child.utf8_text(source.as_bytes()).ok() == Some(old) {
+                return true;
+            }
+        }
+        if scope_binds(child, old, source) {
+            return true;
+        }
+    }
+    false
+}
+
+fn shadowed(node: Node, old: &str, source: &str) -> bool {
+    let mut current = node.parent();
+    while let Some(parent) = current {
+        if matches!(parent.kind(), "function_definition" | "class_definition" | "lambda")
+            && scope_binds(parent, old, source)
+        {
+            return true;
+        }
+        current = parent.parent();
+    }
+    false
+}
+
+/// 作用域感知的完整重命名：跳过被函数/类局部变量遮蔽的引用，属性名照常替换。
+pub fn rename_symbols_scoped(
+    root: &std::path::Path,
+    old: &str,
+    new: &str,
+) -> std::io::Result<(usize, usize)> {
+    fn walk(
+        dir: &std::path::Path,
+        old: &str,
+        new: &str,
+        files: &mut usize,
+        edits: &mut usize,
+    ) -> std::io::Result<()> {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Ok(());
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = path.file_name().and_then(|value| value.to_str()).unwrap_or("");
+            if path.is_dir() {
+                if matches!(name, ".git" | "target" | ".mynova" | "node_modules" | ".venv" | "venv") {
+                    continue;
+                }
+                walk(&path, old, new, files, edits)?;
+            } else if path.extension().and_then(|value| value.to_str()) == Some("py") {
+                let Ok(text) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                let mut parser = Parser::new();
+                if parser
+                    .set_language(&tree_sitter_python::LANGUAGE.into())
+                    .is_err()
+                {
+                    continue;
+                }
+                let Some(tree) = parser.parse(&text, None) else {
+                    continue;
+                };
+                let mut ranges = Vec::new();
+                collect_scoped(tree.root_node(), &text, old, &mut ranges);
+                ranges.sort_unstable();
+                ranges.dedup();
+                if ranges.is_empty() {
+                    continue;
+                }
+                let mut updated = text.clone();
+                ranges.sort_by(|left, right| right.0.cmp(&left.0));
+                for (start, end) in &ranges {
+                    if *end <= updated.len() {
+                        updated.replace_range(*start..*end, new);
+                    }
+                }
+                std::fs::write(&path, updated)?;
+                *files += 1;
+                *edits += ranges.len();
+            }
+        }
+        Ok(())
+    }
+    fn collect_scoped(node: Node, source: &str, old: &str, out: &mut Vec<(usize, usize)>) {
+        if node.kind() == "identifier" {
+            if let Ok(text) = node.utf8_text(source.as_bytes()) {
+                if text == old {
+                    let keep = definition_name(node)
+                        || attribute_name(node)
+                        || (!shadowed(node, old, source) && !is_store(node));
+                    if keep {
+                        out.push((node.start_byte(), node.end_byte()));
+                    }
+                }
+            }
+        }
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            collect_scoped(child, source, old, out);
         }
     }
     let mut files = 0;
@@ -413,6 +541,27 @@ mod tests {
         assert!(b.contains("bar()"));
         assert!(b.contains("obj.bar()"));
         assert!(b.contains("x = bar"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scoped_rename_skips_shadowed_locals() {
+        let dir = std::env::temp_dir().join(format!("mynova-scoped-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.py"), "def foo():\n    pass\n").unwrap();
+        std::fs::write(
+            dir.join("b.py"),
+            "foo()\nobj.foo()\ndef local(foo):\n    return foo\n",
+        )
+        .unwrap();
+        let (files, edits) = rename_symbols_scoped(&dir, "foo", "bar").unwrap();
+        assert_eq!(files, 2);
+        assert_eq!(edits, 3);
+        let b = std::fs::read_to_string(dir.join("b.py")).unwrap();
+        assert!(b.contains("bar()"));
+        assert!(b.contains("obj.bar()"));
+        assert!(b.contains("def local(foo):"));
+        assert!(b.contains("return foo"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

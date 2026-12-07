@@ -2034,3 +2034,12 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   2 文件 4 处。
 - 测试 **298 passed**；E2E 84。
 - 限制：仍是文本/作用域无关重命名，同名不同作用域会一起改；不处理字符串、跨语言、动态属性。
+### 3.137 作用域感知 AST 重命名（2026-12-08）
+
+- `rename_symbols_scoped`：遍历 identifier 时检查祖先 function/class/lambda 是否局部绑定同名
+  （参数/赋值/for/with），被遮蔽的 load 不替换；定义名、属性名（obj.method）仍替换。
+- GUI `项目重命名符号` 改用 scoped 版本；`rename_symbols` 保留为无作用域 fallback（dead_code allow）。
+- 单测 `scoped_rename_skips_shadowed_locals`：
+  `def foo` 与 `foo()`/`obj.foo()` 改名，`def local(foo): return foo` 保持不动；2 文件 3 处。
+- 测试 **299 passed**；E2E 84。
+- 限制：只按词法作用域近似；不处理闭包捕获、global/nonlocal、跨文件导入别名解析。

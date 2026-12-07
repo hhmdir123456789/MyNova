@@ -1070,7 +1070,7 @@ impl GuiApp {
         let full = self.rename_full;
         self.rename_full = false;
         let result = if full {
-            crate::refactor::rename_symbols(&root, &old, &new)
+            crate::refactor::rename_symbols_scoped(&root, &old, &new)
         } else {
             crate::refactor::rename_callsites(&root, &old, &new)
         };
