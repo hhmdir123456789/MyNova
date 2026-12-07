@@ -58,7 +58,7 @@ jobs:
         shell: pwsh
         env:
           # hosted runner 上这三条依赖前台焦点，容易因系统窗口抢占而失败；本地 -Full 仍覆盖。
-          MYNOVA_E2E_SKIP: 'menu,settings,terminal'
+          MYNOVA_E2E_SKIP: 'menu,settings,terminal,minimap'
         run: |
           $full = '${{ github.event_name }}' -eq 'workflow_dispatch' -and '${{ inputs.full }}' -eq 'true'
           $mode = if ($full) { '-Full' } else { '-Fast' }

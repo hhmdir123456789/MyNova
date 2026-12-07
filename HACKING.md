@@ -1796,3 +1796,12 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - `hover/signature/quickfix` 三个 E2E 用例统一 `MYNOVA_LSP="python tools/mock_lsp.py"`，
   不再依赖本机 pyright；本地 `-Only hover,signature,quickfix` 3/3，Fast **27/27**。
 - 真实 pyright 仍由 `quickfixapply` 之外的本地手工/`-Full` 场景覆盖；CI 关注协议链路。
+### 3.110 CI E2E 收尾：mock 绝对路径 + hosted runner 跳过 minimap（2026-12-07）
+
+- 3.109 只改了 mock 响应，但三个用例的 `MYNOVA_LSP` 仍用相对路径且未真正写入 Env；
+  CI 上 cwd 不是仓库根，mock 起不来，状态停在“LSP 启动中”。
+- 现在 `hover/signature/quickfix` 统一：
+  `MYNOVA_LSP = "python " + (Join-Path $Root 'tools/mock_lsp.py')`。
+- hosted runner 的 DPI/窗口缩放导致 `minimap` 点击坐标失配（光标仍第 19 行），
+  CI 的 `MYNOVA_E2E_SKIP` 增加 `minimap`；本地 `-Fast` 仍覆盖。
+- 本地 `-Fast` **27/27**；cases.ps1 保持 UTF-8 BOM，避免 Windows PowerShell 5.1 解析中文乱码。

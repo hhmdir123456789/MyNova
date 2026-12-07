@@ -2760,6 +2760,7 @@ $cases = @(
         Name = 'hover'
         Fast = $true
         Fixture = 'debug_demo.py'
+        Env = @{ MYNOVA_LSP = ("python " + (Join-Path $Root 'tools\mock_lsp.py')) }
         MinNonWhite = 0.2
         Steps = @(
             @{ Keys = 'ESC,CTRL+F,ALT+C,compute,ENTER,ESC,CTRL+SHIFT+H'; PostMs = 3500; Png = 'hover.png' }
@@ -2775,6 +2776,7 @@ $cases = @(
         Name = 'signature'
         Fast = $true
         Fixture = 'debug_demo.py'
+        Env = @{ MYNOVA_LSP = ("python " + (Join-Path $Root 'tools\mock_lsp.py')) }
         MinNonWhite = 0.2
         Steps = @(
             @{ Keys = 'ESC,CTRL+G,6,ENTER,RIGHT,RIGHT,RIGHT,RIGHT,RIGHT,RIGHT,RIGHT,RIGHT,RIGHT,RIGHT,CTRL+SHIFT+I'; PostMs = 3000; Png = 'signature.png' }
@@ -2790,6 +2792,7 @@ $cases = @(
         Name = 'quickfix'
         Fast = $true
         Fixture = 'debug_demo.py'
+        Env = @{ MYNOVA_LSP = ("python " + (Join-Path $Root 'tools\mock_lsp.py')) }
         MinNonWhite = 0.2
         Steps = @(
             @{ Keys = 'ESC,CTRL+SHIFT+K'; PostMs = 2500; Png = 'quickfix.png' }
