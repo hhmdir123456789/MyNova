@@ -17,6 +17,10 @@ use std::process::Command;
 use std::time::Instant;
 
 use serde_json::{json, Value};
+use std::sync::Mutex;
+
+static AGENT_STATE_LOCK: Mutex<()> = Mutex::new(());
+static AUDIT_LOCK: Mutex<()> = Mutex::new(());
 
 fn main() {
     let stdin = io::stdin();
@@ -661,7 +665,11 @@ fn sandbox_run(args: &Value) -> anyhow::Result<String> {
         })
         .unwrap_or_default();
     let sandbox = mynova_wasm::Sandbox::new()?;
-    let result = match sandbox.run_wat(wat, function, &ints) {
+    let run = match args["root"].as_str() {
+        Some(root) => sandbox.run_wat_in_root(wat, function, &ints, Path::new(root)),
+        None => sandbox.run_wat(wat, function, &ints),
+    };
+    let result = match run {
         Ok(outcome) => serde_json::json!({
             "ok": true,
             "value": outcome.value,
@@ -669,6 +677,7 @@ fn sandbox_run(args: &Value) -> anyhow::Result<String> {
             "fuel_used": outcome.fuel_used,
             "fuel_limit": outcome.fuel_limit,
             "memory_bytes": outcome.memory_bytes,
+            "staged": outcome.staged,
         }),
         Err(err) => serde_json::json!({
             "ok": false,
@@ -700,6 +709,7 @@ fn sandbox_run(args: &Value) -> anyhow::Result<String> {
 }
 
 fn audit_json(root: &Path, value: Value) {
+    let _guard = AUDIT_LOCK.lock().unwrap_or_else(|err| err.into_inner());
     let dir = root.join(".mynova");
     let _ = std::fs::create_dir_all(&dir);
     if let Ok(mut file) = std::fs::OpenOptions::new()
@@ -936,6 +946,7 @@ fn save_locks(root: &Path, locks: &[(String, String, u64)]) {
 }
 
 fn agent_lock_file(args: &Value) -> anyhow::Result<String> {
+    let _guard = AGENT_STATE_LOCK.lock().unwrap_or_else(|err| err.into_inner());
     let root = Path::new(args["root"].as_str().unwrap_or("."));
     let relative = args["path"].as_str().unwrap_or("");
     let owner = args["owner"].as_str().unwrap_or("");
@@ -970,6 +981,7 @@ fn agent_lock_file(args: &Value) -> anyhow::Result<String> {
 }
 
 fn agent_unlock_file(args: &Value) -> anyhow::Result<String> {
+    let _guard = AGENT_STATE_LOCK.lock().unwrap_or_else(|err| err.into_inner());
     let root = Path::new(args["root"].as_str().unwrap_or("."));
     let relative = args["path"].as_str().unwrap_or("");
     let owner = args["owner"].as_str().unwrap_or("");
@@ -1042,6 +1054,7 @@ fn now_secs() -> u64 {
 }
 
 fn agent_register(args: &Value) -> anyhow::Result<String> {
+    let _guard = AGENT_STATE_LOCK.lock().unwrap_or_else(|err| err.into_inner());
     let root = Path::new(args["root"].as_str().unwrap_or("."));
     let name = args["name"].as_str().unwrap_or("").trim();
     if name.is_empty() {
@@ -1064,6 +1077,7 @@ fn agent_register(args: &Value) -> anyhow::Result<String> {
 }
 
 fn agent_update(args: &Value) -> anyhow::Result<String> {
+    let _guard = AGENT_STATE_LOCK.lock().unwrap_or_else(|err| err.into_inner());
     let root = Path::new(args["root"].as_str().unwrap_or("."));
     let name = args["name"].as_str().unwrap_or("").trim();
     if name.is_empty() {
@@ -1097,6 +1111,7 @@ fn agent_update(args: &Value) -> anyhow::Result<String> {
 }
 
 fn agent_board(args: &Value) -> anyhow::Result<String> {
+    let _guard = AGENT_STATE_LOCK.lock().unwrap_or_else(|err| err.into_inner());
     let root = Path::new(args["root"].as_str().unwrap_or("."));
     let agents = load_agents(root);
     let mut proposals = Vec::new();
@@ -1825,6 +1840,30 @@ mod tests {
         assert_eq!(value["agents"].as_array().unwrap().len(), 2);
         assert_eq!(value["proposals"].as_array().unwrap().len(), 1);
         assert_eq!(value["locks"].as_array().unwrap().len(), 1);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn sandbox_run_with_root_stages_instead_of_writing_project() {
+        let _lock = test_lock();
+        let root = temp_root();
+        let root_s = root.to_string_lossy().to_string();
+        let wat = r#"(module
+  (import "mynova" "stage_write" (func $stage (param i32 i32 i32 i32) (result i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 0) "out.txt")
+  (data (i32.const 16) "hello")
+  (func (export "run") (result i32)
+    (call $stage (i32.const 0) (i32.const 7) (i32.const 16) (i32.const 5))))"#;
+        let out = sandbox_run(&json!({ "wat": wat, "root": root_s })).expect("sandbox_run");
+        let value: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(value["ok"], true);
+        assert_eq!(value["staged"][0][0], "out.txt");
+        assert!(!root.join("out.txt").exists());
+        assert_eq!(
+            std::fs::read_to_string(root.join(".mynova/agent/staging/out.txt")).unwrap(),
+            "hello"
+        );
         cleanup(&root);
     }
 }

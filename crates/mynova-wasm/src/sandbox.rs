@@ -7,11 +7,15 @@
 //! - **边界最小化**：参数只支持 i32、返回值最多一个 i32，不做复杂对象编组。
 
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
 use wasmtime::{Caller, Config, Engine, Func, Instance, Module, Store, Val, ValType};
 
-use crate::host::{SandboxState, LOG_MODULE, LOG_NAME, MAX_LOG_BYTES};
+use crate::host::{
+    SandboxState, LOG_MODULE, LOG_NAME, MAX_LOG_BYTES, MAX_READ_BYTES, MAX_STAGE_BYTES,
+    READ_NAME, STAGE_NAME,
+};
 
 /// 每次运行的燃料上限（约数百万条指令；死循环会耗尽并 trap）。
 pub const DEFAULT_FUEL: u64 = 1_000_000;
@@ -28,6 +32,7 @@ pub struct RunOutcome {
     pub fuel_used: u64,
     pub fuel_limit: u64,
     pub memory_bytes: usize,
+    pub staged: Vec<(String, usize)>,
 }
 
 impl fmt::Display for RunOutcome {
@@ -57,24 +62,59 @@ impl Sandbox {
     }
 
     /// 运行一个已加载的模块；每次运行使用独立的 Store 与燃料预算。
+    pub fn run_wat_in_root(
+        &self,
+        wat: &str,
+        function: &str,
+        args: &[i32],
+        root: &std::path::Path,
+    ) -> Result<RunOutcome> {
+        let module = Module::new(&self.engine, wat)?;
+        self.run_module_in_root(&module, function, args, Some(root))
+    }
+
     pub fn run_module(&self, module: &Module, function: &str, args: &[i32]) -> Result<RunOutcome> {
+        self.run_module_in_root(module, function, args, None)
+    }
+
+    pub fn run_module_in_root(
+        &self,
+        module: &Module,
+        function: &str,
+        args: &[i32],
+        root: Option<&std::path::Path>,
+    ) -> Result<RunOutcome> {
         if args.len() > MAX_ARGS {
             bail!("最多支持 {MAX_ARGS} 个参数，传了 {}", args.len());
         }
         // 能力边界：除 `mynova.log` 之外的任何 import 一律拒绝（WASI/文件/网络都没有）。
-        let mut needs_log = false;
+        let mut _needs_log = false;
+        let mut needs_read = false;
+        let mut needs_stage = false;
         for import in module.imports() {
             if import.module() == LOG_MODULE && import.name() == LOG_NAME {
-                needs_log = true;
+                _needs_log = true;
+            } else if import.module() == LOG_MODULE
+                && import.name() == READ_NAME
+                && root.is_some()
+            {
+                needs_read = true;
+            } else if import.module() == LOG_MODULE
+                && import.name() == STAGE_NAME
+                && root.is_some()
+            {
+                needs_stage = true;
             } else {
                 bail!(
-                    "链接失败：不支持的 import {}.{}（沙箱只提供 {LOG_MODULE}.{LOG_NAME}，没有 WASI）",
+                    "链接失败：不支持的 import {}.{}（沙箱只提供 {LOG_MODULE}.{LOG_NAME}，有项目根时额外提供 read_file/stage_write；没有 WASI）",
                     import.module(),
                     import.name()
                 );
             }
         }
-        let mut store = Store::new(&self.engine, SandboxState::default());
+        let mut state = SandboxState::default();
+        state.root = root.map(|path| path.to_path_buf());
+        let mut store = Store::new(&self.engine, state);
         store.set_fuel(DEFAULT_FUEL).context("设置燃料失败")?;
         store.limiter(|state| &mut state.limits);
 
@@ -108,11 +148,78 @@ impl Sandbox {
             },
         );
 
-        let imports: Vec<wasmtime::Extern> = if needs_log {
-            vec![log.into()]
-        } else {
-            Vec::new()
-        };
+        let read = Func::wrap(
+            &mut store,
+            |mut caller: Caller<'_, SandboxState>, path_ptr: i32, path_len: i32, buf: i32, cap: i32| -> i32 {
+                let Some(root) = caller.data().root.clone() else {
+                    return -1;
+                };
+                let Some(path) = guest_string(&mut caller, path_ptr, path_len) else {
+                    return -1;
+                };
+                let Some(target) = read_target(&root, &path) else {
+                    return -1;
+                };
+                let Ok(data) = std::fs::read(&target) else {
+                    return -1;
+                };
+                if data.len() > cap as usize || data.len() > MAX_READ_BYTES {
+                    return -1;
+                }
+                let Some(memory) = caller
+                    .get_export("memory")
+                    .and_then(|export| export.into_memory())
+                else {
+                    return -1;
+                };
+                if memory.write(&mut caller, buf as usize, &data).is_err() {
+                    return -1;
+                }
+                data.len() as i32
+            },
+        );
+        let stage = Func::wrap(
+            &mut store,
+            |mut caller: Caller<'_, SandboxState>, path_ptr: i32, path_len: i32, data_ptr: i32, data_len: i32| -> i32 {
+                let Some(root) = caller.data().root.clone() else {
+                    return -1;
+                };
+                let Some(path) = guest_string(&mut caller, path_ptr, path_len) else {
+                    return -1;
+                };
+                let Some(data) = guest_bytes(&mut caller, data_ptr, data_len) else {
+                    return -1;
+                };
+                if data.len() > MAX_STAGE_BYTES {
+                    return -1;
+                }
+                let Some(target) = stage_target(&root, &path) else {
+                    return -1;
+                };
+                if let Some(parent) = target.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                if std::fs::write(&target, &data).is_err() {
+                    return -1;
+                }
+                caller.data_mut().staged.push((path, data.len()));
+                1
+            },
+        );
+
+        let mut imports: Vec<wasmtime::Extern> = Vec::new();
+        for import in module.imports() {
+            let export = if import.module() == LOG_MODULE && import.name() == LOG_NAME {
+                log.into()
+            } else if import.module() == LOG_MODULE && import.name() == READ_NAME && needs_read {
+                read.into()
+            } else if import.module() == LOG_MODULE && import.name() == STAGE_NAME && needs_stage {
+                stage.into()
+            } else {
+                bail!("链接失败：不支持的 import {}.{}", import.module(), import.name());
+            };
+            imports.push(export);
+        }
         let instance = Instance::new(&mut store, module, &imports)
             .context("链接失败：沙箱只提供 mynova.log，没有 WASI（文件/网络/环境变量一律拒绝）")?;
         let func = instance
@@ -152,8 +259,62 @@ impl Sandbox {
             fuel_used: DEFAULT_FUEL.saturating_sub(remaining),
             fuel_limit: DEFAULT_FUEL,
             memory_bytes,
+            staged: store.data().staged.clone(),
         })
     }
+}
+
+/// GUI 里「WASM 沙箱」命令运行的示例模块：先 log 一段文本，再 `add(40, 2)`。
+fn guest_bytes(caller: &mut Caller<'_, SandboxState>, ptr: i32, len: i32) -> Option<Vec<u8>> {
+    let memory = caller
+        .get_export("memory")
+        .and_then(|export| export.into_memory())?;
+    let start = usize::try_from(ptr).ok()?;
+    let len = usize::try_from(len).ok()?;
+    let end = start.checked_add(len)?;
+    let data = memory.data(caller);
+    if end > data.len() {
+        return None;
+    }
+    Some(data[start..end].to_vec())
+}
+
+fn guest_string(caller: &mut Caller<'_, SandboxState>, ptr: i32, len: i32) -> Option<String> {
+    let bytes = guest_bytes(caller, ptr, len)?;
+    String::from_utf8(bytes).ok()
+}
+
+fn safe_relative(path: &str) -> bool {
+    use std::path::Component;
+    if path.trim().is_empty() {
+        return false;
+    }
+    let path = Path::new(path);
+    !path.is_absolute()
+        && path
+            .components()
+            .all(|component| matches!(component, Component::Normal(_) | Component::CurDir))
+}
+
+fn read_target(root: &Path, relative: &str) -> Option<PathBuf> {
+    if !safe_relative(relative) {
+        return None;
+    }
+    let root = root.canonicalize().ok()?;
+    let target = root.join(relative).canonicalize().ok()?;
+    if target.starts_with(&root) {
+        Some(target)
+    } else {
+        None
+    }
+}
+
+fn stage_target(root: &Path, relative: &str) -> Option<PathBuf> {
+    if !safe_relative(relative) {
+        return None;
+    }
+    let name = relative.replace(['/', '\\'], "__");
+    Some(root.join(".mynova").join("agent").join("staging").join(name))
 }
 
 /// GUI 里「WASM 沙箱」命令运行的示例模块：先 log 一段文本，再 `add(40, 2)`。
@@ -291,5 +452,72 @@ mod tests {
         "#;
         let outcome = sandbox().run_wat(wat, "grow", &[]).unwrap();
         assert_eq!(outcome.value, -1);
+    }
+
+    fn temp_root() -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("mynova-wasm-fs-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn stage_write_only_touches_staging() {
+        let root = temp_root();
+        let wat = r#"
+            (module
+              (import "mynova" "stage_write" (func $stage (param i32 i32 i32 i32) (result i32)))
+              (memory (export "memory") 1)
+              (data (i32.const 0) "out.txt")
+              (data (i32.const 16) "hello")
+              (func (export "run") (result i32)
+                (call $stage (i32.const 0) (i32.const 7) (i32.const 16) (i32.const 5))))
+        "#;
+        let outcome = sandbox()
+            .run_wat_in_root(wat, "run", &[], &root)
+            .unwrap();
+        assert_eq!(outcome.value, 1);
+        assert_eq!(outcome.staged, vec![("out.txt".to_string(), 5)]);
+        assert!(!root.join("out.txt").exists());
+        assert_eq!(
+            std::fs::read_to_string(root.join(".mynova/agent/staging/out.txt")).unwrap(),
+            "hello"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn read_file_is_jailed_to_root() {
+        let root = temp_root();
+        std::fs::write(root.join("a.txt"), "hello").unwrap();
+        let wat = r#"
+            (module
+              (import "mynova" "read_file" (func $read (param i32 i32 i32 i32) (result i32)))
+              (memory (export "memory") 1)
+              (data (i32.const 0) "a.txt")
+              (func (export "run") (result i32)
+                (call $read (i32.const 0) (i32.const 5) (i32.const 64) (i32.const 100))))
+        "#;
+        let outcome = sandbox()
+            .run_wat_in_root(wat, "run", &[], &root)
+            .unwrap();
+        assert_eq!(outcome.value, 5);
+
+        let escape = r#"
+            (module
+              (import "mynova" "read_file" (func $read (param i32 i32 i32 i32) (result i32)))
+              (memory (export "memory") 1)
+              (data (i32.const 0) "../a.txt")
+              (func (export "run") (result i32)
+                (call $read (i32.const 0) (i32.const 8) (i32.const 64) (i32.const 100))))
+        "#;
+        let outcome = sandbox()
+            .run_wat_in_root(escape, "run", &[], &root)
+            .unwrap();
+        assert_eq!(outcome.value, -1);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

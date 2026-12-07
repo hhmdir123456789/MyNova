@@ -1758,3 +1758,19 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   卸载未做自动化（UAC 限制）。
 - 测试 **274 passed**，E2E **79（默认 75 + opt-in 4）**，Fast **27/27**；全量 E2E 之前 73/73（旧用例集），
   本轮新增用例均已单独通过。
+### 3.106 Agent OS A0-3 补齐：WASM 虚拟 FS + 真实 MCP stdio（2026-12-07）
+
+- Wasmtime host 新增（仅 `run_wat_in_root` 注入项目根时开放）：
+  - `mynova.read_file(path_ptr,path_len,buf_ptr,cap)->i32`：相对路径/无 `..`、canonicalize 后必须在根内、≤64 KiB；
+  - `mynova.stage_write(path_ptr,path_len,data_ptr,data_len)->i32`：只写
+    `<root>/.mynova/agent/staging/<sanitized>`，不碰项目文件，≤256 KiB；
+  - 无根调用仍拒绝这两个 import，保持“沙箱只跑纯计算”的默认边界。
+- `RunOutcome.staged` 返回 staged 文件列表；MCP `sandbox_run` 支持 `root` 字段并回传 `staged`。
+- 并发/审计修复：MCP 增加 `AGENT_STATE_LOCK`（agents/locks 读改写）与 `AUDIT_LOCK`
+  （audit.log 单行写入），避免多请求线程把 JSON 写花。
+- 测试：wasm `stage_write_only_touches_staging`（项目无 out.txt、staging 有 hello）、
+  `read_file_is_jailed_to_root`（读 5 字节 + `../` 返回 -1）；MCP `sandbox_run_with_root_stages...`；
+  wasm 11、MCP 22，全套 **277 passed**。
+- 真实 stdio 验证：`tools/mcp_agent_e2e.ps1` 启动 `target/release/mynova-mcp.exe`，走
+  initialize → register → propose → lock → apply（被拒绝）→ unlock → apply → board，输出
+  `PASS real-mcp stdio...`。
