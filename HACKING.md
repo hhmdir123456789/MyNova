@@ -1991,3 +1991,15 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - E2E `autoimport`：命令面板 `auto import` → Enter 应用，断言 buffer 第一行 `import os`，通过；
   截图 `docs/e2e/autoimport.png`。
 - E2E 总数 **83（默认 79 + opt-in 4）**；单测 **295 passed**。
+### 3.132 提取函数：tree-sitter AST 版（2026-12-08）
+
+- `refactor.rs` 改用 `tree_sitter_python`：
+  - 按行范围取 byte 区间，遍历 AST 的 identifier；
+  - 区分 store（赋值/for/with/参数/import）与 load，排除属性名、关键字、内建名；
+  - load 且未被选中块绑定的名字作为参数；
+  - 选中块中的多个 `return` 原样保留进新函数；
+  - 选中块整体缩进进 `def`，原位置替换为 `name(params)`（调用点替换）。
+- 单测 5 个：顶层提取、自由变量、多 return、headless 临时文件、非法输入；
+  全套 **296 passed**。
+- 限制：不处理闭包/global/nonlocal/async；不更新选区之外的调用点；
+  选区必须是整行；属性级副作用不分析。
