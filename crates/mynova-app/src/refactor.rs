@@ -257,6 +257,85 @@ pub fn rename_callsites(
     Ok((files, edits))
 }
 
+
+/// 完整 AST 重命名：定义点、调用 callee、属性名（obj.method）、变量引用都替换。
+pub fn rename_symbols(
+    root: &std::path::Path,
+    old: &str,
+    new: &str,
+) -> std::io::Result<(usize, usize)> {
+    fn walk(
+        dir: &std::path::Path,
+        old: &str,
+        new: &str,
+        files: &mut usize,
+        edits: &mut usize,
+    ) -> std::io::Result<()> {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Ok(());
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = path.file_name().and_then(|value| value.to_str()).unwrap_or("");
+            if path.is_dir() {
+                if matches!(name, ".git" | "target" | ".mynova" | "node_modules" | ".venv" | "venv") {
+                    continue;
+                }
+                walk(&path, old, new, files, edits)?;
+            } else if path.extension().and_then(|value| value.to_str()) == Some("py") {
+                let Ok(text) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                let mut parser = Parser::new();
+                if parser
+                    .set_language(&tree_sitter_python::LANGUAGE.into())
+                    .is_err()
+                {
+                    continue;
+                }
+                let Some(tree) = parser.parse(&text, None) else {
+                    continue;
+                };
+                let mut ranges = Vec::new();
+                collect_identifiers(tree.root_node(), &text, old, &mut ranges);
+                ranges.sort_unstable();
+                ranges.dedup();
+                if ranges.is_empty() {
+                    continue;
+                }
+                let mut updated = text.clone();
+                ranges.sort_by(|left, right| right.0.cmp(&left.0));
+                for (start, end) in &ranges {
+                    if *end <= updated.len() {
+                        updated.replace_range(*start..*end, new);
+                    }
+                }
+                std::fs::write(&path, updated)?;
+                *files += 1;
+                *edits += ranges.len();
+            }
+        }
+        Ok(())
+    }
+    fn collect_identifiers(node: Node, source: &str, old: &str, out: &mut Vec<(usize, usize)>) {
+        if node.kind() == "identifier" {
+            if let Ok(text) = node.utf8_text(source.as_bytes()) {
+                if text == old {
+                    out.push((node.start_byte(), node.end_byte()));
+                }
+            }
+        }
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            collect_identifiers(child, source, old, out);
+        }
+    }
+    let mut files = 0;
+    let mut edits = 0;
+    walk(root, old, new, &mut files, &mut edits)?;
+    Ok((files, edits))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -316,6 +395,24 @@ mod tests {
         let b = std::fs::read_to_string(dir.join("b.py")).unwrap();
         assert!(b.contains("bar()"));
         assert!(b.contains("print(bar())"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn renames_definitions_calls_and_attributes() {
+        let dir = std::env::temp_dir().join(format!("mynova-fullrename-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.py"), "def foo():\n    pass\n").unwrap();
+        std::fs::write(dir.join("b.py"), "foo()\nobj.foo()\nx = foo\n").unwrap();
+        let (files, edits) = rename_symbols(&dir, "foo", "bar").unwrap();
+        assert_eq!(files, 2);
+        assert_eq!(edits, 4);
+        let a = std::fs::read_to_string(dir.join("a.py")).unwrap();
+        assert!(a.contains("def bar"));
+        let b = std::fs::read_to_string(dir.join("b.py")).unwrap();
+        assert!(b.contains("bar()"));
+        assert!(b.contains("obj.bar()"));
+        assert!(b.contains("x = bar"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

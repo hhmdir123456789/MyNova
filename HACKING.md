@@ -2023,3 +2023,14 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - 之前失败的 `extractfunc` 重新启用：当前行 → 命令面板 `extract function` → 输入 taken；
 - 断言 buffer 出现 `def taken():` 与 `taken()`，通过；截图 `docs/e2e/extractfunc.png`。
 - E2E 总数 **84（默认 80 + opt-in 4）**；单测 **297 passed**。
+### 3.136 完整 AST 重命名：定义点 + 调用 + 属性（2026-12-08）
+
+- `refactor::rename_symbols(root, old, new)`：递归 `.py`，替换所有 identifier 等于 old 的
+  AST 节点（定义名、调用 callee、`obj.method` 的属性名、变量引用），逆序 byte 替换。
+- GUI 新命令 `项目重命名符号`（别名 `rename symbols ast`）：
+  光标处标识符 → 输入新名 → 全项目替换；与仅 callee 的 `项目重命名调用` 并存。
+- 单测 `renames_definitions_calls_and_attributes`：
+  `def foo` → `def bar`，`foo()` → `bar()`，`obj.foo()` → `obj.bar()`，`x = foo` → `x = bar`；
+  2 文件 4 处。
+- 测试 **298 passed**；E2E 84。
+- 限制：仍是文本/作用域无关重命名，同名不同作用域会一起改；不处理字符串、跨语言、动态属性。
