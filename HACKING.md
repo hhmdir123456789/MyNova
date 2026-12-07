@@ -1780,3 +1780,10 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   MCP 并发状态/审计锁、真实 stdio 回归脚本 `tools/mcp_agent_e2e.ps1`。
 - release 构建 + Inno 安装包（9.7 MB）；静默安装 exit 0，卸载仍受 UAC 限制未自动化。
 - 测试 **277 passed**，E2E 79；Fast 27/27 本轮未变。
+### 3.108 0.6.5：CI 跨平台路径修复（2026-12-07）
+
+- CI Ubuntu 失败原因：测试用 `C:\evil.txt` 在 Unix 上不是绝对路径，被当成项目内文件名。
+- `jailed_path` / `safe_relative` 现在无条件拒绝含 `:` 的路径（Windows 盘符/ADS），
+  Unix 上也能挡住 `C:\...`；Windows 行为不变。
+- 0.6.5 release 构建 + 安装包（9.7 MB）重新生成；静默安装 exit 0。
+- 单测仍 **277 passed**；E2E 79。
