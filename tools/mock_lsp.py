@@ -52,6 +52,8 @@ def main():
                         "capabilities": {
                             "definitionProvider": True,
                             "codeActionProvider": True,
+                            "hoverProvider": True,
+                            "signatureHelpProvider": {},
                             "textDocumentSync": 1,
                         }
                     },
@@ -98,6 +100,36 @@ def main():
                             {"label": "mock_value", "insertText": "mock_value"},
                             {"label": "print", "insertText": "print()"},
                         ],
+                    },
+                }
+            )
+        elif method == "textDocument/hover":
+            send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "result": {
+                        "contents": {
+                            "kind": "markdown",
+                            "value": "mock hover: `compute() -> int`",
+                        }
+                    },
+                }
+            )
+        elif method == "textDocument/signatureHelp":
+            send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "result": {
+                        "signatures": [
+                            {
+                                "label": "compute() -> int",
+                                "parameters": [],
+                            }
+                        ],
+                        "activeSignature": 0,
+                        "activeParameter": 0,
                     },
                 }
             )

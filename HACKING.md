@@ -1787,3 +1787,12 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   Unix 上也能挡住 `C:\...`；Windows 行为不变。
 - 0.6.5 release 构建 + 安装包（9.7 MB）重新生成；静默安装 exit 0。
 - 单测仍 **277 passed**；E2E 79。
+### 3.109 CI：LSP 用例改用 mock，去掉 pyright 依赖（2026-12-07）
+
+- CI 全量 E2E 失败原因：hosted runner 没装 pyright，`hover/signature/quickfix` 状态为
+  “LSP 不可用”，三条断言失败。
+- `tools/mock_lsp.py` 增加 `hoverProvider` / `signatureHelpProvider` 与
+  `textDocument/hover`、`textDocument/signatureHelp` 固定响应；
+- `hover/signature/quickfix` 三个 E2E 用例统一 `MYNOVA_LSP="python tools/mock_lsp.py"`，
+  不再依赖本机 pyright；本地 `-Only hover,signature,quickfix` 3/3，Fast **27/27**。
+- 真实 pyright 仍由 `quickfixapply` 之外的本地手工/`-Full` 场景覆盖；CI 关注协议链路。
