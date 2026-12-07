@@ -45,6 +45,66 @@ impl GuiApp {
                         title_fg: self.theme.status_fg,
                     });
                 }
+                if let Some(view) = &self.agent_diff {
+                    use crate::agent_diff::DiffKind;
+                    let mut lines: Vec<PanelLine> = vec![PanelLine {
+                        text: format!(
+                            "{}  hunk {}/{}  A 接受/拒绝  Enter 应用  Esc 取消",
+                            view.path,
+                            view.selected + 1,
+                            view.diff.hunks.len()
+                        ),
+                        color: self.theme.status_fg,
+                    }];
+                    let first = view
+                        .diff
+                        .lines
+                        .iter()
+                        .position(|line| line.hunk == Some(view.selected))
+                        .unwrap_or(0);
+                    let start = first.saturating_sub(2);
+                    let mut current_hunk: Option<usize> = None;
+                    for line in view.diff.lines.iter().skip(start).take(24) {
+                        if let Some(hunk) = line.hunk {
+                            if current_hunk != Some(hunk) {
+                                current_hunk = Some(hunk);
+                                let accepted = view
+                                    .diff
+                                    .hunks
+                                    .get(hunk)
+                                    .map(|item| item.accepted)
+                                    .unwrap_or(false);
+                                lines.push(PanelLine {
+                                    text: format!(
+                                        "── hunk {} {}",
+                                        hunk + 1,
+                                        if accepted { "[接受]" } else { "[拒绝]" }
+                                    ),
+                                    color: if hunk == view.selected {
+                                        [230, 190, 90]
+                                    } else {
+                                        self.theme.status_fg
+                                    },
+                                });
+                            }
+                        }
+                        let (prefix, color) = match line.kind {
+                            DiffKind::Delete => ("- ", [225, 105, 105]),
+                            DiffKind::Add => ("+ ", [115, 200, 135]),
+                            DiffKind::Same => ("  ", self.theme.fg),
+                        };
+                        lines.push(PanelLine {
+                            text: format!("{prefix}{}", line.text),
+                            color,
+                        });
+                    }
+                    return Some(PanelView {
+                        title: format!("AI Diff · {}", view.path),
+                        lines,
+                        bg: self.theme.gutter_bg,
+                        title_fg: self.theme.status_fg,
+                    });
+                }
                 if self.agent_panel {
                     let mut lines: Vec<PanelLine> = vec![PanelLine {
                         text: "↑/↓ 选择  Enter 批准并落盘  Esc 关闭".to_string(),

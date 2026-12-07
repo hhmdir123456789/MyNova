@@ -1661,6 +1661,44 @@ $cases = @(
         Expect = 'AI 提案面板：列出提案，Enter 批准并写入 .mynova/agent/e2e-out.txt'
     },
     @{
+        Name   = 'agentdiff'
+        Fast        = $true
+        Fixture = 'debug_demo.py'
+        Prepare = {
+            $root = (Get-Location).Path
+            $dir = Join-Path $root '.mynova\agent\proposals'
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $base = Join-Path $root '.mynova\agent\e2e-diff.txt'
+            [System.IO.File]::WriteAllText($base, "a`nb`nc`nd`n")
+            $proposal = @{
+                id = 'e2e-diff'
+                path = '.mynova/agent/e2e-diff.txt'
+                content = "a`nB`nc`nD`n"
+                reason = 'diff e2e'
+                created_at = 0
+            } | ConvertTo-Json
+            [System.IO.File]::WriteAllText((Join-Path $dir 'e2e-diff.json'), $proposal)
+            return (Join-Path $root 'tools\e2e\fixtures\debug_demo.py')
+        }
+        Cleanup = {
+            $root = (Get-Location).Path
+            Remove-Item -LiteralPath (Join-Path $root '.mynova\agent\e2e-diff.txt') -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath (Join-Path $root '.mynova\agent\proposals\e2e-diff.json') -Force -ErrorAction SilentlyContinue
+        }
+        Steps = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,agent,SPACE,proposals,ENTER'; PostMs = 900 },
+            @{ Keys = 'D'; PostMs = 900; Png = 'agentdiff.png' },
+            @{ Keys = 'A,ENTER'; PostMs = 900; Png = 'agentdiff-applied.png' }
+        )
+        Check = {
+            param($ctx)
+            $out = Join-Path (Get-Location).Path '.mynova\agent\e2e-diff.txt'
+            $content = Get-Content -LiteralPath $out -Raw
+            if ($content -ne "a`nb`nc`nD`n") { throw "hunk 拒绝后内容不对：$content" }
+        }
+        Expect = 'AI Diff：D 打开红删绿增面板，A 拒绝 hunk 1，Enter 只应用 hunk 2'
+    },
+    @{
         Name   = 'tomlsyntax'
         Fast        = $true
         Fixture = 'syntax.toml'

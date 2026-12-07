@@ -1,5 +1,6 @@
 //! MyNova 应用入口
 
+mod agent_diff;
 mod backup;
 mod explorer;
 mod fileio;

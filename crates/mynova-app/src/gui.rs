@@ -164,6 +164,13 @@ impl TerminalState {
     }
 }
 
+pub struct AgentDiffView {
+    pub proposal_id: String,
+    pub path: String,
+    pub diff: crate::agent_diff::LineDiff,
+    pub selected: usize,
+}
+
 pub struct AgentProposal {
     pub id: String,
     pub path: String,
@@ -289,6 +296,7 @@ pub struct GuiApp {
     pub problems_panel: bool,
     pub agent_panel: bool,
     pub agent_proposals: Vec<AgentProposal>,
+    pub agent_diff: Option<AgentDiffView>,
     pub agent_registry: Vec<(String, String, String, String)>,
     pub agent_selected: usize,
     pub lsp: LspState,
@@ -502,6 +510,7 @@ impl GuiApp {
             problems_panel: false,
             agent_panel: false,
             agent_proposals: Vec::new(),
+            agent_diff: None,
             agent_registry: Vec::new(),
             agent_selected: 0,
             lsp: LspState::new(),
@@ -5546,6 +5555,86 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn open_agent_diff(&mut self) {
+        let Some(proposal) = self.agent_proposals.get(self.agent_selected) else {
+            self.show_status("没有可审阅的 AI 提案");
+            return;
+        };
+        let root = std::env::current_dir().unwrap_or_default();
+        let target = root.join(&proposal.path);
+        let old = std::fs::read_to_string(&target).unwrap_or_default();
+        let diff = crate::agent_diff::diff(&old, &proposal.content);
+        if !diff.changed() {
+            self.show_status("提案与当前文件一致，没有 diff");
+            return;
+        }
+        self.agent_diff = Some(AgentDiffView {
+            proposal_id: proposal.id.clone(),
+            path: proposal.path.clone(),
+            diff,
+            selected: 0,
+        });
+        self.agent_panel = false;
+        self.problems_panel = false;
+        self.panel.visible = true;
+        self.show_status("Diff 审阅：↑/↓ 选块，A 接受/拒绝，Enter 应用，Esc 取消");
+        self.window.request_redraw();
+    }
+
+    fn toggle_agent_diff_hunk(&mut self) {
+        let Some(view) = self.agent_diff.as_mut() else {
+            return;
+        };
+        let Some(hunk) = view.diff.hunks.get_mut(view.selected) else {
+            return;
+        };
+        hunk.accepted = !hunk.accepted;
+        self.window.request_redraw();
+    }
+
+    fn apply_agent_diff(&mut self) {
+        let Some(view) = self.agent_diff.take() else {
+            return;
+        };
+        let root = std::env::current_dir().unwrap_or_default();
+        let relative = std::path::Path::new(&view.path);
+        if relative.is_absolute()
+            || relative
+                .components()
+                .any(|component| matches!(component, std::path::Component::ParentDir))
+        {
+            self.show_status("提案路径非法，拒绝写入");
+            return;
+        }
+        let target = root.join(relative);
+        if let Some(parent) = target.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let content = view.diff.apply();
+        let tmp = target.with_extension("mynova-diff-tmp");
+        if std::fs::write(&tmp, &content).is_err() || std::fs::rename(&tmp, &target).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            self.show_status("Diff 写入失败");
+            return;
+        }
+        let _ = std::fs::remove_file(
+            root.join(".mynova")
+                .join("agent")
+                .join("proposals")
+                .join(format!("{}.json", view.proposal_id)),
+        );
+        if self.editor.file_path.as_ref() == Some(&target) {
+            self.reload_from_disk();
+        }
+        self.show_status(&format!(
+            "已按 hunk 应用 {}（{} 块）",
+            view.path,
+            view.diff.hunks.len()
+        ));
+        self.load_agent_proposals();
+        self.window.request_redraw();
+    }
+
     fn load_theme_json(&mut self) {
         if self.custom_theme_loaded {
             return;
@@ -5798,6 +5887,42 @@ impl GuiApp {
             }
         }
 
+        if self.agent_diff.is_some() && self.panel.visible && self.palette.is_none() {
+            match &key_event.logical_key {
+                Key::Named(NamedKey::ArrowUp) => {
+                    if let Some(view) = self.agent_diff.as_mut() {
+                        view.selected = view.selected.saturating_sub(1);
+                    }
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::ArrowDown) => {
+                    if let Some(view) = self.agent_diff.as_mut() {
+                        if view.selected + 1 < view.diff.hunks.len() {
+                            view.selected += 1;
+                        }
+                    }
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Character(ch) if ch.eq_ignore_ascii_case("a") => {
+                    self.toggle_agent_diff_hunk();
+                    return true;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    self.apply_agent_diff();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.agent_diff = None;
+                    self.panel.visible = false;
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => return true,
+            }
+        }
+
         if self.agent_panel && self.panel.visible && self.palette.is_none() {
             match &key_event.logical_key {
                 Key::Named(NamedKey::ArrowUp) => {
@@ -5819,6 +5944,10 @@ impl GuiApp {
                 Key::Character(ch) if ch.eq_ignore_ascii_case("r") => {
                     self.load_agent_proposals();
                     self.window.request_redraw();
+                    return true;
+                }
+                Key::Character(ch) if ch.eq_ignore_ascii_case("d") => {
+                    self.open_agent_diff();
                     return true;
                 }
                 Key::Named(NamedKey::Escape) => {

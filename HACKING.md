@@ -1805,3 +1805,16 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - hosted runner 的 DPI/窗口缩放导致 `minimap` 点击坐标失配（光标仍第 19 行），
   CI 的 `MYNOVA_E2E_SKIP` 增加 `minimap`；本地 `-Fast` 仍覆盖。
 - 本地 `-Fast` **27/27**；cases.ps1 保持 UTF-8 BOM，避免 Windows PowerShell 5.1 解析中文乱码。
+### 3.111 AI Diff 审阅：逐 hunk 接受/拒绝（2026-12-07）
+
+- 新增 `crates/mynova-app/src/agent_diff.rs`：行级 LCS（>4M 行对退化为前后缀单块），
+  连续变更行归为一个 hunk；`apply()` 按每个 hunk 的 accepted 重建内容。
+- GUI：Agent 看板选中提案按 `D` 进入 Diff 面板（底部统一视图）：
+  - 红 `-` 删除行、绿 `+` 新增行，`── hunk N [接受]/[拒绝]` 标记；
+  - `↑/↓` 选 hunk，`A` 切换接受/拒绝，`Enter` 只把接受的块写盘，`Esc` 取消；
+  - 写盘用临时文件 + rename；若当前标签是目标文件则重新从磁盘加载。
+- 单测：`change_is_one_hunk_and_applies`、`rejecting_one_hunk_keeps_old_lines`、`identical_is_empty`。
+- E2E `agentdiff`：两 hunk 提案 → D → A 拒绝 hunk1 → Enter；断言磁盘只应用 hunk2；
+  截图 `docs/e2e/agentdiff.png`。
+- 测试 **280 passed**，E2E **80（默认 76 + opt-in 4）**。
+- 未做：左右分屏 wgpu 视图、词级高亮、逐行（而非逐块）选择；当前是底部统一 diff。
