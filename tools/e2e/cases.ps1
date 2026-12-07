@@ -2007,6 +2007,26 @@ $cases = @(
         Expect = 'F9 断点行 2；debug start 后暂停 debug_demo.py:2 且 value=42；debug continue 后 terminated'
     },
     @{
+        Name        = 'debugtimeline'
+        Fast        = $true
+        Fixture     = 'debug_demo.py'
+        Env         = @{ MYNOVA_DAP = ("python " + (Join-Path $Root 'tools\mock_dap.py')) }
+        MinNonWhite = 0.2
+        Steps       = @(
+            @{ Keys = 'ESC,DOWN,F9'; PostMs = 500 },
+            @{ Keys = 'CTRL+SHIFT+P,debug,SPACE,start,ENTER'; PostMs = 2000 },
+            @{ Keys = 'CTRL+SHIFT+P,debug,SPACE,step,ENTER'; PostMs = 1500 },
+            @{ Keys = 'CTRL+SHIFT+P,debug,SPACE,timeline,ENTER'; PostMs = 1000; Png = 'debugtimeline.png' }
+        )
+        Check = {
+            param($ctx)
+            $state = @($ctx.States)[-1]
+            if ([int]$state.debug.snapshots -lt 2) { throw "快照数量不足（$($state.debug.snapshots)）" }
+            if (-not $state.debug.timeline) { throw '时间轴面板没有打开' }
+        }
+        Expect = 'TTD：调试暂停/单步后记录变量快照，打开调试时间轴面板'
+    },
+    @{
         # WASM 沙箱垂直切片：命令面板跑内置 demo，断言返回值/日志/面板。
         Name        = 'wasm'
         Fixture     = 'debug_demo.py'

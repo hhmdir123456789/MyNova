@@ -348,6 +348,42 @@ fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "agent_lock_file",
+            "description": "Acquire an advisory file lock for multi-agent coordination (stored under <root>/.mynova/agent/locks.json). Other owners cannot lock the same path until unlock/expiry; agent_apply_patch refuses locked paths.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root": { "type": "string" },
+                    "path": { "type": "string" },
+                    "owner": { "type": "string" },
+                    "ttl_ms": { "type": "integer" }
+                },
+                "required": ["root", "path", "owner"]
+            }
+        },
+        {
+            "name": "agent_unlock_file",
+            "description": "Release an advisory file lock owned by the given owner.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root": { "type": "string" },
+                    "path": { "type": "string" },
+                    "owner": { "type": "string" }
+                },
+                "required": ["root", "path", "owner"]
+            }
+        },
+        {
+            "name": "agent_list_locks",
+            "description": "List active advisory file locks (expired entries are pruned).",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "root": { "type": "string" } },
+                "required": ["root"]
+            }
+        },
+        {
             "name": "notebook_cells",
             "description": "List cells of a .py (py:percent) or .ipynb notebook.",
             "inputSchema": {
@@ -454,6 +490,9 @@ fn call_tool(params: &Value) -> Value {
         "agent_list_patches" => agent_list_patches(args),
         "agent_apply_patch" => agent_apply_patch(args),
         "agent_reject_patch" => agent_reject_patch(args),
+        "agent_lock_file" => agent_lock_file(args),
+        "agent_unlock_file" => agent_unlock_file(args),
+        "agent_list_locks" => agent_list_locks(args),
         "task_run" => {
             let command = args["command"].as_str().unwrap_or("");
             let scheme_id = args["scheme_id"].as_str().unwrap_or("");
@@ -748,6 +787,12 @@ fn agent_apply_patch(args: &Value) -> anyhow::Result<String> {
     let relative = proposal["path"].as_str().unwrap_or("");
     let content = proposal["content"].as_str().unwrap_or("");
     let target = jailed_path(root, relative)?;
+    if let Some((_, owner, _)) = load_locks(root)
+        .into_iter()
+        .find(|(path, _, _)| path == relative)
+    {
+        anyhow::bail!("文件当前被 {owner} 锁定，先 unlock 再 apply");
+    }
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -775,6 +820,119 @@ fn agent_reject_patch(args: &Value) -> anyhow::Result<String> {
     std::fs::remove_file(&path).map_err(|err| anyhow::anyhow!("删除提案失败: {err}"))?;
     audit_json(root, json!({"event":"agent_reject_patch","id":id}));
     Ok(json!({"ok": true, "id": id}).to_string())
+}
+
+fn locks_path(root: &Path) -> PathBuf {
+    root.join(".mynova").join("agent").join("locks.json")
+}
+
+fn load_locks(root: &Path) -> Vec<(String, String, u64)> {
+    let Ok(text) = std::fs::read_to_string(locks_path(root)) else {
+        return Vec::new();
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return Vec::new();
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    value["locks"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let path = item["path"].as_str()?.to_string();
+                    let owner = item["owner"].as_str()?.to_string();
+                    let expires_at = item["expires_at"].as_u64().unwrap_or(0);
+                    if expires_at > now {
+                        Some((path, owner, expires_at))
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn save_locks(root: &Path, locks: &[(String, String, u64)]) {
+    let dir = root.join(".mynova").join("agent");
+    let _ = std::fs::create_dir_all(&dir);
+    let items: Vec<Value> = locks
+        .iter()
+        .map(|(path, owner, expires_at)| {
+            json!({"path": path, "owner": owner, "expires_at": expires_at})
+        })
+        .collect();
+    if let Ok(text) = serde_json::to_string_pretty(&json!({"locks": items})) {
+        let _ = std::fs::write(locks_path(root), text);
+    }
+}
+
+fn agent_lock_file(args: &Value) -> anyhow::Result<String> {
+    let root = Path::new(args["root"].as_str().unwrap_or("."));
+    let relative = args["path"].as_str().unwrap_or("");
+    let owner = args["owner"].as_str().unwrap_or("");
+    if owner.trim().is_empty() {
+        anyhow::bail!("owner 不能为空");
+    }
+    jailed_path(root, relative)?;
+    let ttl_ms = args["ttl_ms"].as_u64().unwrap_or(60_000).clamp(1_000, 3_600_000);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let mut locks = load_locks(root);
+    if let Some((_, held_by, _)) = locks
+        .iter()
+        .find(|(path, held_by, _)| path == relative && held_by != owner)
+    {
+        anyhow::bail!("文件已被 {held_by} 锁定");
+    }
+    locks.retain(|(path, held_by, _)| !(path == relative && held_by == owner));
+    locks.push((
+        relative.to_string(),
+        owner.to_string(),
+        now + (ttl_ms / 1000).max(1),
+    ));
+    save_locks(root, &locks);
+    audit_json(
+        root,
+        json!({"event":"agent_lock_file","path":relative,"owner":owner,"ttl_ms":ttl_ms}),
+    );
+    Ok(json!({"ok": true, "path": relative, "owner": owner, "ttl_ms": ttl_ms}).to_string())
+}
+
+fn agent_unlock_file(args: &Value) -> anyhow::Result<String> {
+    let root = Path::new(args["root"].as_str().unwrap_or("."));
+    let relative = args["path"].as_str().unwrap_or("");
+    let owner = args["owner"].as_str().unwrap_or("");
+    let mut locks = load_locks(root);
+    let before = locks.len();
+    locks.retain(|(path, held_by, _)| !(path == relative && held_by == owner));
+    if locks.len() == before {
+        anyhow::bail!("没有由 {owner} 持有的锁");
+    }
+    save_locks(root, &locks);
+    audit_json(
+        root,
+        json!({"event":"agent_unlock_file","path":relative,"owner":owner}),
+    );
+    Ok(json!({"ok": true, "path": relative, "owner": owner}).to_string())
+}
+
+fn agent_list_locks(args: &Value) -> anyhow::Result<String> {
+    let root = Path::new(args["root"].as_str().unwrap_or("."));
+    let locks = load_locks(root);
+    let items: Vec<Value> = locks
+        .iter()
+        .map(|(path, owner, expires_at)| {
+            json!({"path": path, "owner": owner, "expires_at": expires_at})
+        })
+        .collect();
+    Ok(json!({"ok": true, "locks": items}).to_string())
 }
 
 fn scheme_get(root: &Path, id: &str) -> anyhow::Result<String> {
@@ -1044,7 +1202,7 @@ mod tests {
         assert_eq!(response["result"]["serverInfo"]["name"], "mynova-mcp");
         let list = handle(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 15);
+        assert_eq!(tools.len(), 18);
         assert!(tools.iter().any(|tool| tool["name"] == "task_run"));
         assert!(tools.iter().any(|tool| tool["name"] == "notebook_cells"));
         assert!(tools.iter().any(|tool| tool["name"] == "notebook_gui_run_cell"));
@@ -1414,6 +1572,40 @@ mod tests {
             "root": root_s, "id": id, "authorized": true
         }));
         assert!(result.is_err());
+        cleanup(&root);
+    }
+
+    #[test]
+    fn agent_locks_prevent_other_owners_and_apply() {
+        let _lock = test_lock();
+        let root = temp_root();
+        let root_s = root.to_string_lossy().to_string();
+        assert!(agent_lock_file(&json!({
+            "root": root_s, "path": "main.py", "owner": "coder"
+        })).is_ok());
+        assert!(agent_lock_file(&json!({
+            "root": root_s, "path": "main.py", "owner": "tester"
+        })).is_err());
+        let listed = agent_list_locks(&json!({"root": root_s})).unwrap();
+        let value: Value = serde_json::from_str(&listed).unwrap();
+        assert_eq!(value["locks"].as_array().unwrap().len(), 1);
+
+        let proposed = agent_propose_patch(&json!({
+            "root": root_s, "path": "main.py", "content": "print(1)\n"
+        })).unwrap();
+        let id = serde_json::from_str::<Value>(&proposed).unwrap()["id"].clone();
+        let applied = agent_apply_patch(&json!({
+            "root": root_s, "id": id, "authorized": true
+        }));
+        assert!(applied.is_err());
+
+        assert!(agent_unlock_file(&json!({
+            "root": root_s, "path": "main.py", "owner": "coder"
+        })).is_ok());
+        let applied = agent_apply_patch(&json!({
+            "root": root_s, "id": id, "authorized": true
+        }));
+        assert!(applied.is_ok());
         cleanup(&root);
     }
 }

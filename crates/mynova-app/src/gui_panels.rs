@@ -83,6 +83,55 @@ impl GuiApp {
                         title_fg: self.theme.status_fg,
                     });
                 }
+                if self.debug.timeline {
+                    let mut lines: Vec<PanelLine> = vec![PanelLine {
+                        text: "调试时间轴（最近 50 个暂停快照；↑/↓ 选择，Esc 关闭）".to_string(),
+                        color: self.theme.status_fg,
+                    }];
+                    if self.debug.snapshots.is_empty() {
+                        lines.push(PanelLine {
+                            text: "还没有快照：启动调试并单步后出现".to_string(),
+                            color: self.theme.status_fg,
+                        });
+                    }
+                    for (index, snapshot) in self.debug.snapshots.iter().enumerate() {
+                        let marker = if index == self.debug.snapshot_selected {
+                            ">"
+                        } else {
+                            " "
+                        };
+                        let vars: String = snapshot
+                            .variables
+                            .iter()
+                            .take(4)
+                            .cloned()
+                            .collect::<Vec<_>>()
+                            .join(" | ");
+                        lines.push(PanelLine {
+                            text: format!(
+                                "{marker} #{:<2} {}:{}  {vars}{}",
+                                snapshot.seq,
+                                snapshot.file
+                                    .rsplit(['/', '\\'])
+                                    .next()
+                                    .unwrap_or(&snapshot.file),
+                                snapshot.line,
+                                if snapshot.exception { "  [异常]" } else { "" }
+                            ),
+                            color: if snapshot.exception {
+                                [230, 110, 110]
+                            } else {
+                                self.theme.fg
+                            },
+                        });
+                    }
+                    return Some(PanelView {
+                        title: format!("调试时间轴 ({})", self.debug.snapshots.len()),
+                        lines,
+                        bg: self.theme.gutter_bg,
+                        title_fg: self.theme.status_fg,
+                    });
+                }
                 if self.debug.active {
                     let mut lines: Vec<PanelLine> = Vec::new();
                     lines.push(PanelLine {

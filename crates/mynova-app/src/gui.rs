@@ -197,6 +197,15 @@ pub struct PaletteState {
 }
 
 /// 调试会话的 UI 状态（DAP）。
+#[derive(Clone, Debug)]
+pub struct DebugSnapshot {
+    pub seq: usize,
+    pub line: usize,
+    pub file: String,
+    pub variables: Vec<String>,
+    pub exception: bool,
+    pub status: String,
+}
 pub struct DebugUi {
     pub client: Option<mynova_debug::DapClient>,
     pub breakpoints: mynova_debug::Breakpoints,
@@ -210,6 +219,9 @@ pub struct DebugUi {
     /// 当前选中的线程 id 与列表下标。
     pub thread_id: Option<i64>,
     pub thread_selected: usize,
+    pub snapshots: Vec<DebugSnapshot>,
+    pub timeline: bool,
+    pub snapshot_selected: usize,
 }
 
 impl DebugUi {
@@ -225,6 +237,9 @@ impl DebugUi {
             threads: Vec::new(),
             thread_id: None,
             thread_selected: 0,
+            snapshots: Vec::new(),
+            timeline: false,
+            snapshot_selected: 0,
         }
     }
 }
@@ -1567,6 +1582,7 @@ impl GuiApp {
             "诊断" => self.toggle_diagnostics(),
             "问题" => self.toggle_problems(),
             "AI 提案" => self.toggle_agent_panel(),
+            "调试：时间轴" => self.toggle_debug_timeline(),
             "关闭标签" => self.close_tab(),
             "方案列表" => self.toggle_schemes(),
             "导出方案" => self.export_scheme_selected(),
@@ -5436,6 +5452,84 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn maybe_record_debug_snapshot(&mut self) {
+        if !self.debug.active || self.debug.variables.is_empty() {
+            return;
+        }
+        let line = self.debug.frames.first().map(|frame| frame.line).unwrap_or(0);
+        let file = self
+            .debug
+            .frames
+            .first()
+            .and_then(|frame| frame.path.clone())
+            .unwrap_or_else(|| self.editor.file_name.clone());
+        let exception = self.debug.status.contains("异常")
+            || self.debug.status.to_lowercase().contains("exception");
+        if self.debug.snapshots.last().is_some_and(|snapshot| {
+            snapshot.line == line
+                && snapshot.file == file
+                && snapshot.variables == self.debug.variables
+                && snapshot.exception == exception
+                && snapshot.status == self.debug.status
+        }) {
+            return;
+        }
+        let seq = self.debug.snapshots.last().map(|s| s.seq + 1).unwrap_or(1);
+        self.debug.snapshots.push(DebugSnapshot {
+            seq,
+            line,
+            file: file.clone(),
+            variables: self.debug.variables.clone(),
+            exception,
+            status: self.debug.status.clone(),
+        });
+        if self.debug.snapshots.len() > 50 {
+            let remove = self.debug.snapshots.len() - 50;
+            self.debug.snapshots.drain(0..remove);
+        }
+        self.debug.snapshot_selected = self.debug.snapshots.len().saturating_sub(1);
+        let dir = std::env::current_dir()
+            .unwrap_or_default()
+            .join(".mynova")
+            .join("debug");
+        let _ = std::fs::create_dir_all(&dir);
+        let payload: Vec<serde_json::Value> = self
+            .debug
+            .snapshots
+            .iter()
+            .map(|snapshot| {
+                serde_json::json!({
+                    "seq": snapshot.seq,
+                    "line": snapshot.line,
+                    "file": snapshot.file,
+                    "variables": snapshot.variables,
+                    "exception": snapshot.exception,
+                    "status": snapshot.status,
+                })
+            })
+            .collect();
+        if let Ok(text) = serde_json::to_string_pretty(&payload) {
+            let _ = std::fs::write(dir.join("timeline.json"), text);
+        }
+    }
+
+    fn toggle_debug_timeline(&mut self) {
+        if self.debug.timeline {
+            self.debug.timeline = false;
+            self.panel.visible = false;
+        } else {
+            self.agent_panel = false;
+            self.problems_panel = false;
+            self.debug.timeline = true;
+            self.panel.visible = true;
+            self.show_status(&format!(
+                "调试时间轴：{} 个快照（导出 .mynova/debug/timeline.json）",
+                self.debug.snapshots.len()
+            ));
+        }
+        self.window.request_redraw();
+    }
+
     fn load_theme_json(&mut self) {
         if self.custom_theme_loaded {
             return;
@@ -5663,6 +5757,31 @@ impl GuiApp {
                 }
             }
         }
+        if self.debug.timeline && self.panel.visible && self.palette.is_none() {
+            match &key_event.logical_key {
+                Key::Named(NamedKey::ArrowUp) => {
+                    self.debug.snapshot_selected =
+                        self.debug.snapshot_selected.saturating_sub(1);
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::ArrowDown) => {
+                    if self.debug.snapshot_selected + 1 < self.debug.snapshots.len() {
+                        self.debug.snapshot_selected += 1;
+                    }
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.debug.timeline = false;
+                    self.panel.visible = false;
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => return true,
+            }
+        }
+
         if self.agent_panel && self.panel.visible && self.palette.is_none() {
             match &key_event.logical_key {
                 Key::Named(NamedKey::ArrowUp) => {
@@ -7999,6 +8118,7 @@ impl GuiApp {
         self.poll_lsp();
         self.poll_notebook_file();
         self.poll_notebook_ipc();
+        self.maybe_record_debug_snapshot();
         self.load_theme_json();
         self.update_ts_spans();
         if std::env::var_os("MYNOVA_DEBUG_RENDER").is_some() {
@@ -8593,6 +8713,8 @@ impl GuiApp {
                 },
                 "debug": {
                     "active": self.debug.active,
+                    "snapshots": self.debug.snapshots.len(),
+                    "timeline": self.debug.timeline,
                     "status": self.debug.status,
                     "stopped_at": self.debug.frames.first().map(|frame| frame.location()),
                     "highlight_line": self.debug.frames.first().map(|frame| frame.line),
@@ -9167,6 +9289,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "诊断",
     "问题",
     "AI 提案",
+    "调试：时间轴",
     "关闭标签",
     "关于 MyNova",
     "与磁盘比较",
@@ -9382,6 +9505,7 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("reload file", "重新加载文件"),
         ("settings", "设置"),
         ("toggle right panel", "切换右侧面板"),
+    ("debug timeline", "调试：时间轴"),
     ("agent proposals", "AI 提案"),
     ("terminal split", "终端：左右分屏"),
     ("terminal focus", "终端：切换分屏焦点"),

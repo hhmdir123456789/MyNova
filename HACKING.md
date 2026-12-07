@@ -1703,3 +1703,22 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   E2E `agentpanel`（Prepare 造提案 → 面板 → Enter → 断言文件内容 AGENT OK）通过。
 - 测试 **269 passed**，E2E **78（默认 74 + opt-in 4）**。
 - 未做：WASM 虚拟 FS host function、幽灵文本（Ghost Text）与 Diff 弹窗、沙箱透视面板。
+### 3.100 Agent OS B1：TTD 快照时间轴（2026-12-07）
+
+- `DebugUi.snapshots: Vec<DebugSnapshot>`（seq/line/file/variables/exception/status），
+  渲染时 `maybe_record_debug_snapshot()`：暂停/单步后变量或状态变化即记录，**环形上限 50**。
+- 每次记录写 `.mynova/debug/timeline.json`（AI 可读的崩溃前变量轨迹）。
+- 命令面板 `调试：时间轴`（别名 `debug timeline`）打开底部面板：`#seq file:line 变量...`，
+  异常快照红色；↑/↓ 选择，Esc 关闭。
+- E2E `debugtimeline`（mock DAP：断点 → start → step → timeline）断言快照数≥2、面板打开，通过；
+  截图 `docs/e2e/debugtimeline.png`。
+- 未做：时间轴滑条、AI 根因卡片、变量 diff 高亮；当前是“快照列表 + JSON 导出”。
+
+### 3.101 Agent OS C1：多 Agent 文件锁（2026-12-07）
+
+- MCP 工具（15 → 18）：`agent_lock_file` / `agent_unlock_file` / `agent_list_locks`；
+  锁存 `.mynova/agent/locks.json`（path/owner/expires_at，TTL 默认 60s，过期自动清理）。
+- `agent_apply_patch` 对仍被锁定的路径直接拒绝；lock/unlock 写审计。
+- 测试：`agent_locks_prevent_other_owners_and_apply`（A 锁 → B 拒绝 → apply 拒绝 → unlock → apply 成功）；
+  MCP 测试 **19 passed**，全套 **270 passed**；E2E **79（默认 75 + opt-in 4）**。
+- 未做：MCP 并发路由/tokio、看板侧栏、三方合并中心；当前是 advisory 锁 + 提案审批。
