@@ -22,12 +22,36 @@ jobs:
       - name: Build installer + portable zip
         shell: pwsh
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build_installer.ps1 -SkipBuild
+      - name: Sign update manifest
+        shell: pwsh
+        env:
+          MYNOVA_UPDATE_KEY: ${{ secrets.MYNOVA_UPDATE_KEY }}
+        run: |
+          if (-not $env:MYNOVA_UPDATE_KEY) {
+            Write-Host "MYNOVA_UPDATE_KEY not set; skip signed manifest"
+            exit 0
+          }
+          $lines = @("version=$env:GITHUB_REF_NAME")
+          Get-ChildItem dist -File | Where-Object {
+            $_.Name -match '^MyNova-Setup-.*\.exe$' -or $_.Name -match '^MyNova-.*-portable\.zip$'
+          } | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLower()
+            $lines += "$hash  $($_.Name)"
+          }
+          $manifest = Join-Path dist 'update-manifest.txt'
+          [System.IO.File]::WriteAllText($manifest, ($lines -join "`n") + "`n")
+          $sig = & target/release/mynova-app.exe --sign-manifest $manifest $env:MYNOVA_UPDATE_KEY
+          [System.IO.File]::WriteAllText("$manifest.sig", "$sig`n")
+          Write-Host "signed manifest: $manifest"
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          fail_on_unmatched_files: false
           files: |
             dist/MyNova-Setup-*.exe
             dist/MyNova-*-portable.zip
+            dist/update-manifest.txt
+            dist/update-manifest.txt.sig
             LICENSE
             THIRD_PARTY_NOTICES.md
           body: |

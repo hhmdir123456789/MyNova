@@ -55,6 +55,47 @@ pub fn fetch_latest() -> Option<String> {
     }
 }
 
+/// 生产更新公钥（Ed25519，32 字节 hex）。私钥应只存在于发布 CI secret。
+pub const UPDATE_PUBKEY_HEX: &str =
+    "4b89020ba973a521d29c8942899ffcc6ebdbe50da98403818f52de9d4bcdc0d6";
+
+fn decode_hex(text: &str) -> Option<Vec<u8>> {
+    if text.len() % 2 != 0 {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|index| u8::from_str_radix(&text[index..index + 2], 16).ok())
+        .collect()
+}
+
+fn encode_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+pub fn verify_with(pubkey_hex: &str, payload: &[u8], sig_hex: &str) -> Result<(), String> {
+    use ed25519_dalek::{Signature, VerifyingKey};
+    let key_bytes = decode_hex(pubkey_hex).ok_or("公钥 hex 无效")?;
+    let key_bytes: [u8; 32] = key_bytes.try_into().map_err(|_| "公钥长度不是 32 字节")?;
+    let key = VerifyingKey::from_bytes(&key_bytes).map_err(|err| format!("公钥无效: {err}"))?;
+    let sig_bytes = decode_hex(sig_hex).ok_or("签名 hex 无效")?;
+    let sig_bytes: [u8; 64] = sig_bytes.try_into().map_err(|_| "签名长度不是 64 字节")?;
+    key.verify_strict(payload, &Signature::from_bytes(&sig_bytes))
+        .map_err(|err| format!("签名无效: {err}"))
+}
+
+pub fn sign_manifest(payload: &[u8], private_hex: &str) -> Result<String, String> {
+    use ed25519_dalek::{Signer, SigningKey};
+    let seed = decode_hex(private_hex).ok_or("私钥 hex 无效")?;
+    let seed: [u8; 32] = seed.try_into().map_err(|_| "私钥长度不是 32 字节")?;
+    let key = SigningKey::from_bytes(&seed);
+    Ok(encode_hex(&key.sign(payload).to_bytes()))
+}
+
+pub fn verify_manifest(payload: &[u8], sig_hex: &str) -> Result<(), String> {
+    verify_with(UPDATE_PUBKEY_HEX, payload, sig_hex)
+}
+
 pub fn sha256_file(path: &std::path::Path) -> std::io::Result<String> {
     use sha2::{Digest, Sha256};
     let data = std::fs::read(path)?;
@@ -97,6 +138,17 @@ mod tests {
         assert!(verify_sha256(&path, &hash).is_ok());
         assert!(verify_sha256(&path, "00").is_err());
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn ed25519_manifest_roundtrip() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let key = SigningKey::from_bytes(&[9u8; 32]);
+        let payload = b"version=0.7.2\nsha256=abc\n";
+        let sig = key.sign(payload).to_bytes();
+        let pubkey = key.verifying_key().to_bytes();
+        assert!(verify_with(&encode_hex(&pubkey), payload, &encode_hex(&sig)).is_ok());
+        assert!(verify_with(&encode_hex(&pubkey), b"tampered", &encode_hex(&sig)).is_err());
     }
 
     #[test]

@@ -449,7 +449,36 @@ fn run_verify_from_args() -> Option<Result<()>> {
     )
 }
 
+fn run_manifest_from_args() -> Option<Result<()>> {
+    let args: Vec<String> = std::env::args().collect();
+    match args.get(1).map(String::as_str) {
+        Some("--verify-manifest") => Some((|| -> Result<()> {
+            let (Some(path), Some(sig_path)) = (args.get(2), args.get(3)) else {
+                anyhow::bail!("用法: mynova-app --verify-manifest <manifest> <signature.hex>");
+            };
+            let payload = std::fs::read(path)?;
+            let sig = std::fs::read_to_string(sig_path)?;
+            crate::update::verify_manifest(&payload, sig.trim()).map_err(anyhow::Error::msg)?;
+            println!("manifest signature OK: {path}");
+            Ok(())
+        })()),
+        Some("--sign-manifest") => Some((|| -> Result<()> {
+            let (Some(path), Some(private)) = (args.get(2), args.get(3)) else {
+                anyhow::bail!("用法: mynova-app --sign-manifest <manifest> <private-key-hex>");
+            };
+            let payload = std::fs::read(path)?;
+            let sig = crate::update::sign_manifest(&payload, private).map_err(anyhow::Error::msg)?;
+            println!("{sig}");
+            Ok(())
+        })()),
+        _ => None,
+    }
+}
+
 fn main() -> Result<()> {
+    if let Some(result) = run_manifest_from_args() {
+        return result;
+    }
     if let Some(result) = run_verify_from_args() {
         return result;
     }

@@ -2095,3 +2095,18 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - 限制：**不是签名更新**；没有 Authenticode/Apple 公证，也没有自动下载/替换 exe。
   签名需要密钥与 CI secret，当前只做完整性校验。
 - 测试 **303 passed**；E2E 84。
+### 3.145 签名更新 manifest（Ed25519，2026-12-08）
+
+- `update` 增加 Ed25519：
+  - `verify_with(pubkey,payload,sig)` / `verify_manifest(payload,sig)`；
+  - `sign_manifest(payload,private_hex)`；
+  - 内嵌生产公钥 `UPDATE_PUBKEY_HEX`；私钥只应放 CI secret。
+- CLI：
+  - `mynova-app --verify-manifest <manifest> <sig.hex>`
+  - `mynova-app --sign-manifest <manifest> <private-hex>`（维护者/CI 用）
+- Release workflow 增加可选签名步骤：设置 `MYNOVA_UPDATE_KEY` 后生成
+  `dist/update-manifest.txt`（version + 每个安装包 SHA-256）和 `.sig` 并上传；
+  secret 未设置时跳过，Release 仍可发布但无签名 manifest。
+- 单测 `ed25519_manifest_roundtrip`：正确签名通过、篡改失败；另用 CLI 实测签名/验签 roundtrip。
+- 限制：**代码签名/公证仍未做**；内嵌公钥对应的私钥必须由维护者转入 CI secret，
+  当前 0.7.1 及之前 Release 没有签名 manifest。
