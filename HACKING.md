@@ -2003,3 +2003,9 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   全套 **296 passed**。
 - 限制：不处理闭包/global/nonlocal/async；不更新选区之外的调用点；
   选区必须是整行；属性级副作用不分析。
+### 3.133 0.7.0 发布：AST 提取函数（2026-12-08）
+
+- 0.7.0：tree-sitter AST 提取函数（自由变量、多个 return、调用点替换），
+  自动导入 E2E，跨文件重命名 E2E，真实 UI 离屏快照。
+- release 构建 + Inno 安装包（9.7 MB）；静默安装 exit 0。
+- 测试 **296 passed**；E2E 83。
