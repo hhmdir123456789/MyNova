@@ -1750,3 +1750,11 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   `memory_growth_is_limited`（grow 4096 → -1）；wasm 9 passed，全套 **274 passed**。
 - 仍未做：WASM 内部文件 host function（读写仍走 MCP jail/staging）、独立沙箱透视面板；
   当前指标通过 `sandbox_run` JSON 返回，GUI 的 WASM 面板只显示值/日志。
+### 3.105 0.6.3 发布：Agent OS 三块闭环（2026-12-07）
+
+- 0.6.3 汇总：MCP 提案/审批链、路径 jail、审计；只读虚拟 FS；文件锁；每请求线程并发；
+  Agent 注册/看板；TTD 快照环 + timeline.json + 面板；WASM 64MiB 内存上限 + fuel/memory 指标。
+- 版本 0.6.3，release 构建 + Inno 安装包（9.6 MB）/便携 zip（12.2 MB）；静默安装 exit 0，
+  卸载未做自动化（UAC 限制）。
+- 测试 **274 passed**，E2E **79（默认 75 + opt-in 4）**，Fast **27/27**；全量 E2E 之前 73/73（旧用例集），
+  本轮新增用例均已单独通过。
