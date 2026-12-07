@@ -478,6 +478,43 @@ fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "agent_propose_batch",
+            "description": "Stage a multi-file change set atomically (all-or-nothing). Each file gets a base_sha256; nothing is written to the project until agent_apply_batch + authorized=true.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root": { "type": "string" },
+                    "reason": { "type": "string" },
+                    "files": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "path": { "type": "string" },
+                                "content": { "type": "string" }
+                            },
+                            "required": ["path", "content"]
+                        }
+                    }
+                },
+                "required": ["root", "files"]
+            }
+        },
+        {
+            "name": "agent_apply_batch",
+            "description": "Apply a staged batch atomically: re-check every base_sha256 and lock, back up all originals, then write all files; on any failure restore originals. Requires authorized=true and rejects readonly mode.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root": { "type": "string" },
+                    "id": { "type": "string" },
+                    "authorized": { "type": "boolean" },
+                    "force": { "type": "boolean" }
+                },
+                "required": ["root", "id", "authorized"]
+            }
+        },
+        {
             "name": "agent_reject_patch",
             "description": "Drop one staged proposal without touching the project file.",
             "inputSchema": {
@@ -702,6 +739,8 @@ fn call_tool(params: &Value) -> Value {
         "agent_propose_patch" => agent_propose_patch(args),
         "agent_list_patches" => agent_list_patches(args),
         "agent_apply_patch" => agent_apply_patch(args),
+        "agent_propose_batch" => agent_propose_batch(args),
+        "agent_apply_batch" => agent_apply_batch(args),
         "agent_reject_patch" => agent_reject_patch(args),
         "agent_lock_file" => agent_lock_file(args),
         "agent_unlock_file" => agent_unlock_file(args),
@@ -1065,6 +1104,155 @@ fn agent_apply_patch(args: &Value) -> anyhow::Result<String> {
     );
     let _ = std::fs::remove_file(proposal_path(root, id)?);
     Ok(json!({"ok": true, "id": id, "path": relative, "bytes": content.len()}).to_string())
+}
+
+fn batches_dir(root: &Path) -> PathBuf {
+    root.join(".mynova").join("agent").join("batches")
+}
+
+fn batch_path(root: &Path, id: &str) -> anyhow::Result<PathBuf> {
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+    {
+        anyhow::bail!("非法 batch id");
+    }
+    Ok(batches_dir(root).join(format!("{id}.json")))
+}
+
+fn agent_propose_batch(args: &Value) -> anyhow::Result<String> {
+    let root = Path::new(args["root"].as_str().unwrap_or("."));
+    let files = args["files"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("files 必须是数组"))?;
+    if files.is_empty() || files.len() > 50 {
+        anyhow::bail!("files 数量必须在 1..=50");
+    }
+    let mut staged = Vec::new();
+    let mut total = 0usize;
+    for item in files {
+        let relative = item["path"].as_str().unwrap_or("");
+        let content = item["content"].as_str().unwrap_or("");
+        total += content.len();
+        if content.len() > 1024 * 1024 {
+            anyhow::bail!("单个文件超过 1 MiB: {relative}");
+        }
+        let target = jailed_path(root, relative)?;
+        let base_sha256 = std::fs::read(target)
+            .ok()
+            .map(|bytes| sha256_hex(&bytes))
+            .unwrap_or_default();
+        staged.push(json!({
+            "path": relative,
+            "content": content,
+            "base_sha256": base_sha256,
+        }));
+    }
+    if total > 4 * 1024 * 1024 {
+        anyhow::bail!("batch 总大小超过 4 MiB");
+    }
+    let id = format!(
+        "{}-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis())
+            .unwrap_or(0),
+        std::process::id()
+    );
+    std::fs::create_dir_all(batches_dir(root))?;
+    let payload = json!({
+        "id": id,
+        "reason": args["reason"].as_str().unwrap_or(""),
+        "files": staged,
+        "created_at": now_secs(),
+    });
+    std::fs::write(batch_path(root, &id)?, serde_json::to_vec_pretty(&payload)?)?;
+    audit_json(
+        root,
+        json!({"event":"agent_propose_batch","id":id,"files":payload["files"].as_array().map(|items| items.len()).unwrap_or(0)}),
+    );
+    Ok(json!({"ok": true, "id": id, "files": files.len()}).to_string())
+}
+
+fn agent_apply_batch(args: &Value) -> anyhow::Result<String> {
+    if std::env::var("MYNOVA_MCP_READONLY").as_deref() == Ok("1") {
+        anyhow::bail!("MCP is read-only");
+    }
+    if args["authorized"].as_bool() != Some(true) {
+        anyhow::bail!("需要 authorized=true 才能落盘");
+    }
+    let root = Path::new(args["root"].as_str().unwrap_or("."));
+    let id = args["id"].as_str().unwrap_or("");
+    let path = batch_path(root, id)?;
+    let text = std::fs::read_to_string(&path)
+        .map_err(|err| anyhow::anyhow!("找不到 batch {id}: {err}"))?;
+    let payload: Value = serde_json::from_str(&text)?;
+    let files = payload["files"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("batch 缺少 files"))?;
+    let force = args["force"].as_bool() == Some(true);
+    let locks = load_locks(root);
+    let mut targets = Vec::new();
+    for item in files {
+        let relative = item["path"].as_str().unwrap_or("");
+        let content = item["content"].as_str().unwrap_or("");
+        let base = item["base_sha256"].as_str().unwrap_or("");
+        let target = jailed_path(root, relative)?;
+        if !force {
+            if base.is_empty() && target.exists() {
+                anyhow::bail!("{relative} 提案时不存在，但现在已存在");
+            }
+            if !base.is_empty() {
+                let current = std::fs::read(&target).unwrap_or_default();
+                if sha256_hex(&current) != base {
+                    anyhow::bail!("{relative} 在提案后已变化，拒绝 batch");
+                }
+            }
+        }
+        if let Some((_, owner, _)) = locks.iter().find(|(locked, _, _)| locked == relative) {
+            anyhow::bail!("{relative} 被 {owner} 锁定");
+        }
+        targets.push((target, content.to_string(), relative.to_string()));
+    }
+
+    let txn = root.join(".mynova").join("agent").join("txn").join(id);
+    std::fs::create_dir_all(&txn)?;
+    let mut backups: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
+    for (index, (target, _, relative)) in targets.iter().enumerate() {
+        let backup = txn.join(index.to_string());
+        let original = std::fs::read(target).ok();
+        if let Some(data) = &original {
+            std::fs::write(&backup, data)?;
+        }
+        backups.push((target.clone(), original));
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let temp = target.with_extension("mynova-batch-tmp");
+        if let Err(err) = std::fs::write(&temp, targets[index].1.as_str())
+            .and_then(|()| std::fs::rename(&temp, target))
+        {
+            let _ = std::fs::remove_file(&temp);
+            for (target, original) in backups.iter().rev() {
+                match original {
+                    Some(data) => {
+                        let _ = std::fs::write(target, data);
+                    }
+                    None => {
+                        let _ = std::fs::remove_file(target);
+                    }
+                }
+            }
+            anyhow::bail!("batch 写入 {relative} 失败并已回滚: {err}");
+        }
+    }
+    audit_json(
+        root,
+        json!({"event":"agent_apply_batch","id":id,"files":targets.len()}),
+    );
+    let _ = std::fs::remove_file(path);
+    Ok(json!({"ok": true, "id": id, "files": targets.len()}).to_string())
 }
 
 fn agent_reject_patch(args: &Value) -> anyhow::Result<String> {
@@ -1729,7 +1917,7 @@ mod tests {
         assert_eq!(response["result"]["serverInfo"]["name"], "mynova-mcp");
         let list = handle(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 24);
+        assert_eq!(tools.len(), 26);
         assert!(tools.iter().any(|tool| tool["name"] == "task_run"));
         assert!(tools.iter().any(|tool| tool["name"] == "notebook_cells"));
         assert!(tools.iter().any(|tool| tool["name"] == "notebook_gui_run_cell"));
@@ -2032,6 +2220,37 @@ mod tests {
         let value: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(value["ok"], false);
         assert!(value["error"].as_str().unwrap_or("").to_lowercase().contains("fuel"));
+    }
+
+    #[test]
+    fn batch_apply_is_all_or_nothing() {
+        let _lock = test_lock();
+        let root = temp_root();
+        std::fs::write(root.join("a.txt"), "a0\n").unwrap();
+        std::fs::write(root.join("b.txt"), "b0\n").unwrap();
+        let root_s = root.to_string_lossy().to_string();
+        let proposed = agent_propose_batch(&json!({
+            "root": root_s,
+            "files": [
+                {"path": "a.txt", "content": "a1\n"},
+                {"path": "b.txt", "content": "b1\n"}
+            ]
+        })).unwrap();
+        let id = serde_json::from_str::<Value>(&proposed).unwrap()["id"].clone();
+        std::fs::write(root.join("b.txt"), "changed\n").unwrap();
+        let stale = agent_apply_batch(&json!({
+            "root": root_s, "id": id, "authorized": true
+        }));
+        assert!(stale.is_err());
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "a0\n");
+        assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "changed\n");
+        let forced = agent_apply_batch(&json!({
+            "root": root_s, "id": id, "authorized": true, "force": true
+        }));
+        assert!(forced.is_ok());
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "a1\n");
+        assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "b1\n");
+        cleanup(&root);
     }
 
     #[test]

@@ -2123,3 +2123,14 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - CI：test matrix 增加 `macos-latest`（单元测试，不含 GUI E2E）。
 - 测试 **305 passed**；E2E 84。
 - 仍未做：Authenticode/公证、自动下载+验签替换、多文件事务、左右分屏 Diff、全异步。
+### 3.147 多文件事务：agent_propose_batch / agent_apply_batch（2026-12-08）
+
+- MCP 工具 24 → **26**：
+  - `agent_propose_batch`：1..50 个文件，逐个记录 `base_sha256`，总大小 ≤4 MiB；
+  - `agent_apply_batch`：预检所有 base hash/文件锁，备份到 `.mynova/agent/txn/<id>/`，
+    再逐文件写临时文件+rename；任一失败回滚已写文件。
+- 仍是 staging → 人类 `authorized=true` 才落盘；readonly 拒绝。
+- 测试 `batch_apply_is_all_or_nothing`：改一个文件后 batch 拒绝且两个文件都不变；
+  `force=true` 才覆盖。
+- 测试 **306 passed**；E2E 84。
+- 未做：GUI batch 审阅、左右分屏 Diff、真实 pyright 矩阵、Authenticode/公证。
