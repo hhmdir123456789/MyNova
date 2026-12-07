@@ -45,6 +45,27 @@ impl GuiApp {
                         title_fg: self.theme.status_fg,
                     });
                 }
+                if let Some((old, new, full)) = &self.pending_refactor {
+                    return Some(PanelView {
+                        title: if *full {
+                            "确认项目重命名符号".to_string()
+                        } else {
+                            "确认项目重命名调用".to_string()
+                        },
+                        lines: vec![
+                            PanelLine {
+                                text: format!("{old}  →  {new}"),
+                                color: self.theme.fg,
+                            },
+                            PanelLine {
+                                text: "Enter 应用（写前备份）/ Esc 取消".to_string(),
+                                color: self.theme.status_fg,
+                            },
+                        ],
+                        bg: self.theme.gutter_bg,
+                        title_fg: self.theme.status_fg,
+                    });
+                }
                 if let Some(view) = &self.agent_diff {
                     use crate::agent_diff::DiffKind;
                     let mut lines: Vec<PanelLine> = vec![PanelLine {

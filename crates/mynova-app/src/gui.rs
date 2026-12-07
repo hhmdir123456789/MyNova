@@ -311,6 +311,8 @@ pub struct GuiApp {
     pub wasm_lines: Option<Vec<String>>,
     pub wasm_value: Option<i32>,
     pub wasm_logs: Vec<String>,
+    pub plugin_rx: Option<Receiver<Result<crate::plugins::PluginRun, String>>>,
+    pub plugin_name: String,
     /// Notebook 面板内容（`None` 表示没跑过）。
     pub notebook_lines: Option<Vec<String>>,
     pub notebook_cells: usize,
@@ -410,6 +412,7 @@ pub struct GuiApp {
     pub extract_range: Option<(usize, usize)>,
     pub rename_calls_old: Option<String>,
     pub rename_full: bool,
+    pub pending_refactor: Option<(String, String, bool)>,
     pub rename_calls_input: Option<String>,
     pub scheme_title_input: Option<String>,
     pub scheme_goal_input: Option<String>,
@@ -541,6 +544,8 @@ impl GuiApp {
             wasm_lines: None,
             wasm_value: None,
             wasm_logs: Vec::new(),
+            plugin_rx: None,
+            plugin_name: String::new(),
             notebook_lines: None,
             notebook_cells: 0,
             notebook_outputs: Vec::new(),
@@ -617,6 +622,7 @@ impl GuiApp {
             extract_range: None,
             rename_calls_old: None,
             rename_full: false,
+            pending_refactor: None,
             rename_calls_input: None,
             scheme_title_input: None,
             scheme_goal_input: None,
@@ -1067,9 +1073,21 @@ impl GuiApp {
             self.show_status("新函数名不能为空");
             return;
         }
-        let root = std::env::current_dir().unwrap_or_default();
         let full = self.rename_full;
         self.rename_full = false;
+        self.pending_refactor = Some((old.clone(), new.clone(), full));
+        self.show_status(&format!(
+            "确认{}：{old} → {new}，Enter 应用 / Esc 取消",
+            if full { "项目重命名符号" } else { "项目重命名调用" }
+        ));
+        self.window.request_redraw();
+    }
+
+    fn commit_pending_refactor(&mut self) {
+        let Some((old, new, full)) = self.pending_refactor.take() else {
+            return;
+        };
+        let root = std::env::current_dir().unwrap_or_default();
         let result = if full {
             crate::refactor::rename_symbols_scoped(&root, &old, &new)
         } else {
@@ -5712,9 +5730,29 @@ impl GuiApp {
     }
 
     fn run_plugin(&mut self, path: &std::path::Path) {
-        match crate::plugins::run(path) {
-            Ok(run) => {
-                let mut lines = vec![format!("插件：{}", path.display())];
+        let name = path.display().to_string();
+        let plugin_path = path.to_path_buf();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let result = crate::plugins::run(&plugin_path).map_err(|err| format!("{err:#}"));
+            let _ = sender.send(result);
+        });
+        self.plugin_name = name.clone();
+        self.plugin_rx = Some(receiver);
+        self.wasm_lines = Some(vec![format!("插件运行中：{name}")]);
+        self.panel.visible = true;
+        self.panel.title = format!("插件 · {name}");
+        self.show_status(&format!("插件运行中：{name}"));
+        self.window.request_redraw();
+    }
+
+    fn poll_plugin(&mut self) {
+        let Some(receiver) = self.plugin_rx.take() else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(Ok(run)) => {
+                let mut lines = vec![format!("插件：{}", self.plugin_name)];
                 lines.push(format!(
                     "on_load/run = {}  fuel={}",
                     run.value, run.fuel_used
@@ -5725,17 +5763,17 @@ impl GuiApp {
                 self.wasm_lines = Some(lines);
                 self.wasm_value = Some(run.value);
                 self.wasm_logs = run.logs;
-                self.panel.visible = true;
-                self.panel.title = format!("插件 · {}", path.display());
-                self.show_status(&format!("插件运行完成：{}", path.display()));
+                self.show_status("插件运行完成");
+                self.window.request_redraw();
             }
-            Err(err) => {
-                self.wasm_lines = Some(vec![format!("插件运行失败：{err:#}")]);
-                self.panel.visible = true;
+            Ok(Err(err)) => {
+                self.wasm_lines = Some(vec![format!("插件运行失败：{err}")]);
                 self.show_status("插件运行失败");
+                self.window.request_redraw();
             }
+            Err(std::sync::mpsc::TryRecvError::Empty) => self.plugin_rx = Some(receiver),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
         }
-        self.window.request_redraw();
     }
 
     fn scan_plugins(&mut self) {
@@ -6150,6 +6188,21 @@ impl GuiApp {
     // ── 键盘 ────────────────────────────────────────────────────
 
     pub fn handle_key_event(&mut self, key_event: KeyEvent) -> bool {
+        if self.pending_refactor.is_some() {
+            match &key_event.logical_key {
+                Key::Named(NamedKey::Enter) => {
+                    self.commit_pending_refactor();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.pending_refactor = None;
+                    self.show_status("已取消重构");
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => return true,
+            }
+        }
         if std::env::var_os("MYNOVA_DEBUG_KEYS").is_some() {
             eprintln!("KEY {:?} mods={:?}", key_event, self.modifiers);
         }
@@ -8660,6 +8713,7 @@ impl GuiApp {
         self.poll_lsp();
         self.poll_notebook_file();
         self.poll_notebook_ipc();
+        self.poll_plugin();
         self.poll_update();
         self.maybe_record_debug_snapshot();
         self.load_theme_json();

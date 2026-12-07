@@ -2071,3 +2071,11 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   设置 `VIRTUAL_ENV`、前置 PATH、移除 `PYTHONHOME`；`runner` 已有同样逻辑。
 - `envdetect::venv_python` 增加 `<prefix>/python.exe` / `<prefix>/python`，支持 conda 根目录。
 - 未做：作用域重构 dry-run/确认、插件/重构异步、LLM provider、签名更新。
+### 3.142 重构确认 + 插件异步（2026-12-08）
+
+- 项目重命名调用/符号改为两步：输入新名后进入确认面板，Enter 才执行，Esc 取消；
+  状态栏/面板显示 from → to。
+- 插件运行改为 worker thread + mpsc：UI 立即返回“运行中”，`poll_plugin` 收结果；
+  仍不能中途取消 Wasmtime（燃料上限兜底）。
+- 未实现：重构扫描仍同步；LLM provider、签名更新未做。
+- 测试 **300 passed**；E2E 84。
