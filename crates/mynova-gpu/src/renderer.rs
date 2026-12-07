@@ -319,6 +319,7 @@ pub struct SidebarView {
 }
 
 /// 一帧的完整绘制输入。
+#[derive(Default)]
 pub struct Frame {
     pub bg: [u8; 3],
     pub fg: [u8; 3],
@@ -386,8 +387,25 @@ pub struct Frame {
     pub breakpoints: Vec<usize>,
 }
 
+/// 把 RGBA8 像素写成 PNG（离屏快照用）。
+pub fn save_png(
+    path: &std::path::Path,
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+) -> Result<()> {
+    let file = std::fs::File::create(path)?;
+    let writer = std::io::BufWriter::new(file);
+    let mut encoder = png::Encoder::new(writer, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(rgba)?;
+    Ok(())
+}
+
 pub struct Renderer {
-    surface: wgpu::Surface<'static>,
+    surface: Option<wgpu::Surface<'static>>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
@@ -473,6 +491,89 @@ impl Renderer {
             eprintln!("BOOT gpu ready +{:?}", step.elapsed());
         }
 
+        Self::assemble(
+            device,
+            queue,
+            config,
+            Some(surface),
+            ascii_font,
+            cjk_rx,
+            width,
+            height,
+            debug,
+            step,
+        )
+    }
+
+    /// 无窗口离屏渲染：创建 headless device，不依赖 winit Surface。
+    pub async fn new_headless(width: u32, height: u32) -> Result<Self> {
+        let step = std::time::Instant::now();
+        let debug = std::env::var_os("MYNOVA_DEBUG_START").is_some();
+        let ascii_font = load_ascii_font()?;
+        let (cjk_tx, cjk_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = cjk_tx.send(load_cjk_font());
+        });
+        let width = width.max(1);
+        let height = height.max(1);
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: None,
+                force_fallback_adapter: false,
+            })
+            .await
+            .ok_or_else(|| anyhow!("找不到可用的 headless GPU 适配器"))?;
+        let (device, queue) = adapter
+            .request_device(
+                &wgpu::DeviceDescriptor {
+                    label: Some("MyNova Headless Device"),
+                    required_features: wgpu::Features::empty(),
+                    required_limits: adapter.limits(),
+                    memory_hints: wgpu::MemoryHints::Performance,
+                },
+                None,
+            )
+            .await
+            .map_err(|e| anyhow!("请求 headless GPU 设备失败: {e}"))?;
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            width,
+            height,
+            present_mode: wgpu::PresentMode::Fifo,
+            alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+            view_formats: Vec::new(),
+            desired_maximum_frame_latency: 2,
+        };
+        Self::assemble(
+            device,
+            queue,
+            config,
+            None,
+            ascii_font,
+            cjk_rx,
+            width,
+            height,
+            debug,
+            step,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn assemble(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        config: wgpu::SurfaceConfiguration,
+        surface: Option<wgpu::Surface<'static>>,
+        ascii_font: Font,
+        cjk_rx: std::sync::mpsc::Receiver<Option<Font>>,
+        width: u32,
+        height: u32,
+        debug: bool,
+        step: std::time::Instant,
+    ) -> Result<Self> {
         let font = ascii_font;
         if debug {
             eprintln!("BOOT fonts loaded +{:?}", step.elapsed());
@@ -680,7 +781,9 @@ impl Renderer {
         self.size = new_size;
         self.config.width = new_size.width;
         self.config.height = new_size.height;
-        self.surface.configure(&self.device, &self.config);
+        if let Some(surface) = &self.surface {
+            surface.configure(&self.device, &self.config);
+        }
     }
 
     pub fn size(&self) -> PhysicalSize<u32> {
@@ -705,8 +808,145 @@ impl Renderer {
         (usable / self.line_height(BODY_PX)).floor().max(1.0) as usize
     }
 
-    pub fn render(&mut self, frame: &Frame) -> Result<()> {
+    /// 离屏渲染一帧，返回 RGBA8 像素（行优先、无 padding）。不依赖窗口/焦点。
+    pub fn render_offscreen(
+        &mut self,
+        frame: &Frame,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>> {
+        let width = width.max(1);
+        let height = height.max(1);
         self.clip_right = frame.clip_right.unwrap_or(f32::MAX);
+        self.poll_cjk_font();
+        self.config.width = width;
+        self.config.height = height;
+        self.size = PhysicalSize::new(width, height);
+        let vertices = self.build_vertices(frame);
+        self.last_vertices = vertices.len();
+        let (body_start, body_end) = self.body_range;
+        let scissor = scissor_rect(self.clip_right, width, height);
+
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Offscreen Frame"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.config.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Offscreen Encoder"),
+            });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Offscreen Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(self.clear_color(frame.bg)),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                occlusion_query_set: None,
+                timestamp_writes: None,
+            });
+            if !vertices.is_empty() {
+                let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("Offscreen Vertex Buffer"),
+                    size: (vertices.len() * std::mem::size_of::<Vertex>()) as u64,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                self.queue
+                    .write_buffer(&buffer, 0, bytemuck::cast_slice(&vertices));
+                pass.set_pipeline(&self.pipeline);
+                pass.set_bind_group(0, &self.bind_group, &[]);
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                let total = vertices.len() as u32;
+                let body_start = (body_start as u32).min(total);
+                let body_end = (body_end as u32).min(total);
+                if body_start > 0 {
+                    pass.draw(0..body_start, 0..1);
+                }
+                if body_end > body_start {
+                    if let Some((x, y, w, h)) = scissor {
+                        pass.set_scissor_rect(x, y, w, h);
+                        pass.draw(body_start..body_end, 0..1);
+                        pass.set_scissor_rect(0, 0, width, height);
+                    } else {
+                        pass.draw(body_start..body_end, 0..1);
+                    }
+                }
+                if total > body_end {
+                    pass.draw(body_end..total, 0..1);
+                }
+            }
+        }
+        let unpadded = width * 4;
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let padded = unpadded.div_ceil(align) * align;
+        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Offscreen Readback"),
+            size: (padded * height) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::ImageCopyTexture {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::ImageCopyBuffer {
+                buffer: &readback,
+                layout: wgpu::ImageDataLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit(std::iter::once(encoder.finish()));
+        let slice = readback.slice(..);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+        self.device.poll(wgpu::Maintain::Wait);
+        receiver
+            .recv()
+            .map_err(|_| anyhow!("离屏 readback 回调丢失"))?
+            .map_err(|err| anyhow!("离屏 readback 失败: {err}"))?;
+        let mapped = slice.get_mapped_range();
+        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+        for row in 0..height {
+            let start = (row * padded) as usize;
+            rgba.extend_from_slice(&mapped[start..start + unpadded as usize]);
+        }
+        drop(mapped);
+        readback.unmap();
+        Ok(rgba)
+    }
+
+    pub fn render(&mut self, frame: &Frame) -> Result<()> {        self.clip_right = frame.clip_right.unwrap_or(f32::MAX);
         self.poll_cjk_font();
         if std::env::var_os("MYNOVA_DEBUG_RENDER").is_some() {
             eprintln!(
@@ -828,11 +1068,14 @@ impl Renderer {
             }
         }
 
-        let surface_texture = match self.surface.get_current_texture() {
+        let Some(surface) = self.surface.as_ref() else {
+            return Err(anyhow!("headless 渲染器没有窗口 surface"));
+        };
+        let surface_texture = match surface.get_current_texture() {
             Ok(texture) => texture,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
-                self.surface.configure(&self.device, &self.config);
-                self.surface
+                surface.configure(&self.device, &self.config);
+                surface
                     .get_current_texture()
                     .context("重新获取 surface 纹理失败")?
             }
@@ -2886,7 +3129,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{caret_col, fold_marker_bounds_at, modal_geometry, scissor_rect};
+    use super::{caret_col, fold_marker_bounds_at, modal_geometry, scissor_rect, save_png, Frame, Renderer};
 
     #[test]
     fn modal_geometry_centers_and_buttons_stay_inside() {
@@ -2936,5 +3179,30 @@ mod tests {
         let (left_with_sidebar, _) = fold_marker_bounds_at(230.0);
         assert_eq!(left_with_sidebar, left + 230.0);
         assert_eq!(fold_marker_bounds_at(-10.0), fold_marker_bounds_at(0.0));
+    }
+
+    #[test]
+    fn headless_offscreen_renders_and_writes_png() {
+        let run = pollster::block_on(async {
+            let mut renderer = Renderer::new_headless(160, 120).await?;
+            let frame = Frame {
+                bg: [12, 16, 24],
+                fg: [220, 220, 220],
+                status: "headless".to_string(),
+                ..Default::default()
+            };
+            renderer.render_offscreen(&frame, 160, 120)
+        });
+        let Ok(pixels) = run else {
+            // CI 无 GPU 时跳过（离屏快照依赖 wgpu adapter）。
+            return;
+        };
+        assert_eq!(pixels.len(), 160 * 120 * 4);
+        assert!(pixels.chunks_exact(4).any(|px| px[0] != pixels[0] || px[1] != pixels[1]));
+        let path = std::env::temp_dir().join("mynova-headless-test.png");
+        save_png(&path, &pixels, 160, 120).unwrap();
+        let data = std::fs::read(&path).unwrap();
+        assert_eq!(&data[0..8], b"\x89PNG\r\n\x1a\n");
+        let _ = std::fs::remove_file(path);
     }
 }

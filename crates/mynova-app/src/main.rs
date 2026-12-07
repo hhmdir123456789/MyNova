@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use gui::GuiApp;
-use mynova_gpu::Renderer;
+use mynova_gpu::{save_png, Frame, Renderer};
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalPosition, LogicalSize},
@@ -309,7 +309,41 @@ fn check_wsl_top() -> (bool, String) {
     (false, distro)
 }
 
+fn run_snapshot_from_args() -> Option<Result<()>> {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) != Some("--snapshot") {
+        return None;
+    }
+    let Some(path) = args.get(2).map(std::path::PathBuf::from) else {
+        return Some(Err(anyhow::anyhow!("用法: mynova-app --snapshot out.png")));
+    };
+    let result = (|| -> Result<()> {
+        let width = 1200u32;
+        let height = 800u32;
+        let mut renderer = pollster::block_on(Renderer::new_headless(width, height))?;
+        let frame = Frame {
+            bg: [18, 20, 24],
+            fg: [220, 222, 228],
+            status_bg: [30, 34, 42],
+            status_fg: [200, 205, 215],
+            top_bar: "MyNova headless snapshot".to_string(),
+            top_bar_bg: [34, 38, 46],
+            top_bar_fg: [220, 222, 228],
+            status: "MyNova headless snapshot · offscreen wgpu".to_string(),
+            ..Default::default()
+        };
+        let pixels = renderer.render_offscreen(&frame, width, height)?;
+        save_png(&path, &pixels, width, height)?;
+        eprintln!("snapshot written: {} ({}x{})", path.display(), width, height);
+        Ok(())
+    })();
+    Some(result)
+}
+
 fn main() -> Result<()> {
+    if let Some(result) = run_snapshot_from_args() {
+        return result;
+    }
     let boot = std::time::Instant::now();
     let debug_start = std::env::var_os("MYNOVA_DEBUG_START").is_some();
     if debug_start {

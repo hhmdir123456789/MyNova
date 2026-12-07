@@ -1682,6 +1682,8 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "fontdue",
+ "png",
+ "pollster 1.0.1",
  "wgpu",
  "winit",
 ]

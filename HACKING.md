@@ -1892,3 +1892,16 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - 测试：`scans_wasm_files_only`、`runs_on_load_export`（wat 编译的 42 + log）、
   `invalid_wasm_is_rejected`；新增 dev-dependency `wat`。
 - 测试总数 **289 passed**。
+### 3.121 离屏快照：headless Renderer + PNG 对比（2026-12-07）
+
+- Renderer 重构：`surface: Option<Surface>`；构造拆成 `assemble(device,queue,config,surface,...)`，
+  `Renderer::new(window)` 走原路径，新增 `Renderer::new_headless(w,h)`（无 surface/无 winit）。
+- `render_offscreen(frame,w,h)`：渲染到 `Rgba8UnormSrgb` 纹理，256B 行对齐 readback，返回 RGBA；
+  `save_png()` 用 png crate 落盘。draw pass 复用同一套 pipeline/atlas。
+- CLI：`mynova-app --snapshot out.png` 生成 1200×800 的无窗口快照（无焦点、无桌面输入）；
+  基线 `docs/e2e/headless-snapshot.png`。
+- 工具：`tools/snapshot_compare.ps1`（逐像素容差比较）、
+  `tools/snapshot_check.ps1`（重新离屏渲染 + 对比基线）。实测 **pixels=960000 diff=0 PASS**。
+- 单测 `headless_offscreen_renders_and_writes_png`（无 GPU 环境自动跳过）；gpu 5 passed。
+- 限制：离屏 draw 暂不绘制 panel_image；快照 Frame 目前是简化 frame（无正文行）；
+  固定 1200×800；依赖本机 wgpu adapter，CI 未接入。

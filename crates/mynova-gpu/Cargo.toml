@@ -9,3 +9,7 @@ winit.workspace = true
 wgpu.workspace = true
 fontdue.workspace = true
 bytemuck.workspace = true
+png = "0.17"
+
+[dev-dependencies]
+pollster.workspace = true
