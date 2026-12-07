@@ -808,6 +808,19 @@ impl Renderer {
         (usable / self.line_height(BODY_PX)).floor().max(1.0) as usize
     }
 
+    /// 等待后台 CJK 字体加载（离屏快照首帧用；最多等 timeout）。
+    pub fn wait_for_cjk(&mut self, timeout: std::time::Duration) {
+        let deadline = std::time::Instant::now() + timeout;
+        while self.cjk_font.is_none() && std::time::Instant::now() < deadline {
+            self.poll_cjk_font();
+            if self.cjk_rx.is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        self.glyphs.clear();
+    }
+
     /// 离屏渲染一帧，返回 RGBA8 像素（行优先、无 padding）。不依赖窗口/焦点。
     pub fn render_offscreen(
         &mut self,

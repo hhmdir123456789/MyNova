@@ -1911,3 +1911,11 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   （`--snapshot`、PNG 基线比较、单测）。
 - release 构建 + Inno 安装包（9.7 MB）；静默安装 exit 0。
 - 测试 **290 passed**；E2E 81；snapshot_check 实测 diff=0。
+### 3.123 离屏快照：真实编辑器 Frame + CJK 首帧（2026-12-07）
+
+- `--snapshot` 不再用空 Frame，改为 `snapshot_frame()`：标签、面包屑、侧栏、5 行 Python
+  （语法色）、底部“输出”面板、状态栏，都是真实 Frame 结构。
+- 新增 `Renderer::wait_for_cjk(2s)`：离屏首帧等待后台中文字体加载，避免 tofu；加载后清 glyph cache。
+- 基线 `docs/e2e/headless-snapshot.png` 更新；`snapshot_check` 实测 **960000 像素 diff=0**。
+- 限制：Frame 仍是手写 demo 状态，不是 GuiApp 实时状态；离屏仍不绘制 panel_image；
+  1200×800 固定。

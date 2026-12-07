@@ -309,6 +309,70 @@ fn check_wsl_top() -> (bool, String) {
     (false, distro)
 }
 
+fn snapshot_frame() -> Frame {
+    use mynova_gpu::{LineItem, PanelLine, PanelView, SidebarRow, SidebarView, Span};
+    let mut lines = Vec::new();
+    let code = [
+        ("def greet(name):", vec![("def ", [200, 120, 255]), ("greet", [120, 200, 255]), ("(name):", [220, 220, 220])]),
+        ("    message = f\"hello {name}\"", vec![("    message = ", [220, 220, 220]), ("f\"hello {name}\"", [150, 220, 140])]),
+        ("    return message", vec![("    return ", [200, 120, 255]), ("message", [220, 220, 220])]),
+        ("", vec![]),
+        ("print(greet(\"MyNova\"))", vec![("print", [120, 200, 255]), ("(greet(\"MyNova\"))", [220, 220, 220])]),
+    ];
+    for (index, (_, spans)) in code.iter().enumerate() {
+        lines.push(LineItem {
+            number: index + 1,
+            start_char: 0,
+            spans: spans.iter().map(|(text, color)| Span::new(*text, *color)).collect(),
+            hint: None,
+        });
+    }
+    Frame {
+        bg: [18, 20, 24],
+        fg: [220, 222, 228],
+        gutter_bg: [24, 27, 33],
+        selection_bg: [45, 60, 80],
+        line_highlight: [30, 35, 44],
+        cursor_color: [240, 200, 100],
+        status_bg: [30, 34, 42],
+        status_fg: [200, 205, 215],
+        top_bar_bg: [34, 38, 46],
+        top_bar_fg: [220, 222, 228],
+        top_bar: "MyNova headless snapshot".to_string(),
+        tabs: vec!["demo.py".to_string(), "README.md".to_string()],
+        breadcrumbs: vec!["demo.py".to_string(), "def greet".to_string()],
+        active_tab: Some(0),
+        tab_active_bg: [45, 52, 64],
+        sidebar: Some(SidebarView {
+            title: "项目".to_string(),
+            rows: vec![
+                SidebarRow { label: "demo.py".to_string(), depth: 0, color: [120, 200, 255] },
+                SidebarRow { label: "README.md".to_string(), depth: 0, color: [200, 200, 200] },
+                SidebarRow { label: ".mynova".to_string(), depth: 0, color: [180, 160, 120] },
+            ],
+            selected: Some(0),
+            bg: [24, 27, 33],
+            fg: [220, 222, 228],
+            selected_bg: [45, 60, 80],
+        }),
+        sidebar_width: 220.0,
+        panel: Some(PanelView {
+            title: "输出 · MyNova".to_string(),
+            lines: vec![
+                PanelLine { text: "启动: 无窗口离屏快照".to_string(), color: [150, 200, 160] },
+                PanelLine { text: "wgpu: headless adapter".to_string(), color: [200, 200, 200] },
+            ],
+            bg: [22, 25, 31],
+            title_fg: [200, 205, 215],
+        }),
+        status: "demo.py  (Python · UTF-8 · LF)   |   行 5，列 22   |   0 字符   |   LSP mock".to_string(),
+        total_lines: 5,
+        lines,
+        cursor: Some(0),
+        ..Default::default()
+    }
+}
+
 fn run_snapshot_from_args() -> Option<Result<()>> {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) != Some("--snapshot") {
@@ -321,17 +385,8 @@ fn run_snapshot_from_args() -> Option<Result<()>> {
         let width = 1200u32;
         let height = 800u32;
         let mut renderer = pollster::block_on(Renderer::new_headless(width, height))?;
-        let frame = Frame {
-            bg: [18, 20, 24],
-            fg: [220, 222, 228],
-            status_bg: [30, 34, 42],
-            status_fg: [200, 205, 215],
-            top_bar: "MyNova headless snapshot".to_string(),
-            top_bar_bg: [34, 38, 46],
-            top_bar_fg: [220, 222, 228],
-            status: "MyNova headless snapshot · offscreen wgpu".to_string(),
-            ..Default::default()
-        };
+        renderer.wait_for_cjk(std::time::Duration::from_secs(2));
+        let frame = snapshot_frame();
         let pixels = renderer.render_offscreen(&frame, width, height)?;
         save_png(&path, &pixels, width, height)?;
         eprintln!("snapshot written: {} ({}x{})", path.display(), width, height);
