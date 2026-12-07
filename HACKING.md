@@ -1905,3 +1905,9 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - 单测 `headless_offscreen_renders_and_writes_png`（无 GPU 环境自动跳过）；gpu 5 passed。
 - 限制：离屏 draw 暂不绘制 panel_image；快照 Frame 目前是简化 frame（无正文行）；
   固定 1200×800；依赖本机 wgpu adapter，CI 未接入。
+### 3.122 0.6.7 发布（2026-12-07）
+
+- 0.6.7：WASM 插件加载（扫描/运行/拖入）+ Renderer headless 离屏快照
+  （`--snapshot`、PNG 基线比较、单测）。
+- release 构建 + Inno 安装包（9.7 MB）；静默安装 exit 0。
+- 测试 **290 passed**；E2E 81；snapshot_check 实测 diff=0。

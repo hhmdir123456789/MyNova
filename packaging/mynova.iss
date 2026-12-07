@@ -1,7 +1,7 @@
 ; MyNova 安装包（Inno Setup 6）
 ; 运行：scripts\build_installer.ps1  （会先 cargo build --release 再调用 ISCC）
 #define MyAppName "MyNova"
-#define MyAppVersion "0.6.6"
+#define MyAppVersion "0.6.7"
 #define MyAppExeName "mynova-app.exe"
 
 [Setup]

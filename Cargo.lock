@@ -1619,7 +1619,7 @@ dependencies = [
 
 [[package]]
 name = "mynova-app"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "anyhow",
  "encoding_rs",
@@ -1670,14 +1670,14 @@ dependencies = [
 
 [[package]]
 name = "mynova-editor"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "mynova-core",
 ]
 
 [[package]]
 name = "mynova-gpu"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -1698,7 +1698,7 @@ dependencies = [
 
 [[package]]
 name = "mynova-mcp"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "anyhow",
  "mynova-notebook",
