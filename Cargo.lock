@@ -1640,6 +1640,7 @@ dependencies = [
  "tree-sitter-md",
  "tree-sitter-python",
  "tree-sitter-toml-ng",
+ "wat",
  "winit",
 ]
 

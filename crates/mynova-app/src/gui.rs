@@ -1614,6 +1614,8 @@ impl GuiApp {
             "反馈 Bug" => self.feedback_bundle(),
             "检查更新" => self.check_update(),
             "打开下载页" => crate::update::open_releases(),
+            "插件：运行" => self.run_plugin_dialog(),
+            "插件：扫描" => self.scan_plugins(),
             "调试：时间轴" => self.toggle_debug_timeline(),
             "关闭标签" => self.close_tab(),
             "方案列表" => self.toggle_schemes(),
@@ -5525,6 +5527,76 @@ impl GuiApp {
             Ok(None) => {}
             Err(std::sync::mpsc::TryRecvError::Empty) => self.update_rx = Some(receiver),
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+        }
+    }
+
+    fn run_plugin_dialog(&mut self) {
+        let Some(path) = FileDialog::new()
+            .add_filter("WASM plugin", &["wasm"])
+            .pick_file()
+        else {
+            return;
+        };
+        self.run_plugin(&path);
+    }
+
+    fn run_plugin(&mut self, path: &std::path::Path) {
+        match crate::plugins::run(path) {
+            Ok(run) => {
+                let mut lines = vec![format!("插件：{}", path.display())];
+                lines.push(format!(
+                    "on_load/run = {}  fuel={}",
+                    run.value, run.fuel_used
+                ));
+                for log in &run.logs {
+                    lines.push(format!("log: {log}"));
+                }
+                self.wasm_lines = Some(lines);
+                self.wasm_value = Some(run.value);
+                self.wasm_logs = run.logs;
+                self.panel.visible = true;
+                self.panel.title = format!("插件 · {}", path.display());
+                self.show_status(&format!("插件运行完成：{}", path.display()));
+            }
+            Err(err) => {
+                self.wasm_lines = Some(vec![format!("插件运行失败：{err:#}")]);
+                self.panel.visible = true;
+                self.show_status("插件运行失败");
+            }
+        }
+        self.window.request_redraw();
+    }
+
+    fn scan_plugins(&mut self) {
+        let root = std::env::current_dir().unwrap_or_default();
+        let plugins = crate::plugins::scan(&root);
+        let mut lines = vec![format!("插件目录：{}", crate::plugins::plugin_dir(&root).display())];
+        if plugins.is_empty() {
+            lines.push("没有 .wasm 插件（拖入窗口或放到 .mynova/plugins/）".to_string());
+        }
+        for plugin in &plugins {
+            lines.push(format!("{}  ← {}", plugin.name, plugin.path.display()));
+        }
+        self.wasm_lines = Some(lines);
+        self.panel.visible = true;
+        self.panel.title = "WASM 插件".to_string();
+        self.show_status(&format!("发现 {} 个插件", plugins.len()));
+        self.window.request_redraw();
+    }
+
+    /// 拖入文件：.wasm 当插件运行，其它交给打开文件。
+    pub fn open_dropped_file(&mut self, path: std::path::PathBuf) -> bool {
+        if path.extension().and_then(|ext| ext.to_str()) == Some("wasm") {
+            self.run_plugin(&path);
+            true
+        } else {
+            match self.open_path(path) {
+                Ok(()) => true,
+                Err(err) => {
+                    self.show_status(&format!("打开拖入文件失败：{err:#}"));
+                    false
+                }
+            }
         }
     }
 
@@ -9529,6 +9601,8 @@ const PALETTE_COMMANDS: &[&str] = &[
     "反馈 Bug",
     "检查更新",
     "打开下载页",
+    "插件：运行",
+    "插件：扫描",
     "调试：时间轴",
     "关闭标签",
     "关于 MyNova",
@@ -9750,6 +9824,8 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
     ("feedback", "反馈 Bug"),
     ("check update", "检查更新"),
     ("open downloads", "打开下载页"),
+    ("plugin run", "插件：运行"),
+    ("plugin scan", "插件：扫描"),
     ("agent proposals", "AI 提案"),
     ("terminal split", "终端：左右分屏"),
     ("terminal focus", "终端：切换分屏焦点"),

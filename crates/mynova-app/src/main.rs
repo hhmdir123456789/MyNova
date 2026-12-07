@@ -6,6 +6,7 @@ mod backup;
 mod envdetect;
 mod feedback;
 mod update;
+mod plugins;
 mod explorer;
 mod fileio;
 #[allow(dead_code)] // 进程层已测试；UI 接入在下一批
@@ -135,6 +136,11 @@ impl ApplicationHandler for MyApp {
         };
 
         match event {
+            WindowEvent::DroppedFile(path) => {
+                if app.open_dropped_file(path) {
+                    app.request_redraw();
+                }
+            }
             WindowEvent::CloseRequested => {
                 if app.request_close() {
                     event_loop.exit();

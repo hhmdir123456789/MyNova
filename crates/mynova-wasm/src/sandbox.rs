@@ -73,6 +73,12 @@ impl Sandbox {
         self.run_module_in_root(&module, function, args, Some(root))
     }
 
+    /// 运行一个预编译的 `.wasm` 字节流（插件加载用）。
+    pub fn run_wasm(&self, bytes: &[u8], function: &str, args: &[i32]) -> Result<RunOutcome> {
+        let module = Module::new(&self.engine, bytes).context("WASM 编译失败")?;
+        self.run_module(&module, function, args)
+    }
+
     pub fn run_module(&self, module: &Module, function: &str, args: &[i32]) -> Result<RunOutcome> {
         self.run_module_in_root(module, function, args, None)
     }

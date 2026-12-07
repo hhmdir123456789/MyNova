@@ -1882,3 +1882,13 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   轻量代码索引、反馈 ZIP、启动更新检查、Bearer HTTP MCP。
 - release 构建 + Inno 安装包（9.7 MB）；静默安装 exit 0，卸载仍受 UAC 限制。
 - 测试 **286 passed**，E2E **81**；Fast 27/27（manifest 未变）。
+### 3.120 WASM 插件加载（最小版，2026-12-07）
+
+- 新增 `plugins.rs`：扫描 `.mynova/plugins/*.wasm`；逐个用 `Sandbox::run_wasm` 尝试
+  `on_load` → `run`（仍是 100 万燃料 / 64 MiB / 只允许 `mynova.log`）。
+- GUI：命令面板 `插件：运行`（文件选择）、`插件：扫描`（列出插件）；
+  拖入 `.wasm` 直接运行（`WindowEvent::DroppedFile`），其它文件按普通文件打开。
+- 插件大小上限 8 MiB；没有 manifest/ABI 版本/权限声明；没有热重载。
+- 测试：`scans_wasm_files_only`、`runs_on_load_export`（wat 编译的 42 + log）、
+  `invalid_wasm_is_rejected`；新增 dev-dependency `wat`。
+- 测试总数 **289 passed**。
