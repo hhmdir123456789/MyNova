@@ -10,9 +10,12 @@ pub struct PythonEnv {
 
 fn venv_python(dir: &Path) -> Option<PathBuf> {
     let candidates = if cfg!(windows) {
-        vec![dir.join("Scripts").join("python.exe")]
+        vec![
+            dir.join("Scripts").join("python.exe"),
+            dir.join("python.exe"),
+        ]
     } else {
-        vec![dir.join("bin").join("python")]
+        vec![dir.join("bin").join("python"), dir.join("python")]
     };
     candidates.into_iter().find(|path| path.is_file())
 }

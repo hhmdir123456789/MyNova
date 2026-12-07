@@ -2065,3 +2065,9 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - `runner` 对 venv 解释器设置 `VIRTUAL_ENV`、prepend `Scripts/bin` 到 PATH、移除 `PYTHONHOME`。
 - 未做：LSP/Notebook 同样注入环境变量；`conda` 根目录 python 探测修正；
   插件/重构移出 UI 线程；LLM provider 与签名更新。
+### 3.141 环境注入扩展到 LSP/Notebook + conda 路径（2026-12-08）
+
+- `mynova-lsp` / `mynova-notebook` 在启动子进程时识别 venv 的 Scripts/bin 解释器，
+  设置 `VIRTUAL_ENV`、前置 PATH、移除 `PYTHONHOME`；`runner` 已有同样逻辑。
+- `envdetect::venv_python` 增加 `<prefix>/python.exe` / `<prefix>/python`，支持 conda 根目录。
+- 未做：作用域重构 dry-run/确认、插件/重构异步、LLM provider、签名更新。

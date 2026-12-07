@@ -28,6 +28,24 @@ pub struct CellOutput {
     pub error: Option<String>,
 }
 
+fn apply_python_env(command: &mut Command, program: &str) {
+    let path = Path::new(program);
+    let Some(parent) = path.parent() else { return };
+    if !matches!(parent.file_name().and_then(|name| name.to_str()), Some("Scripts" | "bin")) {
+        return;
+    }
+    let Some(root) = parent.parent() else { return };
+    command.env("VIRTUAL_ENV", root);
+    if let Some(existing) = std::env::var_os("PATH") {
+        let mut paths = vec![parent.to_path_buf()];
+        paths.extend(std::env::split_paths(&existing));
+        if let Ok(joined) = std::env::join_paths(paths) {
+            command.env("PATH", joined);
+        }
+    }
+    command.env_remove("PYTHONHOME");
+}
+
 pub struct Kernel {
     child: Child,
     stdin: ChildStdin,
@@ -39,7 +57,9 @@ impl Kernel {
         if !script.exists() {
             bail!("找不到内核脚本：{}", script.display());
         }
-        let mut child = Command::new(program)
+        let mut command = Command::new(program);
+        apply_python_env(&mut command, program);
+        let mut child = command
             .arg(script)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
