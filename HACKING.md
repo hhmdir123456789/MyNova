@@ -1730,3 +1730,23 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - 测试：`agent_read_file_jails_paths`（读正常文件 + 拒绝 `../`）；MCP **20 passed**，全套 **271 passed**。
 - **未做**：WASM 内部的 `mynova.read_file/stage_write` host function、燃料/内存透视面板；
   尝试过 host 侧实现，但 ABI 改造风险大，本轮回退，保持“沙箱只跑纯计算”的安全边界。
+### 3.103 Agent OS C1：MCP 并发 + Agent 看板（2026-12-07）
+
+- MCP stdio 主循环改为**每请求一个线程**，响应用 stdout mutex 串行化；长任务（task_run/sandbox_run）
+  不再阻塞其它 JSON-RPC 请求（响应按 id 关联，允许乱序）。
+- 新增工具（19 → **22**）：`agent_register` / `agent_update` / `agent_board`；
+  注册表 `.mynova/agent/agents.json`，看板聚合 agents + proposals + locks。
+- GUI：`Agent 看板`（别名 `agent board`）复用 AI 面板，显示 `● name [role] status task` 与待批准提案；
+  提案仍 Enter 批准落盘。
+- 测试：`agent_board_lists_agents_proposals_and_locks`（2 agents / 1 proposal / 1 lock）；
+  MCP **21 passed**，全套 **272 passed**；E2E 79，`agentpanel` 截图已含看板。
+- 未做：三方合并中心、左侧 Kanban 页签、跨进程 agent 心跳超时回收；看板是底部面板而非侧栏。
+### 3.104 Agent OS A0-3 收口：WASM 内存上限 + 燃料/内存指标（2026-12-07）
+
+- `SandboxState` 加 `StoreLimits`（`StoreLimitsBuilder::memory_size(64 MiB)`），
+  `store.limiter(...)` 生效；`memory.grow` 超限返回 -1 而不是无界增长。
+- `RunOutcome` 新增 `fuel_used / fuel_limit / memory_bytes`；MCP `sandbox_run` 结果一并返回。
+- 测试新增：`reports_fuel_and_memory_usage`（fuel_used>0、memory_bytes≥64KiB）、
+  `memory_growth_is_limited`（grow 4096 → -1）；wasm 9 passed，全套 **274 passed**。
+- 仍未做：WASM 内部文件 host function（读写仍走 MCP jail/staging）、独立沙箱透视面板；
+  当前指标通过 `sandbox_run` JSON 返回，GUI 的 WASM 面板只显示值/日志。

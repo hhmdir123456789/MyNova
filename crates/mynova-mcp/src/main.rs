@@ -20,20 +20,28 @@ use serde_json::{json, Value};
 
 fn main() {
     let stdin = io::stdin();
-    let mut stdout = io::stdout();
+    let stdout = std::sync::Arc::new(std::sync::Mutex::new(io::stdout()));
+    let mut handles = Vec::new();
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
-        let line = line.trim();
+        let line = line.trim().to_string();
         if line.is_empty() {
             continue;
         }
-        let Ok(request) = serde_json::from_str::<Value>(line) else {
+        let Ok(request) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
-        if let Some(response) = handle(&request) {
-            let _ = writeln!(stdout, "{response}");
-            let _ = stdout.flush();
-        }
+        let stdout = std::sync::Arc::clone(&stdout);
+        handles.push(std::thread::spawn(move || {
+            if let Some(response) = handle(&request) {
+                let mut output = stdout.lock().unwrap();
+                let _ = writeln!(output, "{response}");
+                let _ = output.flush();
+            }
+        }));
+    }
+    for handle in handles {
+        let _ = handle.join();
     }
 }
 
@@ -396,6 +404,43 @@ fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "agent_register",
+            "description": "Register/update an agent in <root>/.mynova/agent/agents.json (name, role, status). Used by the Agent board.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root": { "type": "string" },
+                    "name": { "type": "string" },
+                    "role": { "type": "string" },
+                    "status": { "type": "string" }
+                },
+                "required": ["root", "name"]
+            }
+        },
+        {
+            "name": "agent_update",
+            "description": "Update an agent's status/task (heartbeat) in the Agent board.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root": { "type": "string" },
+                    "name": { "type": "string" },
+                    "status": { "type": "string" },
+                    "task": { "type": "string" }
+                },
+                "required": ["root", "name"]
+            }
+        },
+        {
+            "name": "agent_board",
+            "description": "Return the Agent board: registered agents, pending proposals and active file locks.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "root": { "type": "string" } },
+                "required": ["root"]
+            }
+        },
+        {
             "name": "notebook_cells",
             "description": "List cells of a .py (py:percent) or .ipynb notebook.",
             "inputSchema": {
@@ -506,6 +551,9 @@ fn call_tool(params: &Value) -> Value {
         "agent_unlock_file" => agent_unlock_file(args),
         "agent_list_locks" => agent_list_locks(args),
         "agent_read_file" => agent_read_file(args),
+        "agent_register" => agent_register(args),
+        "agent_update" => agent_update(args),
+        "agent_board" => agent_board(args),
         "task_run" => {
             let command = args["command"].as_str().unwrap_or("");
             let scheme_id = args["scheme_id"].as_str().unwrap_or("");
@@ -618,6 +666,9 @@ fn sandbox_run(args: &Value) -> anyhow::Result<String> {
             "ok": true,
             "value": outcome.value,
             "logs": outcome.logs,
+            "fuel_used": outcome.fuel_used,
+            "fuel_limit": outcome.fuel_limit,
+            "memory_bytes": outcome.memory_bytes,
         }),
         Err(err) => serde_json::json!({
             "ok": false,
@@ -961,6 +1012,116 @@ fn agent_read_file(args: &Value) -> anyhow::Result<String> {
     Ok(json!({"ok": true, "path": relative, "bytes": data.len(), "content": content}).to_string())
 }
 
+fn agents_path(root: &Path) -> PathBuf {
+    root.join(".mynova").join("agent").join("agents.json")
+}
+
+fn load_agents(root: &Path) -> Vec<Value> {
+    let Ok(text) = std::fs::read_to_string(agents_path(root)) else {
+        return Vec::new();
+    };
+    serde_json::from_str::<Value>(&text)
+        .ok()
+        .and_then(|value| value["agents"].as_array().cloned())
+        .unwrap_or_default()
+}
+
+fn save_agents(root: &Path, agents: &[Value]) {
+    let dir = root.join(".mynova").join("agent");
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(text) = serde_json::to_string_pretty(&json!({"agents": agents})) {
+        let _ = std::fs::write(agents_path(root), text);
+    }
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+fn agent_register(args: &Value) -> anyhow::Result<String> {
+    let root = Path::new(args["root"].as_str().unwrap_or("."));
+    let name = args["name"].as_str().unwrap_or("").trim();
+    if name.is_empty() {
+        anyhow::bail!("name 不能为空");
+    }
+    let role = args["role"].as_str().unwrap_or("agent");
+    let status = args["status"].as_str().unwrap_or("idle");
+    let mut agents = load_agents(root);
+    agents.retain(|agent| agent["name"].as_str() != Some(name));
+    agents.push(json!({
+        "name": name,
+        "role": role,
+        "status": status,
+        "task": "",
+        "updated_at": now_secs(),
+    }));
+    save_agents(root, &agents);
+    audit_json(root, json!({"event":"agent_register","name":name,"role":role}));
+    Ok(json!({"ok": true, "name": name, "role": role, "status": status}).to_string())
+}
+
+fn agent_update(args: &Value) -> anyhow::Result<String> {
+    let root = Path::new(args["root"].as_str().unwrap_or("."));
+    let name = args["name"].as_str().unwrap_or("").trim();
+    if name.is_empty() {
+        anyhow::bail!("name 不能为空");
+    }
+    let mut agents = load_agents(root);
+    let mut found = false;
+    for agent in agents.iter_mut() {
+        if agent["name"].as_str() == Some(name) {
+            if let Some(status) = args["status"].as_str() {
+                agent["status"] = json!(status);
+            }
+            if let Some(task) = args["task"].as_str() {
+                agent["task"] = json!(task);
+            }
+            agent["updated_at"] = json!(now_secs());
+            found = true;
+        }
+    }
+    if !found {
+        agents.push(json!({
+            "name": name,
+            "role": args["role"].as_str().unwrap_or("agent"),
+            "status": args["status"].as_str().unwrap_or("idle"),
+            "task": args["task"].as_str().unwrap_or(""),
+            "updated_at": now_secs(),
+        }));
+    }
+    save_agents(root, &agents);
+    Ok(json!({"ok": true, "name": name}).to_string())
+}
+
+fn agent_board(args: &Value) -> anyhow::Result<String> {
+    let root = Path::new(args["root"].as_str().unwrap_or("."));
+    let agents = load_agents(root);
+    let mut proposals = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(proposal_dir(root)) {
+        for entry in entries.flatten() {
+            if let Ok(text) = std::fs::read_to_string(entry.path()) {
+                if let Ok(value) = serde_json::from_str::<Value>(&text) {
+                    proposals.push(json!({
+                        "id": value["id"],
+                        "path": value["path"],
+                        "bytes": value["content"].as_str().map(|c| c.len()).unwrap_or(0),
+                    }));
+                }
+            }
+        }
+    }
+    let locks: Vec<Value> = load_locks(root)
+        .into_iter()
+        .map(|(path, owner, expires_at)| {
+            json!({"path": path, "owner": owner, "expires_at": expires_at})
+        })
+        .collect();
+    Ok(json!({"ok": true, "agents": agents, "proposals": proposals, "locks": locks}).to_string())
+}
+
 fn scheme_get(root: &Path, id: &str) -> anyhow::Result<String> {
     let path = scheme_dir(root).join(format!("{id}.json"));
     let text = std::fs::read_to_string(&path)?;
@@ -1228,7 +1389,7 @@ mod tests {
         assert_eq!(response["result"]["serverInfo"]["name"], "mynova-mcp");
         let list = handle(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 19);
+        assert_eq!(tools.len(), 22);
         assert!(tools.iter().any(|tool| tool["name"] == "task_run"));
         assert!(tools.iter().any(|tool| tool["name"] == "notebook_cells"));
         assert!(tools.iter().any(|tool| tool["name"] == "notebook_gui_run_cell"));
@@ -1645,6 +1806,25 @@ mod tests {
         let value: Value = serde_json::from_str(&read).unwrap();
         assert_eq!(value["content"], "hello");
         assert!(agent_read_file(&json!({"root": root_s, "path": "../a.txt"})).is_err());
+        cleanup(&root);
+    }
+
+    #[test]
+    fn agent_board_lists_agents_proposals_and_locks() {
+        let _lock = test_lock();
+        let root = temp_root();
+        let root_s = root.to_string_lossy().to_string();
+        agent_register(&json!({"root": root_s, "name": "coder", "role": "coder"})).unwrap();
+        agent_register(&json!({"root": root_s, "name": "tester", "role": "tester"})).unwrap();
+        agent_update(&json!({"root": root_s, "name": "tester", "status": "busy", "task": "run tests"}))
+            .unwrap();
+        agent_propose_patch(&json!({"root": root_s, "path": "a.txt", "content": "x"})).unwrap();
+        agent_lock_file(&json!({"root": root_s, "path": "a.txt", "owner": "coder"})).unwrap();
+        let board = agent_board(&json!({"root": root_s})).unwrap();
+        let value: Value = serde_json::from_str(&board).unwrap();
+        assert_eq!(value["agents"].as_array().unwrap().len(), 2);
+        assert_eq!(value["proposals"].as_array().unwrap().len(), 1);
+        assert_eq!(value["locks"].as_array().unwrap().len(), 1);
         cleanup(&root);
     }
 }

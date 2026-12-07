@@ -289,6 +289,7 @@ pub struct GuiApp {
     pub problems_panel: bool,
     pub agent_panel: bool,
     pub agent_proposals: Vec<AgentProposal>,
+    pub agent_registry: Vec<(String, String, String, String)>,
     pub agent_selected: usize,
     pub lsp: LspState,
     pub debug: DebugUi,
@@ -501,6 +502,7 @@ impl GuiApp {
             problems_panel: false,
             agent_panel: false,
             agent_proposals: Vec::new(),
+            agent_registry: Vec::new(),
             agent_selected: 0,
             lsp: LspState::new(),
             debug: DebugUi::new(),
@@ -1582,6 +1584,7 @@ impl GuiApp {
             "诊断" => self.toggle_diagnostics(),
             "问题" => self.toggle_problems(),
             "AI 提案" => self.toggle_agent_panel(),
+            "Agent 看板" => self.toggle_agent_panel(),
             "调试：时间轴" => self.toggle_debug_timeline(),
             "关闭标签" => self.close_tab(),
             "方案列表" => self.toggle_schemes(),
@@ -5366,8 +5369,21 @@ impl GuiApp {
 
     fn load_agent_proposals(&mut self) {
         self.agent_proposals.clear();
-        let dir = std::env::current_dir()
-            .unwrap_or_default()
+        self.agent_registry.clear();
+        let root = std::env::current_dir().unwrap_or_default();
+        if let Ok(text) = std::fs::read_to_string(root.join(".mynova/agent/agents.json")) {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+                for agent in value["agents"].as_array().into_iter().flatten() {
+                    self.agent_registry.push((
+                        agent["name"].as_str().unwrap_or("").to_string(),
+                        agent["role"].as_str().unwrap_or("").to_string(),
+                        agent["status"].as_str().unwrap_or("").to_string(),
+                        agent["task"].as_str().unwrap_or("").to_string(),
+                    ));
+                }
+            }
+        }
+        let dir = root
             .join(".mynova")
             .join("agent")
             .join("proposals");
@@ -9289,6 +9305,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "诊断",
     "问题",
     "AI 提案",
+    "Agent 看板",
     "调试：时间轴",
     "关闭标签",
     "关于 MyNova",
@@ -9506,6 +9523,7 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("settings", "设置"),
         ("toggle right panel", "切换右侧面板"),
     ("debug timeline", "调试：时间轴"),
+    ("agent board", "Agent 看板"),
     ("agent proposals", "AI 提案"),
     ("terminal split", "终端：左右分屏"),
     ("terminal focus", "终端：切换分屏焦点"),

@@ -50,6 +50,22 @@ impl GuiApp {
                         text: "↑/↓ 选择  Enter 批准并落盘  Esc 关闭".to_string(),
                         color: self.theme.status_fg,
                     }];
+                    for (name, role, status, task) in &self.agent_registry {
+                        lines.push(PanelLine {
+                            text: format!("● {name} [{role}] {status}  {task}"),
+                            color: if status == "busy" {
+                                [220, 190, 90]
+                            } else {
+                                [120, 190, 140]
+                            },
+                        });
+                    }
+                    if !self.agent_registry.is_empty() {
+                        lines.push(PanelLine {
+                            text: "待批准提案：".to_string(),
+                            color: self.theme.status_fg,
+                        });
+                    }
                     if self.agent_proposals.is_empty() {
                         lines.push(PanelLine {
                             text: "没有待批准的 AI 提案".to_string(),
@@ -77,7 +93,10 @@ impl GuiApp {
                         });
                     }
                     return Some(PanelView {
-                        title: format!("AI 提案 ({})", self.agent_proposals.len()),
+                        title: format!(
+                            "Agent 看板 · 提案 ({})",
+                            self.agent_proposals.len()
+                        ),
                         lines,
                         bg: self.theme.gutter_bg,
                         title_fg: self.theme.status_fg,

@@ -1634,6 +1634,11 @@ $cases = @(
                 created_at = 0
             } | ConvertTo-Json
             [System.IO.File]::WriteAllText((Join-Path $dir 'e2e-proposal.json'), $proposal)
+            $agents = @{ agents = @(
+                @{ name = 'coder'; role = 'coder'; status = 'busy'; task = '写核心代码' },
+                @{ name = 'tester'; role = 'tester'; status = 'waiting'; task = '等待执行测试' }
+            ) } | ConvertTo-Json -Depth 4
+            [System.IO.File]::WriteAllText((Join-Path $root '.mynova\agent\agents.json'), $agents)
             $script:agentOut = Join-Path $root '.mynova\agent\e2e-out.txt'
             return (Join-Path $root 'tools\e2e\fixtures\debug_demo.py')
         }

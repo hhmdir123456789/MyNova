@@ -9,7 +9,24 @@ pub const LOG_NAME: &str = "log";
 pub const MAX_LOG_BYTES: usize = 4096;
 
 /// 沙箱的 Store 数据：插件通过 `mynova.log` 写进来的内容。
-#[derive(Default, Debug)]
+use wasmtime::{StoreLimits, StoreLimitsBuilder};
+
+/// 单次沙箱内存上限（64 MiB）。
+pub const MAX_MEMORY_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Debug)]
 pub struct SandboxState {
     pub logs: Vec<String>,
+    pub limits: StoreLimits,
+}
+
+impl Default for SandboxState {
+    fn default() -> Self {
+        Self {
+            logs: Vec::new(),
+            limits: StoreLimitsBuilder::new()
+                .memory_size(MAX_MEMORY_BYTES)
+                .build(),
+        }
+    }
 }

@@ -25,6 +25,9 @@ pub struct RunOutcome {
     pub value: i32,
     /// 插件通过 `mynova.log` 输出的日志（按写入顺序）。
     pub logs: Vec<String>,
+    pub fuel_used: u64,
+    pub fuel_limit: u64,
+    pub memory_bytes: usize,
 }
 
 impl fmt::Display for RunOutcome {
@@ -73,6 +76,7 @@ impl Sandbox {
         }
         let mut store = Store::new(&self.engine, SandboxState::default());
         store.set_fuel(DEFAULT_FUEL).context("设置燃料失败")?;
+        store.limiter(|state| &mut state.limits);
 
         let log = Func::wrap(
             &mut store,
@@ -137,9 +141,17 @@ impl Sandbox {
             Some(_) => bail!("返回值不是 i32"),
             None => 0,
         };
+        let remaining = store.get_fuel().unwrap_or(0);
+        let memory_bytes = instance
+            .get_memory(&mut store, "memory")
+            .map(|memory| memory.data_size(&store))
+            .unwrap_or(0);
         Ok(RunOutcome {
             value,
             logs: store.data().logs.clone(),
+            fuel_used: DEFAULT_FUEL.saturating_sub(remaining),
+            fuel_limit: DEFAULT_FUEL,
+            memory_bytes,
         })
     }
 }
@@ -250,5 +262,34 @@ mod tests {
         let outcome = sandbox().run_wat(wat, "run", &[]).unwrap();
         assert_eq!(outcome.value, 1);
         assert!(outcome.logs.is_empty());
+    }
+
+    #[test]
+    fn reports_fuel_and_memory_usage() {
+        let wat = r#"
+            (module
+              (memory (export "memory") 1)
+              (func (export "add") (param i32 i32) (result i32)
+                local.get 0
+                local.get 1
+                i32.add))
+        "#;
+        let outcome = sandbox().run_wat(wat, "add", &[40, 2]).unwrap();
+        assert!(outcome.fuel_used > 0);
+        assert_eq!(outcome.fuel_limit, DEFAULT_FUEL);
+        assert!(outcome.memory_bytes >= 65536);
+    }
+
+    #[test]
+    fn memory_growth_is_limited() {
+        let wat = r#"
+            (module
+              (memory (export "memory") 1)
+              (func (export "grow") (result i32)
+                i32.const 4096
+                memory.grow))
+        "#;
+        let outcome = sandbox().run_wat(wat, "grow", &[]).unwrap();
+        assert_eq!(outcome.value, -1);
     }
 }
