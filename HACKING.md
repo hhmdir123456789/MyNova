@@ -1722,3 +1722,11 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - 测试：`agent_locks_prevent_other_owners_and_apply`（A 锁 → B 拒绝 → apply 拒绝 → unlock → apply 成功）；
   MCP 测试 **19 passed**，全套 **270 passed**；E2E **79（默认 75 + opt-in 4）**。
 - 未做：MCP 并发路由/tokio、看板侧栏、三方合并中心；当前是 advisory 锁 + 提案审批。
+### 3.102 Agent OS A0-3：只读虚拟 FS + staging 写入（2026-12-07）
+
+- MCP 新工具 `agent_read_file`（工具数 18 → **19**）：相对路径、路径 jail、≤64 KiB、只读；
+  所有写入仍然只能走 `agent_propose_patch` → `agent_apply_patch`（审批）。
+- 因此当前“虚拟文件系统”边界是：**读走 jail；写走 staging + 人类批准**，没有给 Agent 直接写盘能力。
+- 测试：`agent_read_file_jails_paths`（读正常文件 + 拒绝 `../`）；MCP **20 passed**，全套 **271 passed**。
+- **未做**：WASM 内部的 `mynova.read_file/stage_write` host function、燃料/内存透视面板；
+  尝试过 host 侧实现，但 ABI 改造风险大，本轮回退，保持“沙箱只跑纯计算”的安全边界。

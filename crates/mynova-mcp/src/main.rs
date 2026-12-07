@@ -384,6 +384,18 @@ fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "agent_read_file",
+            "description": "Read one project file through the path jail (relative path only, no .., <=64 KiB). Read-only virtual-FS entry for agents; writes must go through agent_propose_patch.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root": { "type": "string" },
+                    "path": { "type": "string" }
+                },
+                "required": ["root", "path"]
+            }
+        },
+        {
             "name": "notebook_cells",
             "description": "List cells of a .py (py:percent) or .ipynb notebook.",
             "inputSchema": {
@@ -493,6 +505,7 @@ fn call_tool(params: &Value) -> Value {
         "agent_lock_file" => agent_lock_file(args),
         "agent_unlock_file" => agent_unlock_file(args),
         "agent_list_locks" => agent_list_locks(args),
+        "agent_read_file" => agent_read_file(args),
         "task_run" => {
             let command = args["command"].as_str().unwrap_or("");
             let scheme_id = args["scheme_id"].as_str().unwrap_or("");
@@ -935,6 +948,19 @@ fn agent_list_locks(args: &Value) -> anyhow::Result<String> {
     Ok(json!({"ok": true, "locks": items}).to_string())
 }
 
+fn agent_read_file(args: &Value) -> anyhow::Result<String> {
+    let root = Path::new(args["root"].as_str().unwrap_or("."));
+    let relative = args["path"].as_str().unwrap_or("");
+    let target = jailed_path(root, relative)?;
+    let data = std::fs::read(&target)
+        .map_err(|err| anyhow::anyhow!("读取 {relative} 失败: {err}"))?;
+    if data.len() > 64 * 1024 {
+        anyhow::bail!("文件超过 64 KiB 读取上限");
+    }
+    let content = String::from_utf8_lossy(&data).to_string();
+    Ok(json!({"ok": true, "path": relative, "bytes": data.len(), "content": content}).to_string())
+}
+
 fn scheme_get(root: &Path, id: &str) -> anyhow::Result<String> {
     let path = scheme_dir(root).join(format!("{id}.json"));
     let text = std::fs::read_to_string(&path)?;
@@ -1202,7 +1228,7 @@ mod tests {
         assert_eq!(response["result"]["serverInfo"]["name"], "mynova-mcp");
         let list = handle(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 18);
+        assert_eq!(tools.len(), 19);
         assert!(tools.iter().any(|tool| tool["name"] == "task_run"));
         assert!(tools.iter().any(|tool| tool["name"] == "notebook_cells"));
         assert!(tools.iter().any(|tool| tool["name"] == "notebook_gui_run_cell"));
@@ -1606,6 +1632,19 @@ mod tests {
             "root": root_s, "id": id, "authorized": true
         }));
         assert!(applied.is_ok());
+        cleanup(&root);
+    }
+
+    #[test]
+    fn agent_read_file_jails_paths() {
+        let _lock = test_lock();
+        let root = temp_root();
+        std::fs::write(root.join("a.txt"), "hello").unwrap();
+        let root_s = root.to_string_lossy().to_string();
+        let read = agent_read_file(&json!({"root": root_s, "path": "a.txt"})).unwrap();
+        let value: Value = serde_json::from_str(&read).unwrap();
+        assert_eq!(value["content"], "hello");
+        assert!(agent_read_file(&json!({"root": root_s, "path": "../a.txt"})).is_err());
         cleanup(&root);
     }
 }
