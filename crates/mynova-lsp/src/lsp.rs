@@ -376,6 +376,16 @@ impl LspClient {
         line: usize,
         col_chars: usize,
     ) -> Vec<CodeActionItem> {
+        self.code_actions_with_only(path, line, col_chars, &[])
+    }
+
+    pub fn code_actions_with_only(
+        &self,
+        path: &Path,
+        line: usize,
+        col_chars: usize,
+        only: &[&str],
+    ) -> Vec<CodeActionItem> {
         let character = {
             let docs = self.documents.lock().unwrap();
             let text = docs
@@ -406,7 +416,7 @@ impl LspClient {
                 "start": { "line": line, "character": character },
                 "end": { "line": line, "character": character }
             },
-            "context": { "diagnostics": diagnostics }
+            "context": { "diagnostics": diagnostics, "only": only }
         });
         let Some(response) = self.request("textDocument/codeAction", params, Duration::from_secs(4))
         else {

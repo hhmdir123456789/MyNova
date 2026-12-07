@@ -1960,3 +1960,11 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - **未完成/未验证**：自动导入仍没有独立命令（Quick Fix 可应用 LSP codeAction）；
   提取函数的 E2E 因按键注入/选区问题未落地，只做了单测；F12/命令面板未做截图。
 - E2E 总数 **82（默认 78 + opt-in 4）**。
+### 3.128 自动导入：codeAction only 过滤（2026-12-07）
+
+- `LspClient::code_actions_with_only(path,line,col,only)`：请求 context.only；
+  `code_actions` 保留原行为（空 only）。
+- GUI 命令 `自动导入`（别名 `auto import`）：以
+  `["source.organizeImports","quickfix"]` 请求动作，结果复用 Quick Fix 列表
+  （↑/↓ 选择，Enter 应用）；没有动作时状态栏提示。
+- 未新增单测/E2E；依赖真实 LSP 返回 organizeImports/auto-import codeAction。

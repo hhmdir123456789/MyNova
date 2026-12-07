@@ -1701,6 +1701,7 @@ impl GuiApp {
             "编码：GBK" => self.reload_with_encoding(mynova_core::TextEncoding::Gbk),
             "编码：UTF-16" => self.reload_with_encoding(mynova_core::TextEncoding::Utf16Le),
             "重命名符号" => self.rename_symbol_input = Some(String::new()),
+            "自动导入" => self.open_auto_import(),
             "提取函数" => self.start_extract_function(),
             "逐块对比" => self.open_hunks(),
             "重命名方案" => self.scheme_title_input = Some(String::new()),
@@ -2200,6 +2201,37 @@ impl GuiApp {
         self.refresh_quick_fix_popup();
         self.show_status(&format!(
             "快速修复：{count} 项（↑/↓ 选择，Enter 应用，Esc 关闭）"
+        ));
+        self.window.request_redraw();
+    }
+
+    fn open_auto_import(&mut self) {
+        let Some(path) = self.editor.file_path.clone() else {
+            self.show_status("先保存文件再使用自动导入");
+            return;
+        };
+        let Some(client) = self.lsp.client.clone() else {
+            self.show_status("LSP 不可用：安装 pyright 或设置 MYNOVA_LSP");
+            return;
+        };
+        let line = self.editor.cursor.line;
+        let col = self.editor.cursor.col;
+        let actions = client.code_actions_with_only(
+            &path,
+            line,
+            col,
+            &["source.organizeImports", "quickfix"],
+        );
+        let count = actions.len();
+        if count == 0 {
+            self.show_status("自动导入：当前没有可用的导入/修复动作");
+            return;
+        }
+        self.quick_fixes = Some(actions);
+        self.quick_fix_selected = 0;
+        self.refresh_quick_fix_popup();
+        self.show_status(&format!(
+            "自动导入：{count} 项（↑/↓ 选择，Enter 应用，Esc 关闭）"
         ));
         self.window.request_redraw();
     }
@@ -9743,6 +9775,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "逐块对比",
     "重命名方案",
     "提取函数",
+    "自动导入",
     "编辑方案目标",
     "编辑验收命令",
     "运行方案验收",
@@ -9929,6 +9962,7 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("format", "格式化文档"),
         ("rename symbol", "重命名符号"),
         ("extract function", "提取函数"),
+        ("auto import", "自动导入"),
         ("hunks", "逐块对比"),
         ("rename scheme", "重命名方案"),
         ("edit scheme goal", "编辑方案目标"),
@@ -9942,6 +9976,7 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
     ("agent board", "Agent 看板"),
     ("rename symbol", "重命名符号"),
     ("extract function", "提取函数"),
+    ("auto import", "自动导入"),
     ("feedback", "反馈 Bug"),
     ("check update", "检查更新"),
     ("open downloads", "打开下载页"),
