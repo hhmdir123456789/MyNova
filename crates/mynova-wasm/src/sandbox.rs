@@ -289,6 +289,9 @@ fn safe_relative(path: &str) -> bool {
     if path.trim().is_empty() {
         return false;
     }
+    if path.contains(':') {
+        return false;
+    }
     let path = Path::new(path);
     !path.is_absolute()
         && path

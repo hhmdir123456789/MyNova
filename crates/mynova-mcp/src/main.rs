@@ -743,6 +743,9 @@ fn jailed_path(root: &Path, relative: &str) -> anyhow::Result<PathBuf> {
     if relative.trim().is_empty() {
         anyhow::bail!("path 不能为空");
     }
+    if relative.contains(':') {
+        anyhow::bail!("拒绝盘符/绝对路径（{relative}）");
+    }
     let rel = Path::new(relative);
     if rel.is_absolute() {
         anyhow::bail!("拒绝绝对路径");
