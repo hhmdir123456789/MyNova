@@ -70,9 +70,11 @@ impl GuiApp {
                     use crate::agent_diff::DiffKind;
                     let mut lines: Vec<PanelLine> = vec![PanelLine {
                         text: format!(
-                            "{}  hunk {}/{}  A 接受/拒绝  Enter 应用  Esc 取消",
+                            "{}  hunk {}/{}  已接受 {}/{}  A 切换  Shift+A/R 全部  Enter 应用",
                             view.path,
                             view.selected + 1,
+                            view.diff.hunks.len(),
+                            view.diff.hunks.iter().filter(|hunk| hunk.accepted).count(),
                             view.diff.hunks.len()
                         ),
                         color: self.theme.status_fg,

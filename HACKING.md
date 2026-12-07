@@ -2161,3 +2161,20 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - E2E `agentdiff` 仍 1/1 PASS，截图 `docs/e2e/agentdiff-side.png`。
 - 测试 **318 passed**；E2E 84。
 - 说明：只合并了 diff/左右分屏相关测试到单文件；没有把所有 crate 单测塞进一个文件（那会破坏模块隔离）。
+### 3.150 Diff 应用安全：base hash / 锁 / 备份 / 审计（2026-12-08）
+
+- `open_agent_diff` 记录目标文件 `base_sha256`，`agent_diff_side` 重置；
+- `apply_agent_diff` 应用前：
+  - 校验路径 jail；
+  - 检查 `.mynova/agent/locks.json` 的活动锁；
+  - 比对当前文件 hash，变化则拒绝并提示重新打开；
+  - 写前备份到 `.mynova/diff/<秒>/<相对路径>`；
+  - 写临时文件 + rename；失败用内存原字节恢复；
+  - 成功写 `.mynova/audit.log`（`agent_diff_apply`，含 accepted/total）。
+- 标题/状态栏显示 `已接受 N/M`；新增 `Shift+A` 全接受、`Shift+R` 全拒绝，
+  `A` 仍是切换当前 hunk；Enter 应用，Esc 取消。
+- 测试：`diff_lock_owner_reads_active_lock`、`diff_backup_copies_file`；
+  E2E `agentdiff` Check 增加“备份存在 + audit 含 agent_diff_apply”断言。
+- 测试 **320 passed**；E2E 84。
+- 限制：锁是 advisory；备份没有自动清理/保留策略；stale hash 只有代码路径，
+  没有独立 E2E 篡改用例；Shift+A/R 只有实现，没有键盘 E2E。

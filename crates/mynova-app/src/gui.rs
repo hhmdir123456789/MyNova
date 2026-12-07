@@ -170,6 +170,74 @@ pub struct AgentDiffView {
     pub path: String,
     pub diff: crate::agent_diff::LineDiff,
     pub selected: usize,
+    pub base_sha256: String,
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn diff_lock_owner(root: &std::path::Path, relative: &str) -> Option<String> {
+    let text = std::fs::read_to_string(
+        root.join(".mynova").join("agent").join("locks.json"),
+    )
+    .ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    value["locks"].as_array()?.iter().find_map(|item| {
+        let path = item["path"].as_str()?;
+        let expires = item["expires_at"].as_u64().unwrap_or(0);
+        if path == relative && expires > now {
+            item["owner"].as_str().map(str::to_string)
+        } else {
+            None
+        }
+    })
+}
+
+fn backup_diff_file(root: &std::path::Path, target: &std::path::Path) -> std::io::Result<()> {
+    let relative = target.strip_prefix(root).unwrap_or(target);
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let backup = root
+        .join(".mynova")
+        .join("diff")
+        .join(secs.to_string())
+        .join(relative);
+    if let Some(parent) = backup.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::copy(target, backup)?;
+    Ok(())
+}
+
+fn audit_diff_apply(root: &std::path::Path, path: &str, accepted: usize, total: usize) {
+    let dir = root.join(".mynova");
+    let _ = std::fs::create_dir_all(&dir);
+    let line = serde_json::json!({
+        "event": "agent_diff_apply",
+        "path": path,
+        "accepted": accepted,
+        "total": total,
+        "at": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0),
+    });
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("audit.log"))
+    {
+        use std::io::Write;
+        let _ = writeln!(file, "{line}");
+    }
 }
 
 pub struct AgentProposal {
@@ -5972,7 +6040,9 @@ impl GuiApp {
         };
         let root = std::env::current_dir().unwrap_or_default();
         let target = root.join(&proposal.path);
-        let old = std::fs::read_to_string(&target).unwrap_or_default();
+        let bytes = std::fs::read(&target).unwrap_or_default();
+        let base_sha256 = sha256_hex(&bytes);
+        let old = String::from_utf8_lossy(&bytes).to_string();
         let diff = crate::agent_diff::diff(&old, &proposal.content);
         if !diff.changed() {
             self.show_status("提案与当前文件一致，没有 diff");
@@ -5983,11 +6053,13 @@ impl GuiApp {
             path: proposal.path.clone(),
             diff,
             selected: 0,
+            base_sha256,
         });
+        self.agent_diff_side = false;
         self.agent_panel = false;
         self.problems_panel = false;
         self.panel.visible = true;
-        self.show_status("Diff 审阅：↑/↓ 选块，A 接受/拒绝，Enter 应用，Esc 取消");
+        self.show_status("Diff 审阅：↑/↓ 选块，A 切换，Shift+A 全接受，Shift+R 全拒绝，Enter 应用");
         self.window.request_redraw();
     }
 
@@ -6020,8 +6092,10 @@ impl GuiApp {
             .collect();
         Some(SideDiffView {
             title: format!(
-                "Diff 左右分屏 · {} · V 切回统一 · A 接受/拒绝",
-                view.path
+                "Diff 左右分屏 · {} · 已接受 {}/{} · V 切回统一",
+                view.path,
+                view.diff.hunks.iter().filter(|hunk| hunk.accepted).count(),
+                view.diff.hunks.len()
             ),
             rows,
             scroll,
@@ -6041,12 +6115,32 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
-    fn apply_agent_diff(&mut self) {
-        let Some(view) = self.agent_diff.take() else {
+    fn set_all_hunks(&mut self, accepted: bool) {
+        let Some(view) = self.agent_diff.as_mut() else {
             return;
         };
+        for hunk in &mut view.diff.hunks {
+            hunk.accepted = accepted;
+        }
+        self.show_status(if accepted {
+            "已接受全部 hunk；Enter 应用"
+        } else {
+            "已拒绝全部 hunk；Enter 保持原文"
+        });
+        self.window.request_redraw();
+    }
+
+    fn apply_agent_diff(&mut self) {
+        let Some(view) = self.agent_diff.as_ref() else {
+            return;
+        };
+        let relative_str = view.path.clone();
+        let base_sha256 = view.base_sha256.clone();
+        let accepted = view.diff.hunks.iter().filter(|hunk| hunk.accepted).count();
+        let total = view.diff.hunks.len();
+        let content = view.diff.apply();
         let root = std::env::current_dir().unwrap_or_default();
-        let relative = std::path::Path::new(&view.path);
+        let relative = std::path::Path::new(&relative_str);
         if relative.is_absolute()
             || relative
                 .components()
@@ -6055,15 +6149,38 @@ impl GuiApp {
             self.show_status("提案路径非法，拒绝写入");
             return;
         }
+        if let Some(owner) = diff_lock_owner(&root, &relative_str) {
+            self.show_status(&format!("文件被 {owner} 锁定，拒绝写入"));
+            return;
+        }
         let target = root.join(relative);
+        let current = std::fs::read(&target).unwrap_or_default();
+        if sha256_hex(&current) != base_sha256 {
+            self.show_status("文件在 Diff 打开后已变化，请重新打开 Diff");
+            return;
+        }
+        let original = std::fs::read(&target).ok();
+        if target.exists() {
+            if let Err(err) = backup_diff_file(&root, &target) {
+                self.show_status(&format!("Diff 备份失败，拒绝写入：{err}"));
+                return;
+            }
+        }
         if let Some(parent) = target.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let content = view.diff.apply();
         let tmp = target.with_extension("mynova-diff-tmp");
         if std::fs::write(&tmp, &content).is_err() || std::fs::rename(&tmp, &target).is_err() {
             let _ = std::fs::remove_file(&tmp);
-            self.show_status("Diff 写入失败");
+            match &original {
+                Some(data) => {
+                    let _ = std::fs::write(&target, data);
+                }
+                None => {
+                    let _ = std::fs::remove_file(&target);
+                }
+            }
+            self.show_status("Diff 写入失败，已恢复原文件");
             return;
         }
         let _ = std::fs::remove_file(
@@ -6072,13 +6189,14 @@ impl GuiApp {
                 .join("proposals")
                 .join(format!("{}.json", view.proposal_id)),
         );
+        audit_diff_apply(&root, &relative_str, accepted, total);
         if self.editor.file_path.as_ref() == Some(&target) {
             self.reload_from_disk();
         }
+        self.agent_diff = None;
+        self.agent_diff_side = false;
         self.show_status(&format!(
-            "已按 hunk 应用 {}（{} 块）",
-            view.path,
-            view.diff.hunks.len()
+            "已按 hunk 应用 {relative_str}（接受 {accepted}/{total} 块，已备份）"
         ));
         self.load_agent_proposals();
         self.window.request_redraw();
@@ -6384,6 +6502,14 @@ impl GuiApp {
                         "Diff 统一视图：V 切换左右分屏"
                     });
                     self.window.request_redraw();
+                    return true;
+                }
+                Key::Character(ch) if ch == "A" && self.modifiers.shift_key() => {
+                    self.set_all_hunks(true);
+                    return true;
+                }
+                Key::Character(ch) if ch == "R" && self.modifiers.shift_key() => {
+                    self.set_all_hunks(false);
                     return true;
                 }
                 Key::Character(ch) if ch.eq_ignore_ascii_case("a") => {
@@ -10603,9 +10729,9 @@ fn sidebar_divider_hit(x: f32, sidebar_width: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        clamp_sidebar_width, column_at_x, external_change, identifier_prefix, matching_brackets,
-        parse_goto_line, scroll_for_drag, selection_text, setting_step, sidebar_divider_hit,
-        word_bounds,
+        backup_diff_file, clamp_sidebar_width, column_at_x, diff_lock_owner, external_change,
+        identifier_prefix, matching_brackets, parse_goto_line, scroll_for_drag, selection_text,
+        setting_step, sidebar_divider_hit, word_bounds,
     };
 
     #[test]
@@ -10842,6 +10968,53 @@ mod tests {
         assert_eq!(setting_step(9, true), 0);
         assert_eq!(setting_step(9, false), 1);
     }
+    #[test]
+    fn diff_lock_owner_reads_active_lock() {
+        let root = std::env::temp_dir().join(format!("mynova-lock-{}", std::process::id()));
+        std::fs::create_dir_all(root.join(".mynova").join("agent")).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let text = format!(
+            r#"{{"locks":[{{"path":"a.py","owner":"agent","expires_at":{}}}]}}"#,
+            now + 60
+        );
+        std::fs::write(root.join(".mynova").join("agent").join("locks.json"), text).unwrap();
+        assert_eq!(diff_lock_owner(&root, "a.py").as_deref(), Some("agent"));
+        assert_eq!(diff_lock_owner(&root, "b.py"), None);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn diff_backup_copies_file() {
+        let root = std::env::temp_dir().join(format!("mynova-backup-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let target = root.join("src").join("a.py");
+        std::fs::write(&target, "old\n").unwrap();
+        backup_diff_file(&root, &target).unwrap();
+        let backups: Vec<_> = walkdir(&root.join(".mynova").join("diff"));
+        assert_eq!(backups.len(), 1);
+        assert_eq!(std::fs::read_to_string(&backups[0]).unwrap(), "old\n");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn walkdir(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let mut out = Vec::new();
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return out;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                out.extend(walkdir(&path));
+            } else {
+                out.push(path);
+            }
+        }
+        out
+    }
+
 }
 // 终端面板相关方法拆到独立文件（include! 保持同一模块作用域）。
 include!("gui_terminal.rs");

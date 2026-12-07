@@ -1696,6 +1696,11 @@ $cases = @(
             $out = Join-Path (Get-Location).Path '.mynova\agent\e2e-diff.txt'
             $content = Get-Content -LiteralPath $out -Raw
             if ($content -ne "a`nb`nc`nD`n") { throw "hunk 拒绝后内容不对：$content" }
+            $root = (Get-Location).Path
+            $backup = Get-ChildItem (Join-Path $root '.mynova\diff') -Recurse -File -ErrorAction SilentlyContinue
+            if (-not $backup) { throw "Diff 应用没有生成备份" }
+            $audit = Join-Path $root '.mynova\audit.log'
+            if (-not (Test-Path $audit) -or (Get-Content -LiteralPath $audit -Raw) -notmatch 'agent_diff_apply') { throw "Diff 应用没有写 audit" }
         }
         Expect = 'AI Diff：D 打开红删绿增面板，A 拒绝 hunk 1，Enter 只应用 hunk 2'
     },
