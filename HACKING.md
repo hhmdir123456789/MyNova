@@ -1681,3 +1681,11 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   截图 `docs/e2e/terminalsplit.png`。
 - 限制：固定 50/50，不能拖动分隔线；副窗输入通过交换焦点实现；标题都显示 `[1/1]`。
 - E2E **77（默认 73 + opt-in 4）**。
+### 3.98 0.6.2 发布（2026-12-07）
+
+- 版本 0.6.2：汇总 B2/B3/B4 全部本地改动（标签溢出/面包屑/Problems/Notebook 折叠/状态栏菜单、
+  LSP Hover/Signature/QuickFix（mock 验证 apply）/多终端标签/左右分屏、
+  Tree-sitter Python+JSON+TOML+Markdown、Minimap、主题 JSON、Inlay Hints）。
+- release 构建 + Inno 安装包重新生成：`MyNova-Setup-0.6.2.exe` 9.6 MB、便携 zip 12.1 MB；
+  静默安装通过（首次 exit 2 为瞬时占用，重跑 exit 0）；卸载在非提权 shell 下等待 UAC，未完成自动化复测。
+- 全量 E2E **73/73**（默认用例；opt-in 4 条另计），单测 **266 passed**。
