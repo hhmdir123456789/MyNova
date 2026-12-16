@@ -2175,6 +2175,36 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   `A` 仍是切换当前 hunk；Enter 应用，Esc 取消。
 - 测试：`diff_lock_owner_reads_active_lock`、`diff_backup_copies_file`；
   E2E `agentdiff` Check 增加“备份存在 + audit 含 agent_diff_apply”断言。
-- 测试 **320 passed**；E2E 84。
+- 测试 **324 passed**；E2E 84。
 - 限制：锁是 advisory；备份没有自动清理/保留策略；stale hash 只有代码路径，
   没有独立 E2E 篡改用例；Shift+A/R 只有实现，没有键盘 E2E。
+### 3.151 设置页侧栏左右位置（2026-12-16）
+
+- 会话字段：`settings::Session.sidebar_right`（默认 `false` = 左侧）；`load_from`
+  对旧版 settings.json（没有该字段）回退左侧；`save_to` 写入 `sidebar_right`。
+  `session_roundtrip` 往返 + `sidebar_right_defaults_to_left_and_reads_old_settings` 旧文件兼容各一条测试。
+- GUI：`GuiApp.sidebar_right`；`apply_session` 读取、`session_snapshot` 写回；
+  设置模态第 3 个按钮「侧栏位置」（`SETTINGS_BUTTONS` 3 → 4，`activate_setting(2)` 切换 +
+  `save_session()` 立即保存），`setting_step` 测试改为 4 按钮循环。
+- 几何统一在 `mynova_gpu::layout_columns(width, sidebar_w, has_sidebar, sidebar_right, right_total)`
+  → `(sidebar_x, editor_left, editor_right)`：
+  - 左：`sidebar_x = ACTIVITY_W`，`editor_left = ACTIVITY_W + sidebar_w`；
+  - 右：`sidebar_x = width - right_total - sidebar_w`，`editor_left = ACTIVITY_W`；
+  - 右侧工具窗 `right_total` = Content 面板（显示时 `RIGHT_PANEL_WIDTH`）+ 图标栏 `RIGHT_RAIL_WIDTH`。
+- `Frame` 新增 `sidebar_right: bool`。renderer 的 gutter / text_x / 折叠标记 / 侧栏绘制全部按
+  `editor_left` / `sidebar_x` 算；`clip_right`（gui 计算）在右侧有侧栏时也扣掉侧栏宽度，
+  body scissor 裁掉编辑区右边（否则正文/选区会压到右侧侧栏上）。
+- 顺手修正：侧栏的标题/行/选中条以前按 `0` 起点绘制（背景在 `ACTIVITY_W` 起、命中区也在
+  `ACTIVITY_W` 起），在活动栏 + 侧栏并存时会错位；现在统一 `sidebar_x` 起点。
+- GUI 命中：`sidebar_x()` / `editor_right_x()` / `right_dock_width()` / `editor_sidebar_width()`；
+  鼠标按下（行点击、右键菜单）与拖宽分隔线都改用右侧几何；右侧时拖宽
+  `clamp_sidebar_width(width - right_dock_width() - x)`。
+- 证据：`mynova-gpu` 单测 `layout_columns_places_sidebar_left_or_right`、
+  `headless_sidebar_right_draws_sidebar_on_right_with_title_inside`（离屏像素断言）；
+  手动 E2E（tools\e2e\target\debug\e2e.exe 发键 + 截图）：
+  `docs/editor-sidebar-left.png`、`docs/e2e/sidebar-settings-modal.png`、
+  `docs/e2e/sidebar-settings-right.png`、`docs/e2e/sidebar-right.png`、
+  `docs/e2e/sidebar-right-persisted.png`；`MYNOVA_DEBUG_STATE` 的 `sidebar.right/x`
+  与 `settings.json` 的 `sidebar_right` 都断言过（重启后仍为右侧）。
+- 限制：没有新增 E2E 用例到 `tools/e2e/cases.ps1`（本次是手动 e2e.exe 流程）；
+  窄窗口下编辑器会先被压到最小宽度，侧栏不参与自适应折叠。

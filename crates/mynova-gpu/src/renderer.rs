@@ -71,6 +71,30 @@ pub const STATUS_BAR_HEIGHT: f32 = STATUS_H;
 /// 底部输出面板高度。
 pub const PANEL_HEIGHT: f32 = PANEL_H;
 
+/// 侧栏/编辑区横向布局：返回 `(sidebar_x, editor_left, editor_right)`。
+///
+/// - `sidebar_right == false`：侧栏在活动栏右侧（默认布局），编辑区从侧栏右侧开始；
+/// - `sidebar_right == true`：侧栏贴在编辑区右侧、右侧工具窗（`right_total`）左侧，编辑区从活动栏右侧开始。
+/// - 没有侧栏（`has_sidebar == false`）时按「没有侧栏」处理，忽略 `sidebar_right`。
+pub fn layout_columns(
+    width: f32,
+    sidebar_w: f32,
+    has_sidebar: bool,
+    sidebar_right: bool,
+    right_total: f32,
+) -> (f32, f32, f32) {
+    let right_total = right_total.max(0.0);
+    if has_sidebar && sidebar_right {
+        let editor_right = (width - right_total - sidebar_w).max(ACTIVITY_W);
+        (editor_right, ACTIVITY_W, editor_right)
+    } else if has_sidebar {
+        let editor_left = ACTIVITY_W + sidebar_w;
+        (ACTIVITY_W, editor_left, (width - right_total).max(editor_left))
+    } else {
+        (ACTIVITY_W, ACTIVITY_W, (width - right_total).max(ACTIVITY_W))
+    }
+}
+
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 struct Vertex {
@@ -357,6 +381,8 @@ pub struct Frame {
     pub sidebar: Option<SidebarView>,
     /// 侧栏宽度（像素）；`sidebar` 为 None 时忽略。
     pub sidebar_width: f32,
+    /// 文件树侧栏是否显示在右侧（false = 默认左侧）。
+    pub sidebar_right: bool,
     pub panel: Option<PanelView>,
     pub side_diff: Option<SideDiffView>,
     /// 面板内嵌图片（优先于文本行显示）。
@@ -1554,9 +1580,18 @@ impl Renderer {
         } else {
             0.0
         };
-        let gutter_x = ACTIVITY_W + sidebar_w;
-        let text_left = ACTIVITY_W + sidebar_w + gutter_w + 1.0;
-        let text_x = ACTIVITY_W + sidebar_w + gutter_w + PAD_X - frame.scroll_x.max(0.0);
+        let right_total = (if frame.right_panel.is_some() { RIGHT_W } else { 0.0 })
+            + (if frame.right_rail.is_some() { RAIL_W } else { 0.0 });
+        let (sidebar_x, editor_left, _editor_right) = layout_columns(
+            width,
+            sidebar_w,
+            frame.sidebar.is_some(),
+            frame.sidebar_right,
+            right_total,
+        );
+        let gutter_x = editor_left;
+        let text_left = editor_left + gutter_w + 1.0;
+        let text_x = editor_left + gutter_w + PAD_X - frame.scroll_x.max(0.0);
 
         let mut vertices = Vec::new();
 
@@ -1658,7 +1693,7 @@ impl Renderer {
                 &mut vertices,
             );
             let baseline = TOP_H + BREADCRUMB_H / 2.0 + self.ascent(SMALL_PX) / 2.0;
-            let mut x = ACTIVITY_W + sidebar_w + 10.0;
+            let mut x = editor_left + 10.0;
             for (index, segment) in frame.breadcrumbs.iter().enumerate() {
                 if index > 0 {
                     let sep = "  >  ";
@@ -1720,7 +1755,7 @@ impl Renderer {
         // 侧栏（文件树/搜索结果）
         if let Some(sidebar) = &frame.sidebar {
             self.push_rect(
-                ACTIVITY_W,
+                sidebar_x,
                 TOP_H,
                 sidebar_w,
                 content_bottom - TOP_H,
@@ -1731,7 +1766,7 @@ impl Renderer {
             let title_baseline = TOP_H + SIDEBAR_TITLE_H / 2.0 + self.ascent(SMALL_PX) / 2.0;
             self.push_text(
                 &title,
-                10.0,
+                sidebar_x + 10.0,
                 title_baseline,
                 SMALL_PX,
                 self.color(sidebar.fg, 1.0),
@@ -1745,7 +1780,7 @@ impl Renderer {
                 let y = SIDEBAR_ROWS_TOP + index as f32 * TREE_ROW_H;
                 if sidebar.selected == Some(index) {
                     self.push_rect(
-                        0.0,
+                        sidebar_x,
                         y,
                         sidebar_w - 1.0,
                         TREE_ROW_H,
@@ -1758,7 +1793,7 @@ impl Renderer {
                 let baseline = y + TREE_ROW_H / 2.0 + self.ascent(SMALL_PX) / 2.0;
                 self.push_text(
                     &label,
-                    indent,
+                    sidebar_x + indent,
                     baseline,
                     SMALL_PX,
                     self.color(sidebar.fg, 1.0),
@@ -1767,8 +1802,13 @@ impl Renderer {
             }
 
             // 与编辑区之间的分隔线
+            let divider_x = if frame.sidebar_right {
+                sidebar_x
+            } else {
+                sidebar_x + sidebar_w - 1.0
+            };
             self.push_rect(
-                sidebar_w - 1.0,
+                divider_x,
                 TOP_H,
                 1.0,
                 content_bottom - TOP_H,
@@ -3324,7 +3364,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{caret_col, fold_marker_bounds_at, modal_geometry, scissor_rect, save_png, Frame, PanelImage, PanelView, Renderer};
+    use super::{caret_col, fold_marker_bounds_at, layout_columns, modal_geometry, scissor_rect, save_png, Frame, PanelImage, PanelView, Renderer, RightRailView, SidebarRow, SidebarView};
 
     #[test]
     fn modal_geometry_centers_and_buttons_stay_inside() {
@@ -3428,5 +3468,72 @@ mod tests {
         assert!(pixels
             .chunks_exact(4)
             .any(|px| px[0] > 180 && px[1] < 60 && px[2] < 60));
+    }
+
+    #[test]
+    fn layout_columns_places_sidebar_left_or_right() {
+        // 默认：侧栏在活动栏右侧，编辑区从侧栏右边开始。
+        assert_eq!(layout_columns(1000.0, 230.0, true, false, 294.0), (44.0, 274.0, 706.0));
+        // 右侧：侧栏在编辑区右边、右侧工具窗左边；编辑区从活动栏右侧开始。
+        assert_eq!(layout_columns(1000.0, 230.0, true, true, 294.0), (476.0, 44.0, 476.0));
+        // 没有侧栏：忽略方向。
+        assert_eq!(layout_columns(1000.0, 230.0, false, true, 294.0), (44.0, 44.0, 706.0));
+        // 窄窗口：编辑区右边界不越过活动栏。
+        assert_eq!(layout_columns(300.0, 230.0, true, true, 294.0), (44.0, 44.0, 44.0));
+    }
+
+    #[test]
+    fn headless_sidebar_right_draws_sidebar_on_right_with_title_inside() {
+        let run = pollster::block_on(async {
+            let mut renderer = Renderer::new_headless(800, 240).await?;
+            let mut frame = Frame {
+                bg: [8, 8, 8],
+                fg: [220, 220, 220],
+                ..Default::default()
+            };
+            frame.right_rail = Some(RightRailView {
+                items: Vec::new(),
+                active: None,
+            });
+            frame.sidebar = Some(SidebarView {
+                title: "项目".to_string(),
+                rows: vec![SidebarRow {
+                    label: "a.py".to_string(),
+                    depth: 0,
+                    color: [230, 230, 230],
+                }],
+                selected: None,
+                bg: [10, 80, 150],
+                fg: [255, 255, 255],
+                selected_bg: [200, 200, 200],
+            });
+            frame.sidebar_width = 180.0;
+            frame.sidebar_right = true;
+            renderer.render_offscreen(&frame, 800, 240)
+        });
+        let Ok(pixels) = run else {
+            // CI 无 GPU 时跳过（与其它离屏用例一致）。
+            return;
+        };
+        let px = |x: usize, y: usize| -> [u8; 3] {
+            let i = (y * 800 + x) * 4;
+            [pixels[i], pixels[i + 1], pixels[i + 2]]
+        };
+        let is_sidebar_bg = |c: [u8; 3]| c[2] > c[0] + 30 && c[2] > 70;
+        // 800 - 34(rail) - 180(sidebar) = 586 → 侧栏背景在窗口右侧。
+        assert!(is_sidebar_bg(px(750, 100)));
+        // 左侧不再有侧栏背景（第 100 像素在活动栏/编辑器区）。
+        assert!(!is_sidebar_bg(px(100, 100)));
+        // 标题/行文字必须画在侧栏区域内（而不是画到窗口最左侧 0..180）。
+        let mut bright = 0;
+        for y in 36..86 {
+            for x in 586..766 {
+                let c = px(x, y);
+                if c[0] as u32 + c[1] as u32 + c[2] as u32 > 420 {
+                    bright += 1;
+                }
+            }
+        }
+        assert!(bright > 10, "sidebar title/rows should be drawn inside the right sidebar region");
     }
 }

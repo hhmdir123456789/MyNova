@@ -16,16 +16,18 @@ impl GuiApp {
                 Some(ModalView {
                     title: "设置".to_string(),
                     message: format!(
-                        "主题：{}     保存时格式化：{}     ↑/↓ 选择   Enter 切换   Esc 关闭",
+                        "主题：{} 格式化保存：{} 侧栏：{}  ↑↓选择 Enter切换 Esc关闭",
                         if self.is_dark() { "深色" } else { "浅色" },
-                        if self.format_on_save { "开" } else { "关" }
+                        if self.format_on_save { "开" } else { "关" },
+                        if self.sidebar_right { "右" } else { "左" }
                     ),
                     buttons: vec![
                         "切换主题".to_string(),
                         "格式化保存".to_string(),
+                        "侧栏位置".to_string(),
                         "关闭".to_string(),
                     ],
-                    selected: self.settings_selected.min(2),
+                    selected: self.settings_selected.min(3),
                     bg: self.theme.gutter_bg,
                     fg: self.theme.fg,
                     selected_bg: self.theme.selection,

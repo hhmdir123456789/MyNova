@@ -32,7 +32,7 @@
 | **撤销 diff**（区间 `Edit` 栈：`apply`/`revert`，不再整篇快照） | ✅ | 6 个撤销 diff 单测；criterion 对比见下 |
 | **替换 UI**（Ctrl+H，Tab 切换字段，Enter 单次，Shift+Enter 上一个，Ctrl+Enter 模态确认） | ✅ | `docs/editor-replace.png`、`docs/editor-replace-modal.png` || **top 实测**（WSL Alpine，`wsl -d Alpine -- top`） | ✅ | `docs/editor-top.png` |
 | 多标签页（点击/Ctrl+Tab 切换、Ctrl+W 关闭、独立撤销历史；**右键菜单：关闭其他/关闭右侧/固定标签**） | ✅ | `docs/editor-tabs.png`、`docs/editor-tabs-modified.png` |
-| 文件树侧栏（展开/折叠、点击打开；**按扩展名显示 Py/{} /M 等图标**；右键菜单/新建/重命名/删除/刷新） | ✅ | `docs/e2e/treeops.png` |
+| 文件树侧栏（展开/折叠、点击打开；**按扩展名显示 Py/{} /M 等图标**；右键菜单/新建/重命名/删除/刷新；**设置页可切换左/右位置并持久化**） | ✅ | `docs/e2e/treeops.png`、`docs/e2e/sidebar-settings-right.png`、`docs/e2e/sidebar-right.png`、`docs/e2e/sidebar-right-persisted.png` |
 | 项目搜索（跨文件 grep、结果显示在侧栏、Enter 跳转；文件内容按 mtime 缓存） | ✅ | `docs/editor-search.png` |
 | 运行当前文件（F5 → 底部输出面板，stdout/stderr/退出码） | ✅ | `docs/editor-run.png` |
 | LSP 诊断（F8 面板，错误/警告分级） | ✅ | `docs/editor-lsp.png` |
@@ -54,7 +54,7 @@
 | 跨回看选中（绝对行坐标） | ✅ | `absolute_text` 单测 |
 | 鼠标上报（1000/1002/1003/1006） | ✅ 基本 | 编码/解析单测；未与真实 TUI 联调 |
 | 水平滚动条（可拖动） | ✅ | `docs/editor-hscrollbar.png` |
-| 侧栏拖宽（分隔线拖动） | ✅ | 代码 + `clamp_sidebar_width` 单测 |
+| 侧栏拖宽（分隔线拖动；左/右两侧都可拖） | ✅ | 代码 + `clamp_sidebar_width` / `sidebar_divider_hit` 单测 |
 | **真实 pyright 联调**（诊断/定义/补全） | ✅ | `docs/editor-pyright.png`、`docs/editor-pyright-def.png` |
 | 光标移动 / Shift 选择 | ✅ | 方向键、Home/End、PageUp/PageDown |
 | 撤销 / 重做 | ✅ | 区间 diff：键入 → Ctrl+Z → 保存后文件还原；单测覆盖插入/删除/选区/整行/全文替换 |
@@ -65,7 +65,7 @@
 | 中文 IME 上屏 + **内联预编辑** | ✅ | 接 `Ime::Commit`/`Ime::Preedit`；预编辑画在光标处（半透明底 + 下划线），`docs/e2e/ime.png` |
 | **代码折叠**（行号槽 `-`/`+` 标记、点击折叠，Python 缩进块；菜单/命令同款） | ✅ | `docs/e2e/folding.png`（行号 1→5）、`docs/e2e/foldclick.png` |
 | **正文 GPU scissor**（正文/覆盖层拆 3 次 draw call，只裁正文右边界） | ✅ | `docs/e2e/scissor.png`；`SCISSOR body=… clip=…` + 区域 ink 断言 |
-| **设置模态键盘**（↑↓/Tab 选择、Enter/Space 执行、Esc 关闭，模态期间按键不进正文） | ✅ | `docs/e2e/settingskeys-*.png` |
+| **设置模态键盘**（↑↓/Tab 选择、Enter/Space 执行、Esc 关闭，模态期间按键不进正文；4 个按钮：切换主题 / 格式化保存 / 侧栏位置 / 关闭） | ✅ | `docs/e2e/settingskeys-*.png`、`docs/e2e/sidebar-settings-right.png` |
 | **Git 提交**（命令面板「Git 提交」→ 模态输入信息 → 状态栏 `⎇ 分支 ±N` 刷新） | ✅ | `docs/e2e/git.png`；E2E 在 `%TEMP%` 临时仓库里提交并断言 `git log` |
 | **多光标输入 / 一步撤销**（「添加光标向下」、**Alt+点击** 或 **Alt+拖拽列选**；所有光标同时插入，Ctrl+Z 一次还原；**Ctrl+Shift+L 选中全部同名标识符**） | ✅ | `docs/e2e/multicursor-typed.png`、`docs/e2e/altclick-typed.png`、`docs/e2e/altdrag-typed.png` |
 | 全部 crate 都有实现（LSP / 终端 / DAP / Notebook / WASM / SSH） | ✅ | 各 crate 单测 + `docs/e2e/` 截图；见 HACKING 3.27–3.33 |
@@ -88,7 +88,7 @@
 cargo build --release --bin mynova-app
 cargo run --release --bin mynova-app -- README.md
 cargo run --release --bin mynova-app -- path/to/project   # 打开文件夹
-cargo test --workspace        # 320 passed（2026-12-08）
+cargo test --workspace        # 324 passed（2026-12-16）
 pwsh -File tools\docs_check.ps1 -Write   # 同步 README/STATE 的测试数与 E2E 用例数
 ```
 
@@ -146,7 +146,7 @@ powershell -ExecutionPolicy Bypass -File scripts\import-wsl-alpine.ps1
 
 ## 端到端验证记录（2026-12-04）
 
-- `cargo test --workspace` → **320 passed, 0 failed**（2026-12-08），0 warning
+- `cargo test --workspace` → **324 passed, 0 failed**（2026-12-16），0 warning
 - 启动窗口后键入 `abc`，Ctrl+S → 磁盘文件出现 `abc`
 - 键入 `abc`，Ctrl+Z，Ctrl+S → 磁盘文件回到原文，没有 `abc`
 - 打开 120 行文件，连按 3 次 PageDown → 窗口显示 `LINE 051`–`LINE 076`
@@ -322,7 +322,7 @@ crates/
 - 10 字体回退：seguisym/seguiemj fallback 生效，符号不再方框；atlas 满时全清重建，未压测。
 - 19 搜索：大小写/全词/正则（Alt+C/Alt+W/Alt+R）；>2000 字符防抖 120ms；同 query+长度复用结果；结果封顶 10000 并提示。
 - 21 文件：F2 重命名、Delete 删除确认、Ctrl+Shift+N 新建；2 秒轮询外部修改，状态栏提示；保存冲突弹"覆盖/重载/取消"。
-- 23 会话：settings.json 保存主题、标签、最近文件、窗口尺寸；不恢复窗口位置。
+- 23 会话：settings.json 保存主题、标签、最近文件、窗口尺寸、保存时格式化、侧栏位置（`sidebar_right`，默认左）；不恢复窗口位置。
 - 24 命令面板：Ctrl+Shift+P 过滤/↑↓/Enter；"关于 MyNova"弹模态框；顶部菜单未做。E2E 截图 `docs/editor-palette.png`。
 ## 验证状态（P1）
 
@@ -388,7 +388,7 @@ target\debug\mynova-mcp.exe
 - 多光标：状态栏显示 N 光标；Esc 清除额外光标；Tab/Shift+Tab、Enter、粘贴均支持全部光标（一步撤销）。
 - 新增 重新加载文件（别名 
 eload file）：按磁盘重读，保留编码/换行，可撤销。
-- 测试基线：320 passed，0 warnings（2026-12-05）。
+- 测试基线：324 passed，0 warnings（2026-12-16）。
 
 ## 许可证
 

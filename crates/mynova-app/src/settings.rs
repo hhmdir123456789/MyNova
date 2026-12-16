@@ -14,6 +14,8 @@ pub struct Session {
     pub width: f32,
     pub height: f32,
     pub format_on_save: bool,
+    /// 文件树侧栏位置：false = 左侧（默认），true = 右侧。
+    pub sidebar_right: bool,
 }
 
 impl Default for Session {
@@ -27,6 +29,7 @@ impl Default for Session {
             width: 0.0,
             height: 0.0,
             format_on_save: false,
+            sidebar_right: false,
         }
     }
 }
@@ -96,6 +99,7 @@ pub fn load_from(path: &Path) -> Session {
         width: value["width"].as_f64().unwrap_or(0.0) as f32,
         height: value["height"].as_f64().unwrap_or(0.0) as f32,
         format_on_save: value["format_on_save"].as_bool().unwrap_or(false),
+        sidebar_right: value["sidebar_right"].as_bool().unwrap_or(false),
     }
 }
 
@@ -122,6 +126,7 @@ pub fn save_to(path: &Path, session: &Session) -> std::io::Result<()> {
         "width": session.width,
         "height": session.height,
         "format_on_save": session.format_on_save,
+        "sidebar_right": session.sidebar_right,
     });
     std::fs::write(path, serde_json::to_string_pretty(&value).unwrap_or_default())
 }
@@ -144,9 +149,24 @@ mod tests {
             width: 1200.0,
             height: 800.0,
             format_on_save: true,
+            sidebar_right: true,
         };
         save_to(&path, &session).unwrap();
         assert_eq!(load_from(&path), session);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sidebar_right_defaults_to_left_and_reads_old_settings() {
+        // 旧版 settings.json 没有 sidebar_right 字段：默认左侧。
+        assert!(!Session::default().sidebar_right);
+        let dir = std::env::temp_dir().join(format!("mynova-session-old-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(&path, r#"{"dark":false,"tabs":[],"recent":[],"x":1,"y":2,"width":800,"height":600,"format_on_save":false}"#).unwrap();
+        let session = load_from(&path);
+        assert!(!session.sidebar_right);
+        assert!(!session.dark);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

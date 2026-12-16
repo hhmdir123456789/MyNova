@@ -460,6 +460,8 @@ pub struct GuiApp {
     pub last_click: Option<(std::time::Instant, f32, f32)>,
     pub click_count: u8,
     pub sidebar_width: f32,
+    /// 文件树侧栏是否放在右侧（false = 默认左侧）；在设置页切换并写入 settings.json。
+    pub sidebar_right: bool,
     pub search_case_sensitive: bool,
     pub search_whole_word: bool,
     pub search_regex: bool,
@@ -672,6 +674,7 @@ impl GuiApp {
             last_click: None,
             click_count: 0,
             sidebar_width: 230.0,
+            sidebar_right: false,
             search_case_sensitive: false,
             search_whole_word: false,
             search_regex: false,
@@ -1757,6 +1760,7 @@ impl GuiApp {
             self.toggle_theme();
         }
         self.recent = session.recent.clone();
+        self.sidebar_right = session.sidebar_right;
         self.window.request_redraw();
     }
 
@@ -2216,6 +2220,7 @@ impl GuiApp {
             tabs,
             recent: self.recent.clone(),
             format_on_save: self.format_on_save,
+            sidebar_right: self.sidebar_right,
             width: size.width as f32 / scale,
             height: size.height as f32 / scale,
         }
@@ -2493,11 +2498,12 @@ impl GuiApp {
 
     fn minimap_rect(&self) -> (f32, f32, f32, f32) {
         let width = self.renderer.size().width as f32;
-        let right = if self.right_panel_visible {
-            mynova_gpu::RIGHT_PANEL_WIDTH + mynova_gpu::RIGHT_RAIL_WIDTH
-        } else {
-            mynova_gpu::RIGHT_RAIL_WIDTH
-        };
+        let right = self.right_dock_width()
+            + if self.sidebar_right {
+                self.visible_sidebar_width()
+            } else {
+                0.0
+            };
         let x = (width - right - 64.0 - 60.0).max(0.0);
         (x, EDITOR_TOP, 60.0, (self.content_bottom() - EDITOR_TOP).max(1.0))
     }
@@ -2641,7 +2647,7 @@ impl GuiApp {
             return None;
         }
         let chain = self.breadcrumb_chain();
-        let mut cursor_x = ACTIVITY_BAR_WIDTH + self.visible_sidebar_width() + 10.0;
+        let mut cursor_x = ACTIVITY_BAR_WIDTH + self.editor_sidebar_width() + 10.0;
         for (index, label) in labels.iter().enumerate() {
             if index > 0 {
                 let sep = "  >  ";
@@ -3008,17 +3014,22 @@ impl GuiApp {
             return true;
         }
 
-        // 侧栏分隔线拖宽
-        if self.sidebar.visible
-            && y > TOP_BAR_HEIGHT
-            && sidebar_divider_hit(x - ACTIVITY_BAR_WIDTH, self.sidebar_width)
-        {
-            self.sidebar_drag = true;
-            return true;
+        // 侧栏分隔线拖宽：左侧贴着活动栏右边，右侧贴着编辑区右边。
+        if self.sidebar.visible && y > TOP_BAR_HEIGHT {
+            let edge = if self.sidebar_right {
+                self.sidebar_x()
+            } else {
+                ACTIVITY_BAR_WIDTH + self.sidebar_width
+            };
+            if sidebar_divider_hit(edge, x) {
+                self.sidebar_drag = true;
+                return true;
+            }
         }
 
         // 侧栏优先：文件树/搜索结果行
-        if self.sidebar.visible && x >= ACTIVITY_BAR_WIDTH && x < ACTIVITY_BAR_WIDTH + self.sidebar_width {
+        let sidebar_x = self.sidebar_x();
+        if self.sidebar.visible && x >= sidebar_x && x < sidebar_x + self.sidebar_width {
             if y >= SIDEBAR_ROWS_TOP {
                 let row = ((y - SIDEBAR_ROWS_TOP) / TREE_ROW_HEIGHT).floor();
                 let max_rows = ((self.renderer.size().height as f32
@@ -3172,9 +3183,10 @@ impl GuiApp {
             }
         }
         // 侧栏文件树右键：新建/重命名/删除/刷新
+        let sidebar_x = self.sidebar_x();
         if self.sidebar.visible
-            && x >= ACTIVITY_BAR_WIDTH
-            && x < ACTIVITY_BAR_WIDTH + self.sidebar_width
+            && x >= sidebar_x
+            && x < sidebar_x + self.sidebar_width
             && y >= SIDEBAR_ROWS_TOP
         {
             let row = ((y - SIDEBAR_ROWS_TOP) / TREE_ROW_HEIGHT).floor();
@@ -3479,7 +3491,9 @@ impl GuiApp {
             return;
         }
         if self.sidebar_drag {
-            self.sidebar_width = clamp_sidebar_width(x - ACTIVITY_BAR_WIDTH);
+            let width = self.renderer.size().width as f32;
+            self.sidebar_width =
+                sidebar_width_after_drag(self.sidebar_right, x, width, self.right_dock_width());
             self.window.request_redraw();
             return;
         }
@@ -3587,9 +3601,7 @@ impl GuiApp {
         if y < EDITOR_TOP || y >= content_bottom {
             return None;
         }
-        if self.right_panel_visible
-            && x >= self.renderer.size().width as f32 - RIGHT_PANEL_WIDTH
-        {
+        if x < ACTIVITY_BAR_WIDTH || x >= self.editor_right_x() {
             return None;
         }
         let total = self.editor.rope.line_count();
@@ -3604,7 +3616,7 @@ impl GuiApp {
         let text = self.editor.rope.slice(start, end);
         let origin = self
             .renderer
-            .text_origin_x(self.visible_sidebar_width(), total);
+            .text_origin_x(self.editor_sidebar_width(), total);
         let advances: Vec<f32> = text
             .chars()
             .map(|ch| self.renderer.char_advance(ch))
@@ -3621,6 +3633,47 @@ impl GuiApp {
         }
     }
 
+    /// 右侧工具窗总宽（Content 面板 + 图标栏）；菜单打开时 Content 面板不画，与 build_frame 一致。
+    fn right_dock_width(&self) -> f32 {
+        let panel = if self.right_panel_visible && self.menu_open.is_none() {
+            RIGHT_PANEL_WIDTH
+        } else {
+            0.0
+        };
+        panel + RIGHT_RAIL_WIDTH
+    }
+
+    /// 编辑区左侧实际让出的宽度：侧栏在右侧时不再挤占编辑区左侧。
+    fn editor_sidebar_width(&self) -> f32 {
+        if self.sidebar_right {
+            0.0
+        } else {
+            self.visible_sidebar_width()
+        }
+    }
+
+    /// 侧栏左边界 x（侧栏在右时贴着右侧工具窗的左边；与 renderer 的 layout_columns 一致）。
+    fn sidebar_x(&self) -> f32 {
+        let width = self.renderer.size().width as f32;
+        if self.sidebar_right {
+            (width - self.right_dock_width() - self.visible_sidebar_width())
+                .max(ACTIVITY_BAR_WIDTH)
+        } else {
+            ACTIVITY_BAR_WIDTH
+        }
+    }
+
+    /// 编辑区右边界 x。
+    fn editor_right_x(&self) -> f32 {
+        let width = self.renderer.size().width as f32;
+        let sidebar_right_w = if self.sidebar_right {
+            self.visible_sidebar_width()
+        } else {
+            0.0
+        };
+        (width - self.right_dock_width() - sidebar_right_w).max(ACTIVITY_BAR_WIDTH)
+    }
+
     /// 点击是否落在行号槽的折叠标记区；命中返回 0-based 行号。
     fn fold_gutter_hit(&self, x: f32, y: f32) -> Option<usize> {
         if y < EDITOR_TOP || y >= self.content_bottom() {
@@ -3628,7 +3681,7 @@ impl GuiApp {
         }
         let (left, right) = self
             .renderer
-            .fold_marker_bounds(self.visible_sidebar_width());
+            .fold_marker_bounds(self.editor_sidebar_width());
         if x < left - 2.0 || x > right + 2.0 {
             return None;
         }
@@ -3683,8 +3736,13 @@ impl GuiApp {
         let total = self.editor.rope.line_count();
         let origin = self
             .renderer
-            .text_origin_x(self.visible_sidebar_width(), total);
-        let panel_w = if self.right_panel_visible { RIGHT_PANEL_WIDTH + RIGHT_RAIL_WIDTH } else { RIGHT_RAIL_WIDTH };
+            .text_origin_x(self.editor_sidebar_width(), total);
+        let sidebar_right_w = if self.sidebar_right {
+            self.visible_sidebar_width()
+        } else {
+            0.0
+        };
+        let panel_w = self.right_dock_width() + sidebar_right_w;
         let view_w = (self.renderer.size().width as f32 - origin - panel_w - 12.0).max(40.0);
         let content_w = self.max_line_width(total);
         if content_w <= view_w + 1.0 {
@@ -3704,8 +3762,13 @@ impl GuiApp {
         let total = self.editor.rope.line_count();
         let origin = self
             .renderer
-            .text_origin_x(self.visible_sidebar_width(), total);
-        let panel_w = if self.right_panel_visible { RIGHT_PANEL_WIDTH + RIGHT_RAIL_WIDTH } else { RIGHT_RAIL_WIDTH };
+            .text_origin_x(self.editor_sidebar_width(), total);
+        let sidebar_right_w = if self.sidebar_right {
+            self.visible_sidebar_width()
+        } else {
+            0.0
+        };
+        let panel_w = self.right_dock_width() + sidebar_right_w;
         let view_w = (self.renderer.size().width as f32 - origin - panel_w - 12.0).max(40.0);
         let max_scroll = (self.max_line_width(total) - view_w).max(1.0);
         self.scroll_x = scroll_for_drag(track_x, track_w, thumb_w, grab, x, max_scroll);
@@ -4089,6 +4152,15 @@ impl GuiApp {
             0 => self.toggle_theme(),
             1 => {
                 self.format_on_save = !self.format_on_save;
+                self.save_session();
+            }
+            2 => {
+                self.sidebar_right = !self.sidebar_right;
+                self.show_status(if self.sidebar_right {
+                    "侧栏位置：右侧"
+                } else {
+                    "侧栏位置：左侧"
+                });
                 self.save_session();
             }
             _ => self.settings_modal = false,
@@ -9116,7 +9188,7 @@ impl GuiApp {
                 self.editor.cursor.col,
                 row,
                 total,
-                self.visible_sidebar_width(),
+                self.editor_sidebar_width(),
                 self.scroll_x,
             ))
         } else {
@@ -9308,6 +9380,7 @@ impl GuiApp {
             tab_active_bg: self.theme.line_highlight,
             sidebar: sidebar_view,
             sidebar_width: self.visible_sidebar_width(),
+            sidebar_right: self.sidebar_right,
             panel: if terminal_view.is_some() || self.agent_diff_side {
                 None
             } else {
@@ -9353,14 +9426,21 @@ impl GuiApp {
             }),
             clip_right: {
                 let width = self.renderer.size().width as f32;
-                let base = if self.right_panel_visible {
-                    width - RIGHT_PANEL_WIDTH - RIGHT_RAIL_WIDTH - 4.0
+                let sidebar_right_w = if self.sidebar_right {
+                    self.visible_sidebar_width()
                 } else {
-                    width - RIGHT_RAIL_WIDTH
+                    0.0
+                };
+                let right_edge = width - self.right_dock_width() - sidebar_right_w;
+                let has_right_dock = self.right_panel_visible || sidebar_right_w > 0.0;
+                let base = if has_right_dock {
+                    right_edge - 4.0
+                } else {
+                    right_edge
                 };
                 if self.editor.rope.line_count() >= 30 {
                     Some(base - 64.0)
-                } else if self.right_panel_visible {
+                } else if has_right_dock {
                     Some(base)
                 } else {
                     None
@@ -9469,7 +9549,7 @@ impl GuiApp {
                 .collect();
             let (fold_left, fold_right) = self
                 .renderer
-                .fold_marker_bounds(self.visible_sidebar_width());
+                .fold_marker_bounds(self.editor_sidebar_width());
             let state = serde_json::json!({
                 "gutter": gutter,
                 "cursors": cursor_lines,
@@ -9485,6 +9565,7 @@ impl GuiApp {
                     "open": self.settings_modal,
                     "selected": self.settings_selected,
                     "format_on_save": self.format_on_save,
+                    "sidebar_right": self.sidebar_right,
                 },
                 "extra_selections": self.editor.extra_selections().len(),
                 "layout": {
@@ -9493,7 +9574,7 @@ impl GuiApp {
                     "line_h": self.renderer.body_line_height(),
                     "fold": [fold_left, fold_right],
                     "text_left": self.renderer.text_origin_x(
-                        self.visible_sidebar_width(),
+                        self.editor_sidebar_width(),
                         frame.total_lines,
                     ) - self.scroll_x,
                     "char_w": self.renderer.char_advance('a'),
@@ -9524,6 +9605,9 @@ impl GuiApp {
                         .map(|entry| entry.name.clone())
                         .collect::<Vec<_>>(),
                     "selected": self.sidebar.selected,
+                    "right": self.sidebar_right,
+                    "width": self.visible_sidebar_width(),
+                    "x": self.sidebar_x(),
                 },
                 "tabs": self
                     .tabs
@@ -9924,9 +10008,13 @@ impl GuiApp {
         let prefix_w = self.renderer.measure_text(&prefix);
         let origin = self
             .renderer
-            .text_origin_x(self.visible_sidebar_width(), total);
+            .text_origin_x(self.editor_sidebar_width(), total);
         let panel_w = if self.right_panel_visible {
             RIGHT_PANEL_WIDTH
+        } else {
+            0.0
+        } + if self.sidebar_right {
+            self.visible_sidebar_width()
         } else {
             0.0
         };
@@ -10708,8 +10796,18 @@ fn clamp_sidebar_width(x: f32) -> f32 {
     x.clamp(170.0, 420.0)
 }
 
-/// 设置模态的按钮数：0 切换主题 / 1 格式化保存 / 2 关闭。
-const SETTINGS_BUTTONS: usize = 3;
+/// 拖动分隔线后的新侧栏宽度：左侧取鼠标到活动栏右边的距离；
+/// 右侧取窗口右边（减去右侧工具窗）到鼠标的距离。
+fn sidebar_width_after_drag(sidebar_right: bool, x: f32, window_w: f32, right_dock_w: f32) -> f32 {
+    if sidebar_right {
+        clamp_sidebar_width(window_w - right_dock_w - x)
+    } else {
+        clamp_sidebar_width(x - ACTIVITY_BAR_WIDTH)
+    }
+}
+
+/// 设置模态的按钮数：0 切换主题 / 1 格式化保存 / 2 侧栏位置 / 3 关闭。
+const SETTINGS_BUTTONS: usize = 4;
 
 /// 设置模态的键盘导航：在 `0..SETTINGS_BUTTONS` 内循环，越界输入先夹紧。
 fn setting_step(selected: usize, forward: bool) -> usize {
@@ -10721,9 +10819,9 @@ fn setting_step(selected: usize, forward: bool) -> usize {
     }
 }
 
-/// 鼠标是否落在侧栏分隔线上（±4px）。
-fn sidebar_divider_hit(x: f32, sidebar_width: f32) -> bool {
-    (x - sidebar_width).abs() <= 4.0
+/// 鼠标是否落在侧栏分隔线上（±4px）；`edge_x` 是分隔线的绝对 x 坐标。
+fn sidebar_divider_hit(edge_x: f32, x: f32) -> bool {
+    (x - edge_x).abs() <= 4.0
 }
 
 #[cfg(test)]
@@ -10731,7 +10829,7 @@ mod tests {
     use super::{
         backup_diff_file, clamp_sidebar_width, column_at_x, diff_lock_owner, external_change,
         identifier_prefix, matching_brackets, parse_goto_line, scroll_for_drag, selection_text,
-        setting_step, sidebar_divider_hit, word_bounds,
+        setting_step, sidebar_divider_hit, sidebar_width_after_drag, word_bounds, ACTIVITY_BAR_WIDTH,
     };
 
     #[test]
@@ -10874,9 +10972,11 @@ mod tests {
     #[test]
     fn sidebar_drag_sequence_hits_and_clamps() {
         let mut width = 230.0;
-        // 分隔线上按下
-        assert!(sidebar_divider_hit(232.0, width));
-        assert!(!sidebar_divider_hit(260.0, width));
+        // 分隔线（活动栏右侧 + 侧栏宽）上按下
+        let edge = ACTIVITY_BAR_WIDTH + width;
+        assert!(sidebar_divider_hit(edge, edge + 2.0));
+        assert!(sidebar_divider_hit(edge, edge - 3.0));
+        assert!(!sidebar_divider_hit(edge, edge + 30.0));
         // 拖到 300 -> 宽度 300
         width = clamp_sidebar_width(300.0);
         assert_eq!(width, 300.0);
@@ -10886,7 +10986,18 @@ mod tests {
         // 反向拖回 -> 夹到 170
         width = clamp_sidebar_width(20.0);
         assert_eq!(width, 170.0);
-        assert!(sidebar_divider_hit(width + 3.0, width));
+        assert!(sidebar_divider_hit(ACTIVITY_BAR_WIDTH + width, ACTIVITY_BAR_WIDTH + width + 3.0));
+    }
+
+    #[test]
+    fn sidebar_drag_width_uses_left_or_right_side() {
+        // 左侧：x 到活动栏右边的距离；右侧：窗口右边减右侧工具窗后再减 x。
+        assert_eq!(sidebar_width_after_drag(false, 44.0 + 300.0, 1000.0, 294.0), 300.0);
+        assert_eq!(sidebar_width_after_drag(true, 1000.0 - 294.0 - 300.0, 1000.0, 294.0), 300.0);
+        // 同一套 170..420 夹紧。
+        assert_eq!(sidebar_width_after_drag(true, 1000.0 - 294.0 - 900.0, 1000.0, 294.0), 420.0);
+        assert_eq!(sidebar_width_after_drag(true, 1000.0 - 294.0 - 20.0, 1000.0, 294.0), 170.0);
+        assert_eq!(sidebar_width_after_drag(false, 0.0, 1000.0, 294.0), 170.0);
     }
 
     #[test]
@@ -10957,16 +11068,19 @@ mod tests {
     }
 
     #[test]
-    fn setting_step_cycles_three_buttons_both_ways() {
-        // 前进：0→1→2→0；后退：0→2→1→0。
+    fn setting_step_cycles_four_buttons_both_ways() {
+        // 前进：0→1→2→3→0；后退：0→3→2→1→0。
         assert_eq!(setting_step(0, true), 1);
         assert_eq!(setting_step(1, true), 2);
-        assert_eq!(setting_step(2, true), 0);
-        assert_eq!(setting_step(0, false), 2);
+        assert_eq!(setting_step(2, true), 3);
+        assert_eq!(setting_step(3, true), 0);
+        assert_eq!(setting_step(0, false), 3);
+        assert_eq!(setting_step(3, false), 2);
         assert_eq!(setting_step(2, false), 1);
+        assert_eq!(setting_step(1, false), 0);
         // 越界输入先夹紧到最后一个按钮，不会 panic/绕圈。
         assert_eq!(setting_step(9, true), 0);
-        assert_eq!(setting_step(9, false), 1);
+        assert_eq!(setting_step(9, false), 2);
     }
     #[test]
     fn diff_lock_owner_reads_active_lock() {
