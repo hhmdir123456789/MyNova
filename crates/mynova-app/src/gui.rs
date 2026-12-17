@@ -483,6 +483,7 @@ pub struct GuiApp {
     pub extract_input: Option<String>,
     pub generate_input: Option<String>,
     pub generate_rx: Option<Receiver<Result<String, String>>>,
+    pub generate_offline: bool,
     pub extract_range: Option<(usize, usize)>,
     pub rename_calls_old: Option<String>,
     pub rename_full: bool,
@@ -698,6 +699,7 @@ impl GuiApp {
             extract_input: None,
             generate_input: None,
             generate_rx: None,
+            generate_offline: false,
             extract_range: None,
             rename_calls_old: None,
             rename_full: false,
@@ -1873,6 +1875,7 @@ impl GuiApp {
             "项目重命名符号" => self.start_rename_ast(true),
             "AI：解释选中" => self.explain_selection(),
             "AI：生成应用" => self.start_generate_app(),
+            "AI：离线生成应用" => self.start_offline_generate(),
             "提取函数" => self.start_extract_function(),
             "逐块对比" => self.open_hunks(),
             "重命名方案" => self.scheme_title_input = Some(String::new()),
@@ -5933,13 +5936,30 @@ impl GuiApp {
     }
 
     fn start_generate_app(&mut self) {
-        if crate::llm::Config::from_env().is_none() {
-            self.show_status("未配置 LLM：设置 MYNOVA_LLM_URL / MYNOVA_LLM_KEY / MYNOVA_LLM_MODEL");
-            return;
-        }
+        self.generate_offline = false;
         self.generate_input = Some(String::new());
-        self.show_status("描述要生成的应用，Enter 生成 / Esc 取消");
+        let hint = if crate::llm::Config::from_env().is_some() {
+            "描述要生成的应用（LLM），Enter 生成 / Esc 取消"
+        } else {
+            "描述要生成的应用（离线模板：总账/待办/笔记/计算器/通用），Enter 生成"
+        };
+        self.show_status(hint);
         self.window.request_redraw();
+    }
+
+    fn start_offline_generate(&mut self) {
+        self.generate_offline = true;
+        self.generate_input = Some(String::new());
+        self.show_status("离线模板：总账/待办/笔记/计算器/通用，Enter 生成 / Esc 取消");
+        self.window.request_redraw();
+    }
+
+    fn open_generated_html(&mut self, html: &str) {
+        let mut editor = Editor::new();
+        editor.file_name = "generated.html".to_string();
+        editor.replace_all_undoable(html);
+        self.add_tab(editor, true);
+        self.panel.visible = false;
     }
 
     fn apply_generate_app(&mut self) {
@@ -5953,8 +5973,20 @@ impl GuiApp {
             self.show_status("请输入应用需求");
             return;
         }
+        if self.generate_offline || crate::llm::Config::from_env().is_none() {
+            self.generate_offline = false;
+            let app = crate::appgen::generate(&prompt);
+            let bytes = app.html.len();
+            self.open_generated_html(&app.html);
+            self.show_status(&format!(
+                "离线已生成 {}（{bytes} 字节）；检查后 Ctrl+S 保存",
+                app.kind
+            ));
+            self.window.request_redraw();
+            return;
+        }
         let Some(config) = crate::llm::Config::from_env() else {
-            self.show_status("未配置 LLM：设置 MYNOVA_LLM_URL / MYNOVA_LLM_KEY / MYNOVA_LLM_MODEL");
+            self.show_status("未配置 LLM");
             return;
         };
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -10393,6 +10425,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "项目重命名符号",
     "AI：解释选中",
     "AI：生成应用",
+    "AI：离线生成应用",
     "编辑方案目标",
     "编辑验收命令",
     "运行方案验收",
@@ -10584,6 +10617,7 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("rename symbols ast", "项目重命名符号"),
     ("ai explain", "AI：解释选中"),
     ("ai generate", "AI：生成应用"),
+    ("ai offline", "AI：离线生成应用"),
         ("hunks", "逐块对比"),
         ("rename scheme", "重命名方案"),
         ("edit scheme goal", "编辑方案目标"),
@@ -10602,6 +10636,7 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
     ("rename symbols ast", "项目重命名符号"),
     ("ai explain", "AI：解释选中"),
     ("ai generate", "AI：生成应用"),
+    ("ai offline", "AI：离线生成应用"),
     ("feedback", "反馈 Bug"),
     ("check update", "检查更新"),
     ("open downloads", "打开下载页"),

@@ -1,0 +1,212 @@
+//! 离线模板生成器：不联网、不调用 LLM，按关键词生成单文件 HTML 应用。
+
+pub struct GeneratedApp {
+    pub kind: &'static str,
+    pub html: String,
+}
+
+fn esc(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+const LEDGER_HTML: &str = include_str!("../../../examples/ledger.html");
+
+const TODO_TPL: &str = r#"<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>待办清单 · MyNova</title>
+<style>
+body{margin:0;font-family:system-ui,"Microsoft YaHei",sans-serif;background:#f3f5f9;color:#1e293b}
+header{background:linear-gradient(135deg,#1e3a8a,#2563eb);color:#fff;padding:18px 20px}header h1{margin:0;font-size:19px}
+main{max-width:760px;margin:0 auto;padding:16px}.card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px;margin-bottom:14px}
+.row{display:flex;gap:8px}input,button{font:inherit;border-radius:8px;border:1px solid #e2e8f0;padding:9px 11px}
+input{flex:1;min-width:0}button{background:#2563eb;color:#fff;border-color:#2563eb;cursor:pointer}
+ul{list-style:none;padding:0;margin:0}li{display:flex;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px solid #eef2f7}
+li.done span{text-decoration:line-through;color:#94a3b8}li span{flex:1;word-break:break-word}
+.mini{background:#fee2e2;color:#dc2626;border:none;padding:5px 9px;font-size:12px}
+.hint{color:#64748b;font-size:12px;margin-top:8px}
+</style></head><body>
+<header><h1>待办清单</h1></header>
+<main>
+<div class="card"><div class="row"><input id="text" placeholder="添加一条待办…" onkeydown="if(event.key==='Enter')add()"><button onclick="add()">添加</button></div>
+<div class="hint">数据保存在本机浏览器 localStorage</div></div>
+<div class="card"><ul id="list"></ul><div id="empty" class="hint">还没有待办</div></div>
+</main><script>
+const KEY='mynova_todo_v1';let items=[];
+try{items=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){}
+function save(){localStorage.setItem(KEY,JSON.stringify(items));render()}
+function add(){const el=document.getElementById('text');const t=el.value.trim();if(!t)return;items.unshift({id:Date.now()+Math.random(),text:t,done:false});el.value='';save()}
+function toggle(id){const it=items.find(x=>String(x.id)===String(id));if(it){it.done=!it.done;save()}}
+function del(id){items=items.filter(x=>String(x.id)!==String(id));save()}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function render(){document.getElementById('list').innerHTML=items.map(it=>`<li class="${it.done?'done':''}"><input type="checkbox" ${it.done?'checked':''} onchange="toggle('${it.id}')"><span>${esc(it.text)}</span><button class="mini" onclick="del('${it.id}')">删除</button></li>`).join('');document.getElementById('empty').style.display=items.length?'none':'block'}
+render();
+</script></body></html>
+"#;
+
+const NOTE_TPL: &str = r#"<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>笔记 · MyNova</title>
+<style>
+body{margin:0;font-family:system-ui,"Microsoft YaHei",sans-serif;background:#f3f5f9;color:#1e293b}
+header{background:linear-gradient(135deg,#1e3a8a,#2563eb);color:#fff;padding:18px 20px}header h1{margin:0;font-size:19px}
+main{max-width:860px;margin:0 auto;padding:16px}.card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px;margin-bottom:14px}
+input,textarea{width:100%;box-sizing:border-box;font:inherit;border:1px solid #e2e8f0;border-radius:8px;padding:9px 11px;margin-bottom:8px}
+textarea{min-height:220px;resize:vertical;font-family:ui-monospace,Consolas,monospace;line-height:1.6}
+button{background:#2563eb;color:#fff;border:none;border-radius:8px;padding:9px 14px;cursor:pointer;font:inherit}
+.hint{color:#64748b;font-size:12px}select{width:100%;padding:8px;border-radius:8px;border:1px solid #e2e8f0;font:inherit;margin-bottom:8px}
+</style></head><body>
+<header><h1>笔记</h1></header>
+<main>
+<div class="card"><select id="sel" onchange="pick()"></select><input id="title" placeholder="标题"><textarea id="body" placeholder="内容…"></textarea>
+<button onclick="saveNote()">保存笔记</button> <button onclick="newNote()">新建</button>
+<div class="hint">自动保存在本机浏览器 localStorage</div></div>
+</main><script>
+const KEY='mynova_notes_v1';let notes=[];let current=null;
+try{notes=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){}
+function persist(){localStorage.setItem(KEY,JSON.stringify(notes))}
+function renderList(){const sel=document.getElementById('sel');sel.innerHTML=notes.map(n=>`<option value="${n.id}">${esc(n.title||'无标题')}</option>`).join('');if(current!==null)sel.value=current}
+function pick(){current=document.getElementById('sel').value;const n=notes.find(x=>String(x.id)===String(current));if(n){document.getElementById('title').value=n.title;document.getElementById('body').value=n.body}}
+function saveNote(){if(current===null)return;const n=notes.find(x=>String(x.id)===String(current));if(!n)return;n.title=document.getElementById('title').value;n.body=document.getElementById('body').value;persist();renderList()}
+function newNote(){const n={id:Date.now()+Math.random(),title:'',body:''};notes.unshift(n);current=String(n.id);persist();renderList();pick()}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+if(!notes.length)newNote();else{current=String(notes[0].id);renderList();pick()}
+</script></body></html>
+"#;
+
+const CALC_TPL: &str = r#"<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>计算器 · MyNova</title>
+<style>
+body{margin:0;font-family:system-ui,"Microsoft YaHei",sans-serif;background:#0f1115;color:#e6eaf2;display:grid;place-items:center;min-height:100vh}
+.calc{width:min(94vw,360px);background:#171b24;border:1px solid #2a3243;border-radius:18px;padding:14px}
+.screen{background:#0b0e14;border-radius:12px;padding:16px;text-align:right;border:1px solid #2a3243;margin-bottom:12px}
+.screen .expr{color:#8b96aa;font-size:12px;min-height:16px;word-break:break-all}.screen .out{font-size:30px;font-weight:700;word-break:break-all}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+button{font:inherit;font-size:18px;padding:14px 0;border-radius:12px;border:1px solid #2a3243;background:#1d2330;color:#e6eaf2;cursor:pointer}
+button.op{background:#202a3d;color:#60a5fa}button.eq{background:#2563eb;border-color:#2563eb;color:#fff}button.clear{color:#f87171}
+</style></head><body><div class="calc">
+<div class="screen"><div id="expr" class="expr"></div><div id="out" class="out">0</div></div>
+<div class="grid">
+<button class="clear" onclick="clearAll()">C</button><button class="op" onclick="op('(')">(</button><button class="op" onclick="op(')')">)</button><button class="op" onclick="back()">⌫</button>
+<button onclick="num('7')">7</button><button onclick="num('8')">8</button><button onclick="num('9')">9</button><button class="op" onclick="op('/')">÷</button>
+<button onclick="num('4')">4</button><button onclick="num('5')">5</button><button onclick="num('6')">6</button><button class="op" onclick="op('*')">×</button>
+<button onclick="num('1')">1</button><button onclick="num('2')">2</button><button onclick="num('3')">3</button><button class="op" onclick="op('-')">−</button>
+<button onclick="num('0')">0</button><button onclick="num('.')">.</button><button class="eq" onclick="eq()">=</button><button class="op" onclick="op('+')">+</button>
+</div></div><script>
+let expr='';
+try{expr=localStorage.getItem('mynova_calc_v1')||''}catch(e){}
+function show(v){document.getElementById('expr').textContent=expr;document.getElementById('out').textContent=v;try{localStorage.setItem('mynova_calc_v1',expr)}catch(e){}}
+function num(n){expr+=n;show(expr)}
+function op(o){expr+=o;show(expr)}
+function back(){expr=expr.slice(0,-1);show(expr||'0')}
+function clearAll(){expr='';show('0')}
+function eq(){if(!expr)return;try{if(!/^[0-9+\-*/(). ]+$/.test(expr))throw new Error();const r=Function('return('+expr+')')();expr=String(r);show(expr)}catch(e){show('错误')}}
+show('0');
+</script></body></html>
+"#;
+
+fn generic(prompt: &str) -> String {
+    let title = if prompt.trim().is_empty() {
+        "MyNova App".to_string()
+    } else {
+        prompt.trim().chars().take(24).collect::<String>()
+    };
+    let title = esc(&title);
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title} · MyNova</title>
+<style>
+body{{margin:0;font-family:system-ui,"Microsoft YaHei",sans-serif;background:#f3f5f9;color:#1e293b}}
+header{{background:linear-gradient(135deg,#1e3a8a,#2563eb);color:#fff;padding:18px 20px}}header h1{{margin:0;font-size:19px}}
+main{{max-width:860px;margin:0 auto;padding:16px}}.card{{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px}}
+textarea{{width:100%;min-height:260px;box-sizing:border-box;font:inherit;border:1px solid #e2e8f0;border-radius:8px;padding:11px;resize:vertical}}
+button{{background:#2563eb;color:#fff;border:none;border-radius:8px;padding:9px 14px;cursor:pointer;font:inherit;margin-top:8px}}
+.hint{{color:#64748b;font-size:12px;margin-top:8px}}
+</style></head><body>
+<header><h1>{title}</h1></header>
+<main><div class="card"><textarea id="content" placeholder="在此记录…"></textarea>
+<button onclick="save()">保存草稿</button><div class="hint">草稿保存在本机浏览器 localStorage</div></div></main>
+<script>
+const KEY='mynova_generic_v1';const el=document.getElementById('content');
+try{{el.value=localStorage.getItem(KEY)||''}}catch(e){{}}
+function save(){{localStorage.setItem(KEY,el.value);alert('已保存')}}
+</script></body></html>
+"#
+    )
+}
+
+/// 根据需求关键词选择离线模板；未知需求返回通用单页模板。
+pub fn generate(prompt: &str) -> GeneratedApp {
+    let lower = prompt.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|word| lower.contains(word));
+    if has(&["总账", "工资", "考勤", "收支", "流水", "记账", "账本", "ledger"]) {
+        return GeneratedApp {
+            kind: "总账管理",
+            html: LEDGER_HTML.to_string(),
+        };
+    }
+    if has(&["待办", "todo", "任务", "清单"]) {
+        return GeneratedApp {
+            kind: "待办清单",
+            html: TODO_TPL.to_string(),
+        };
+    }
+    if has(&["笔记", "note", "记事", "日记"]) {
+        return GeneratedApp {
+            kind: "笔记",
+            html: NOTE_TPL.to_string(),
+        };
+    }
+    if has(&["计算器", "calculator", "算账"]) {
+        return GeneratedApp {
+            kind: "计算器",
+            html: CALC_TPL.to_string(),
+        };
+    }
+    GeneratedApp {
+        kind: "通用页面",
+        html: generic(prompt),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_known_templates() {
+        assert_eq!(generate("做一个总账管理，含工资考勤").kind, "总账管理");
+        assert_eq!(generate("todo 待办清单").kind, "待办清单");
+        assert_eq!(generate("写一个笔记应用").kind, "笔记");
+        assert_eq!(generate("calculator 计算器").kind, "计算器");
+        assert_eq!(generate("随便一个页面").kind, "通用页面");
+    }
+
+    #[test]
+    fn templates_are_offline_single_file_html() {
+        for prompt in ["总账", "待办", "笔记", "计算器", "随便"] {
+            let app = generate(prompt);
+            let html = app.html;
+            assert!(html.trim_start().to_lowercase().starts_with("<!doctype html>"));
+            assert!(html.contains("<script"));
+            assert!(!html.contains("http://") && !html.contains("https://"));
+            assert!(html.contains("localStorage"));
+        }
+    }
+
+    #[test]
+    fn generic_escapes_prompt() {
+        let app = generate("<script>alert(1)</script>");
+        assert!(!app.html.contains("<script>alert(1)</script>"));
+        assert!(app.html.contains("&lt;script&gt;"));
+    }
+}

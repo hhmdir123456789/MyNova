@@ -2224,3 +2224,21 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - 测试 **325 passed**；E2E **85**。
 - 限制：生成依赖外部 LLM；不流式、不自动保存、不内置 HTML 预览/运行沙箱；
   不生成多文件工程；模型输出需人工审查。
+### 3.152 离线模板生成应用（2026-12-18）
+
+- 新增 `appgen.rs`：不联网、不调用 LLM，按需求关键词生成单文件 HTML：
+  - 总账/工资/考勤/收支/流水/记账/ledger → 总账管理（`include_str!` 内置 examples/ledger.html）；
+  - 待办/todo/任务/清单 → 待办清单（localStorage）；
+  - 笔记/note/记事/日记 → 笔记（localStorage）；
+  - 计算器/calculator/算账 → 计算器（localStorage）；
+  - 其他 → 通用页面（标题转义，localStorage 草稿）。
+- GUI 命令：
+  - `AI：离线生成应用`（别名 `ai offline`）：始终走本地模板；
+  - `AI：生成应用`：已配置 `MYNOVA_LLM_*` 走 LLM，未配置自动回落本地模板。
+- 结果仍写入新标签 `generated.html`（modified），不自动保存。
+- 测试：appgen 3 个单测（匹配、单文件/无外链/localStorage、通用模板转义）；
+  E2E `aigenoffline`（无 LLM 环境）断言 `generated.html` + 内容含 `总账管理`，截图
+  `docs/e2e/aigen-offline.png`。
+- 测试 **328 passed**；E2E **86**。
+- 限制：离线只能生成内置模板，不能理解任意需求；LLM 路径仍需外部接口；
+  生成结果不自动保存/不内置预览。

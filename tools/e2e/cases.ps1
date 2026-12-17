@@ -1742,6 +1742,24 @@ $cases = @(
         Expect = 'AI：生成应用 → mock LLM 返回 HTML（带代码围栏）→ 新标签 generated.html'
     },
     @{
+        Name   = 'aigenoffline'
+        AllowModified = $true
+        Fast   = $true
+        Fixture = 'debug_demo.py'
+        Steps  = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,ai,SPACE,offline,ENTER'; PostMs = 900 },
+            @{ Keys = 'ledger,SPACE,app,ENTER'; PostMs = 1500; Png = 'aigen-offline.png' }
+        )
+        Check  = {
+            param($ctx)
+            $last = $ctx.States[-1]
+            if (-not ($last.tabs -contains 'generated.html')) { throw "没有生成标签页：$($last.tabs -join ',')" }
+            $text = (@($last.lines) -join "`n")
+            if ($text -notmatch '总账管理') { throw "离线模板内容未进入编辑器" }
+        }
+        Expect = 'AI：离线生成应用 → 无需 LLM，模板生成总账管理 → generated.html'
+    },
+    @{
         Name   = 'pythonenv'
         Fast        = $true
         Fixture = 'debug_demo.py'

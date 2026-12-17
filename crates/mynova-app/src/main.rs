@@ -11,6 +11,7 @@ mod feedback;
 mod update;
 mod plugins;
 mod llm;
+mod appgen;
 mod explorer;
 mod fileio;
 #[allow(dead_code)] // 进程层已测试；UI 接入在下一批

@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>总账管理 · 工资考勤 · 收支流水</title>
+<style>
+:root{--bg:#f4f6f9;--card:#fff;--line:#e3e7ee;--txt:#1f2937;--sub:#6b7280;--pri:#2563eb;--ok:#059669;--danger:#dc2626}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--txt);font-size:14px}
+header{background:linear-gradient(135deg,#1e3a8a,#2563eb);color:#fff;padding:16px 20px}
+header h1{margin:0;font-size:18px;font-weight:600}
+header p{margin:4px 0 0;font-size:12px;opacity:.85}
+nav{display:flex;gap:6px;padding:12px 20px 0;flex-wrap:wrap;background:#fff;border-bottom:1px solid var(--line)}
+nav button{border:none;background:transparent;padding:10px 16px;border-radius:8px 8px 0 0;cursor:pointer;font-size:14px;color:var(--sub);border-bottom:2px solid transparent}
+nav button.active{color:var(--pri);border-bottom-color:var(--pri);font-weight:600;background:#f0f6ff}
+main{padding:16px 20px 60px;max-width:1200px;margin:0 auto}
+section{display:none}
+section.active{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+.card h2{margin:0 0 12px;font-size:15px;font-weight:600}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+.field{display:flex;flex-direction:column;gap:4px}
+.field label{font-size:12px;color:var(--sub)}
+input,select{padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:14px;font-family:inherit;background:#fff;color:var(--txt)}
+input:focus,select:focus{outline:2px solid #bfdbfe;border-color:var(--pri)}
+button.btn{background:var(--pri);color:#fff;border:none;padding:9px 16px;border-radius:8px;cursor:pointer;font-size:14px}
+button.btn:hover{filter:brightness(1.08)}
+button.gray{background:#e5e7eb;color:#374151}
+button.mini{padding:4px 10px;font-size:12px;border-radius:6px;background:#fee2e2;color:var(--danger);border:none;cursor:pointer}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+th{background:#f8fafc;color:var(--sub);font-weight:600;font-size:12px}
+tbody tr:hover{background:#f9fbff}
+tfoot th{background:#f0f6ff;color:var(--txt);border-top:2px solid #dbeafe}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.stat{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px}
+.stat .k{font-size:12px;color:var(--sub)}
+.stat .v{font-size:22px;font-weight:700;margin-top:6px}
+.pos{color:var(--ok)}.neg{color:var(--danger)}
+.tablewrap{overflow-x:auto}
+.hint{font-size:12px;color:var(--sub);margin-top:8px;line-height:1.6}
+.empty{color:var(--sub);padding:24px;text-align:center;font-size:13px}
+.tag{padding:2px 8px;border-radius:20px;font-size:11px;background:#eef2ff;color:#4338ca}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>总账管理</h1>
+  <p>人员 · 考勤 · 工资 · 日常收支流水</p>
+</header>
+
+<nav>
+  <button data-tab="overview" class="active">总览</button>
+  <button data-tab="attendance">考勤</button>
+  <button data-tab="staff">人员</button>
+  <button data-tab="flows">收支流水</button>
+  <button data-tab="salary">工资结算</button>
+</nav>
+
+<main>
+  <!-- 总览 -->
+  <section id="tab-overview" class="active">
+    <div class="card">
+      <div class="row">
+        <div class="field"><label>统计月份</label><input type="month" id="ovMonth" onchange="renderOverview()"></div>
+        <button class="btn gray" onclick="backup()">导出备份</button>
+        <button class="btn gray" onclick="el('impFile').click()">导入备份</button>
+        <input type="file" id="impFile" accept=".json" style="display:none" onchange="importBackup(this)">
+      </div>
+    </div>
+    <div class="stats" id="ovStats"></div>
+    <div class="card" style="margin-top:16px">
+      <h2>本月分类支出</h2>
+      <div class="tablewrap" id="ovCat"></div>
+    </div>
+  </section>
+
+  <!-- 考勤 -->
+  <section id="tab-attendance">
+    <div class="card">
+      <h2>登记考勤</h2>
+      <div class="row">
+        <div class="field"><label>日期</label><input type="date" id="attDate"></div>
+        <div class="field"><label>人员</label><select id="attStaff"></select></div>
+        <div class="field"><label>状态</label>
+          <select id="attStatus">
+            <option>出勤</option><option>加班</option><option>请假</option><option>缺勤</option><option>休息</option>
+          </select>
+        </div>
+        <div class="field"><label>加班小时</label><input type="number" id="attOt" step="0.5" min="0" style="width:90px" placeholder="0"></div>
+        <div class="field"><label>备注</label><input id="attNote" placeholder="可选"></div>
+        <button class="btn" onclick="addAtt()">添加</button>
+        <button class="btn gray" onclick="addAllPresent()">全员今日出勤</button>
+      </div>
+      <div class="hint">「加班」状态计为当天出勤，并额外计算加班费；「休息」不扣款。</div>
+    </div>
+    <div class="card">
+      <h2>考勤记录</h2>
+      <div class="row" style="margin-bottom:10px">
+        <div class="field"><label>筛选月份</label><input type="month" id="attMonth" onchange="renderAtt()"></div>
+      </div>
+      <div class="tablewrap" id="attList"></div>
+    </div>
+  </section>
+
+  <!-- 人员 -->
+  <section id="tab-staff">
+    <div class="card">
+      <h2>新增人员</h2>
+      <div class="row">
+        <div class="field"><label>姓名</label><input id="stName"></div>
+        <div class="field"><label>岗位</label><input id="stRole" placeholder="如：店员"></div>
+        <div class="field"><label>月基本工资</label><input type="number" id="stBase" step="0.01" min="0"></div>
+        <button class="btn" onclick="addStaff()">添加</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>人员列表</h2>
+      <div class="tablewrap" id="staffList"></div>
+    </div>
+  </section>
+
+  <!-- 收支流水 -->
+  <section id="tab-flows">
+    <div class="card">
+      <h2>记一笔</h2>
+      <div class="row">
+        <div class="field"><label>日期</label><input type="date" id="flDate"></div>
+        <div class="field"><label>类型</label><select id="flType"><option>支出</option><option>收入</option></select></div>
+        <div class="field"><label>类别</label><input id="flCat" list="catList" placeholder="房租/水电/进货/工资…" style="width:130px"><datalist id="catList"></datalist></div>
+        <div class="field"><label>金额</label><input type="number" id="flAmt" step="0.01" min="0" style="width:110px"></div>
+        <div class="field"><label>支付方式</label>
+          <select id="flPay"><option>现金</option><option>微信</option><option>支付宝</option><option>银行转账</option></select>
+        </div>
+        <div class="field"><label>备注</label><input id="flNote" placeholder="可选"></div>
+        <button class="btn" onclick="addFlow()">记录</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>流水明细</h2>
+      <div class="row" style="margin-bottom:10px">
+        <div class="field"><label>月份</label><input type="month" id="flMonth" onchange="renderFlows()"></div>
+        <div class="field"><label>类型</label>
+          <select id="flFilter" onchange="renderFlows()"><option value="">全部</option><option>支出</option><option>收入</option></select>
+        </div>
+        <button class="btn gray" onclick="exportFlows()">导出 CSV</button>
+      </div>
+      <div class="tablewrap" id="flowList"></div>
+    </div>
+  </section>
+
+  <!-- 工资 -->
+  <section id="tab-salary">
+    <div class="card">
+      <h2>结算参数</h2>
+      <div class="row">
+        <div class="field"><label>结算月份</label><input type="month" id="salMonth" onchange="renderSalary()"></div>
+        <div class="field"><label>月计薪天数</label><input type="number" id="salDays" step="1" min="1" style="width:100px"></div>
+        <div class="field"><label>加班倍率</label><input type="number" id="salRate" step="0.1" min="1" style="width:100px"></div>
+        <button class="btn" onclick="saveSettings()">保存参数</button>
+        <button class="btn gray" onclick="renderSalary()">重新计算</button>
+      </div>
+      <div class="hint">
+        应发工资 = 月基本工资 + 加班费 − 请假/缺勤扣款<br>
+        加班费 = 加班小时 × 日薪 ÷ 8 × 倍率　|　扣款 = 请假与缺勤天数 × 日薪　|　日薪 = 基本工资 ÷ 计薪天数
+      </div>
+    </div>
+    <div class="card">
+      <h2>工资表</h2>
+      <div class="tablewrap" id="salList"></div>
+      <div class="hint" id="salHint"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+/* ============ 基础工具 ============ */
+const KEY = 'zongzhang_v1';
+const el = id => document.getElementById(id);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const money = n => (Number(n) || 0).toFixed(2);
+const pad2 = n => String(n).padStart(2, '0');
+const todayStr = () => { const d = new Date(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); };
+const monthStr = () => { const d = new Date(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1); };
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+let db = { staff: [], attendance: [], flows: [], settings: { workDays: 26, otRate: 1.5 } };
+
+function load() {
+  try { const raw = localStorage.getItem(KEY); if (raw) db = JSON.parse(raw); } catch (e) {}
+  db.staff = db.staff || [];
+  db.attendance = db.attendance || [];
+  db.flows = db.flows || [];
+  db.settings = Object.assign({ workDays: 26, otRate: 1.5 }, db.settings || {});
+}
+function save() { localStorage.setItem(KEY, JSON.stringify(db)); }
+function staffName(id) { const s = db.staff.find(x => x.id === id); return s ? s.name : '已删除人员'; }
+
+/* ============ 切换页签 ============ */
+function switchTab(name) {
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  document.querySelectorAll('section').forEach(s => s.classList.toggle('active', s.id === 'tab-' + name));
+}
+
+/* ============ 人员 ============ */
+function addStaff() {
+  const name = el('stName').value.trim();
+  const base = parseFloat(el('stBase').value);
+  if (!name) { alert('请填写姓名'); return; }
+  if (isNaN(base) || base < 0) { alert('请填写正确的月基本工资'); return; }
+  db.staff.push({ id: uid(), name, role: el('stRole').value.trim(), base });
+  save();
+  el('stName').value = '';
+  el('stRole').value = '';
+  el('stBase').value = '';
+  renderStaff();
+  renderStaffSelect();
+  renderSalary();
+  renderOverview();
+}
+function delStaff(id) {
+  if (!confirm('删除该人员会同时删除其考勤记录，确定？')) return;
+  db.staff = db.staff.filter(s => s.id !== id);
+  db.attendance = db.attendance.filter(a => a.staffId !== id);
+  save();
+  renderAll();
+}
+function renderStaff() {
+  if (!db.staff.length) { el('staffList').innerHTML = '<div class="empty">还没有人员，先添加一名员工</div>'; return; }
+  el('staffList').innerHTML = `<table>
+    <thead><tr><th>姓名</th><th>岗位</th><th class="num">月基本工资</th><th>操作</th></tr></thead>
+    <tbody>${db.staff.map(s => `<tr>
+      <td>${esc(s.name)}</td><td>${esc(s.role || '-')}</td>
+      <td class="num">¥${money(s.base)}</td>
+      <td><button class="mini" onclick="delStaff('${s.id}')">删除</button></td>
+    </tr>`).join('')}</tbody></table>`;
+}
+
+/* ============ 考勤 ============ */
+function addAtt() {
+  const date = el('attDate').value;
+  const staffId = el('attStaff').value;
+  const status = el('attStatus').value;
+  let ot = parseFloat(el('attOt').value) || 0;
+  if (!date || !staffId) { alert('请选择日期和人员'); return; }
+  if (status !== '加班') ot = 0;
+  const existing = db.attendance.find(a => a.date === date && a.staffId === staffId);
+  if (existing) {
+    existing.status = status;
+    existing.otHours = ot;
+    existing.note = el('attNote').value.trim();
+  } else {
+    db.attendance.push({ id: uid(), date, staffId, status, otHours: ot, note: el('attNote').value.trim() });
+  }
+  save();
+  el('attOt').value = '';
+  el('attNote').value = '';
+  renderAtt();
+  renderSalary();
+  renderOverview();
+}
+function addAllPresent() {
+  const date = el('attDate').value;
+  if (!date) { alert('请选择日期'); return; }
+  if (!db.staff.length) { alert('请先添加人员'); return; }
+  db.staff.forEach(s => {
+    const existing = db.attendance.find(a => a.date === date && a.staffId === s.id);
+    if (existing) {
+      if (existing.status === '休息' || existing.status === '请假' || existing.status === '缺勤') {
+        existing.status = '出勤';
+        existing.otHours = 0;
+      }
+    } else {
+      db.attendance.push({ id: uid(), date, staffId: s.id, status: '出勤', otHours: 0, note: '全员出勤' });
+    }
+  });
+  save();
+  renderAtt();
+  renderSalary();
+  renderOverview();
+}
+function delAtt(id) {
+  db.attendance = db.attendance.filter(a => a.id !== id);
+  save();
+  renderAtt();
+  renderSalary();
+  renderOverview();
+}
+function renderAtt() {
+  const month = el('attMonth').value || monthStr();
+  const rows = db.attendance.filter(a => a.date.startsWith(month)).sort((a, b) => b.date.localeCompare(a.date));
+  if (!rows.length) { el('attList').innerHTML = '<div class="empty">本月还没有考勤记录</div>'; return; }
+  el('attList').innerHTML = `<table>
+    <thead><tr><th>日期</th><th>人员</th><th>状态</th><th class="num">加班小时</th><th>备注</th><th>操作</th></tr></thead>
+    <tbody>${rows.map(a => `<tr>
+      <td>${esc(a.date)}</td><td>${esc(staffName(a.staffId))}</td>
+      <td><span class="tag">${esc(a.status)}</span></td>
+      <td class="num">${Number(a.otHours || 0).toFixed(1)}</td>
+      <td>${esc(a.note || '-')}</td>
+      <td><button class="mini" onclick="delAtt('${a.id}')">删除</button></td>
+    </tr>`).join('')}</tbody></table>`;
+}
+function renderStaffSelect() {
+  const sel = el('attStaff');
+  const current = sel.value;
+  sel.innerHTML = db.staff.length
+    ? db.staff.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')
+    : '<option value="">（无人员）</option>';
+  if (db.staff.some(s => s.id === current)) sel.value = current;
+}
+
+/* ============ 收支流水 ============ */
+function addFlow() {
+  const date = el('flDate').value;
+  const type = el('flType').value;
+  const cat = el('flCat').value.trim() || '其他';
+  const amt = parseFloat(el('flAmt').value);
+  if (!date) { alert('请选择日期'); return; }
+  if (isNaN(amt) || amt <= 0) { alert('请填写大于 0 的金额'); return; }
+  db.flows.push({
+    id: uid(), date, type, category: cat, amount: amt,
+    pay: el('flPay').value, note: el('flNote').value.trim()
+  });
+  save();
+  el('flAmt').value = '';
+  el('flNote').value = '';
+  fillCategories();
+  renderFlows();
+  renderOverview();
+}
+function delFlow(id) {
+  db.flows = db.flows.filter(f => f.id !== id);
+  save();
+  fillCategories();
+  renderFlows();
+  renderOverview();
+}
+function filteredFlows() {
+  const month = el('flMonth').value || monthStr();
+  const type = el('flFilter').value;
+  return db.flows.filter(f => f.date.startsWith(month) && (!type || f.type === type))
+    .sort((a, b) => b.date.localeCompare(a.date));
+}
+function renderFlows() {
+  const rows = filteredFlows();
+  if (!rows.length) { el('flowList').innerHTML = '<div class="empty">本月还没有流水</div>'; return; }
+  const income = rows.filter(f => f.type === '收入').reduce((s, f) => s + Number(f.amount || 0), 0);
+  const expense = rows.filter(f => f.type === '支出').reduce((s, f) => s + Number(f.amount || 0), 0);
+  el('flowList').innerHTML = `<table>
+    <thead><tr><th>日期</th><th>类型</th><th>类别</th><th class="num">金额</th><th>支付方式</th><th>备注</th><th>操作</th></tr></thead>
+    <tbody>${rows.map(f => `<tr>
+      <td>${esc(f.date)}</td><td>${esc(f.type)}</td><td>${esc(f.category)}</td>
+      <td class="num ${f.type === '收入' ? 'pos' : 'neg'}">${f.type === '收入' ? '+' : '-'}¥${money(f.amount)}</td>
+      <td>${esc(f.pay || '-')}</td><td>${esc(f.note || '-')}</td>
+      <td><button class="mini" onclick="delFlow('${f.id}')">删除</button></td>
+    </tr>`).join('')}</tbody>
+    <tfoot><tr><th colspan="3">合计（收入 / 支出）</th>
+      <th class="num pos">+¥${money(income)} / <span class="neg">-¥${money(expense)}</span></th>
+      <th colspan="3"></th></tr></tfoot></table>`;
+}
+function exportFlows() {
+  const rows = filteredFlows();
+  if (!rows.length) { alert('没有可导出的流水'); return; }
+  const header = ['日期', '类型', '类别', '金额', '支付方式', '备注'];
+  const cell = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const csv = '\ufeff' + header.map(cell).join(',') + '\n' +
+    rows.map(f => [f.date, f.type, f.category, f.amount, f.pay, f.note].map(cell).join(',')).join('\n');
+  download(`流水_${el('flMonth').value || monthStr()}.csv`, csv, 'text/csv;charset=utf-8');
+}
+function fillCategories() {
+  const base = ['工资', '房租', '水电', '进货', '交通', '餐饮', '办公', '其他'];
+  const used = db.flows.map(f => f.category).filter(Boolean);
+  const cats = Array.from(new Set(base.concat(used)));
+  el('catList').innerHTML = cats.map(c => `<option value="${esc(c)}">`).join('');
+}
+
+/* ============ 工资 ============ */
+function calcSalary(month) {
+  const workDays = Math.max(1, parseFloat(el('salDays').value) || db.settings.workDays || 26);
+  const otRate = Math.max(1, parseFloat(el('salRate').value) || db.settings.otRate || 1.5);
+  return db.staff.map(s => {
+    const att = db.attendance.filter(a => a.staffId === s.id && a.date.startsWith(month));
+    let present = 0, leave = 0, absent = 0, ot = 0;
+    att.forEach(a => {
+      if (a.status === '出勤' || a.status === '加班') present++;
+      else if (a.status === '请假') leave++;
+      else if (a.status === '缺勤') absent++;
+      if (a.status === '加班') ot += Number(a.otHours || 0);
+    });
+    const base = Number(s.base) || 0;
+    const daily = base / workDays;
+    const otPay = ot * daily / 8 * otRate;
+    const deduction = (leave + absent) * daily;
+    return {
+      id: s.id, name: s.name, role: s.role || '-', base, present, leave, absent, ot,
+      daily, otPay, deduction, net: base + otPay - deduction
+    };
+  });
+}
+function renderSalary() {
+  const month = el('salMonth').value || monthStr();
+  const rows = calcSalary(month);
+  if (!rows.length) { el('salList').innerHTML = '<div class="empty">还没有人员，先添加员工</div>'; el('salHint').textContent = ''; return; }
+  const total = rows.reduce((acc, r) => ({ base: acc.base + r.base, otPay: acc.otPay + r.otPay, deduction: acc.deduction + r.deduction, net: acc.net + r.net }), { base: 0, otPay: 0, deduction: 0, net: 0 });
+  el('salList').innerHTML = `<table>
+    <thead><tr><th>姓名</th><th>岗位</th><th class="num">基本工资</th><th class="num">出勤</th><th class="num">请假/缺勤</th><th class="num">加班小时</th><th class="num">加班费</th><th class="num">扣款</th><th class="num">应发</th></tr></thead>
+    <tbody>${rows.map(r => `<tr>
+      <td>${esc(r.name)}</td><td>${esc(r.role)}</td>
+      <td class="num">¥${money(r.base)}</td>
+      <td class="num">${r.present}</td>
+      <td class="num">${r.leave + r.absent}</td>
+      <td class="num">${r.ot.toFixed(1)}</td>
+      <td class="num pos">¥${money(r.otPay)}</td>
+      <td class="num neg">-¥${money(r.deduction)}</td>
+      <td class="num"><strong>¥${money(r.net)}</strong></td>
+    </tr>`).join('')}</tbody>
+    <tfoot><tr><th colspan="2">合计</th>
+      <th class="num">¥${money(total.base)}</th><th colspan="3"></th>
+      <th class="num pos">¥${money(total.otPay)}</th>
+      <th class="num neg">-¥${money(total.deduction)}</th>
+      <th class="num">¥${money(total.net)}</th></tr></tfoot></table>`;
+  el('salHint').textContent = `结算月份 ${month}：共 ${rows.length} 人，应发合计 ¥${money(total.net)}`;
+}
+function saveSettings() {
+  db.settings.workDays = Math.max(1, parseFloat(el('salDays').value) || 26);
+  db.settings.otRate = Math.max(1, parseFloat(el('salRate').value) || 1.5);
+  save();
+  renderSalary();
+}
+
+/* ============ 总览 ============ */
+function renderOverview() {
+  const month = el('ovMonth').value || monthStr();
+  const flows = db.flows.filter(f => f.date.startsWith(month));
+  const income = flows.filter(f => f.type === '收入').reduce((s, f) => s + Number(f.amount || 0), 0);
+  const expense = flows.filter(f => f.type === '支出').reduce((s, f) => s + Number(f.amount || 0), 0);
+  const att = db.attendance.filter(a => a.date.startsWith(month));
+  const present = att.filter(a => a.status === '出勤' || a.status === '加班').length;
+  const ot = att.filter(a => a.status === '加班').reduce((s, a) => s + Number(a.otHours || 0), 0);
+  const salary = calcSalary(month).reduce((s, r) => s + r.net, 0);
+  const stats = [
+    ['人员数', db.staff.length, ''],
+    ['出勤人次', present, ''],
+    ['加班小时', ot.toFixed(1), ''],
+    ['本月收入', '¥' + money(income), 'pos'],
+    ['本月支出', '¥' + money(expense), 'neg'],
+    ['净收支', (income - expense >= 0 ? '+' : '-') + '¥' + money(Math.abs(income - expense)), income - expense >= 0 ? 'pos' : 'neg'],
+    ['应发工资合计', '¥' + money(salary), ''],
+  ];
+  el('ovStats').innerHTML = stats.map(([k, v, cls]) => `<div class="stat"><div class="k">${k}</div><div class="v ${cls}">${v}</div></div>`).join('');
+
+  const byCat = {};
+  flows.filter(f => f.type === '支出').forEach(f => {
+    const key = f.category || '其他';
+    byCat[key] = (byCat[key] || 0) + Number(f.amount || 0);
+  });
+  const cats = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
+  if (!cats.length) {
+    el('ovCat').innerHTML = '<div class="empty">本月没有支出记录</div>';
+  } else {
+    el('ovCat').innerHTML = `<table>
+      <thead><tr><th>类别</th><th class="num">金额</th><th class="num">占比</th></tr></thead>
+      <tbody>${cats.map(([name, amount]) => `<tr>
+        <td>${esc(name)}</td><td class="num">¥${money(amount)}</td>
+        <td class="num">${expense > 0 ? (amount / expense * 100).toFixed(1) : '0.0'}%</td>
+      </tr>`).join('')}</tbody>
+      <tfoot><tr><th>合计</th><th class="num">¥${money(expense)}</th><th class="num">100%</th></tr></tfoot></table>`;
+  }
+}
+
+/* ============ 备份 / 导入 ============ */
+function download(filename, content, type) {
+  const blob = new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function backup() {
+  download(`总账备份_${todayStr()}.json`, JSON.stringify(db, null, 2), 'application/json');
+}
+function importBackup(input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  file.text().then(text => {
+    const data = JSON.parse(text);
+    if (!Array.isArray(data.staff) || !Array.isArray(data.attendance) || !Array.isArray(data.flows)) {
+      throw new Error('备份格式不正确');
+    }
+    if (!confirm('导入会覆盖当前所有数据，确定继续？')) return;
+    db = {
+      staff: data.staff,
+      attendance: data.attendance,
+      flows: data.flows,
+      settings: Object.assign({ workDays: 26, otRate: 1.5 }, data.settings || {})
+    };
+    save();
+    syncSettingsInputs();
+    fillCategories();
+    renderAll();
+    alert('导入成功');
+  }).catch(err => alert('导入失败：' + err.message)).finally(() => { input.value = ''; });
+}
+
+/* ============ 初始化 ============ */
+function syncSettingsInputs() {
+  el('salDays').value = db.settings.workDays;
+  el('salRate').value = db.settings.otRate;
+}
+function fillMonths() {
+  const today = todayStr();
+  const month = monthStr();
+  ['ovMonth', 'attMonth', 'flMonth', 'salMonth'].forEach(id => { if (!el(id).value) el(id).value = month; });
+  if (!el('attDate').value) el('attDate').value = today;
+  if (!el('flDate').value) el('flDate').value = today;
+}
+function renderAll() {
+  renderStaff();
+  renderStaffSelect();
+  renderAtt();
+  renderFlows();
+  renderOverview();
+  renderSalary();
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  load();
+  fillMonths();
+  syncSettingsInputs();
+  fillCategories();
+  document.querySelectorAll('nav button').forEach(b => {
+    b.addEventListener('click', () => switchTab(b.dataset.tab));
+  });
+  renderAll();
+});
+</script>
+</body>
+</html>
