@@ -2208,3 +2208,19 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   与 `settings.json` 的 `sidebar_right` 都断言过（重启后仍为右侧）。
 - 限制：没有新增 E2E 用例到 `tools/e2e/cases.ps1`（本次是手动 e2e.exe 流程）；
   窄窗口下编辑器会先被压到最小宽度，侧栏不参与自适应折叠。
+### 3.151 AI 生成应用（MyNova 内置，2026-12-18）
+
+- 命令 `AI：生成应用`（别名 `ai generate`）：
+  - 弹出输入框，输入应用需求，Enter 生成 / Esc 取消；
+  - `llm::ask` 在 worker thread 调 OpenAI 兼容接口；系统提示要求输出
+    “单文件 HTML、原生 HTML/CSS/JS、无 CDN、localStorage、表单校验”；
+  - `llm::clean_html` 去掉 markdown 围栏、截取 `<!DOCTYPE html>...</html>`；
+  - 生成成功后新标签 `generated.html`（modified），不自动落盘，需检查后 Ctrl+S；
+  - 无 LLM 配置时只提示配置环境变量，不影响编辑器其他功能。
+- 新增 `tools/mock_llm.py` + E2E `aigen`（mock 返回带围栏 HTML）：
+  - 断言 tab 出现 `generated.html`、编辑器行内容含 `Mock App`；
+  - 截图 `docs/e2e/aigen.png`（1/1 PASS）。
+- 单测 `cleans_markdown_fences_and_extracts_html`。
+- 测试 **325 passed**；E2E **85**。
+- 限制：生成依赖外部 LLM；不流式、不自动保存、不内置 HTML 预览/运行沙箱；
+  不生成多文件工程；模型输出需人工审查。

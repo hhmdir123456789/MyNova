@@ -1705,6 +1705,43 @@ $cases = @(
         Expect = 'AI Diff：D 打开红删绿增面板，A 拒绝 hunk 1，Enter 只应用 hunk 2'
     },
     @{
+        Name   = 'aigen'
+        AllowModified = $true
+        Fast   = $true
+        Fixture = 'debug_demo.py'
+        Env    = @{
+            MYNOVA_LLM_URL   = 'http://127.0.0.1:18765/v1/chat/completions'
+            MYNOVA_LLM_KEY   = 'test-key'
+            MYNOVA_LLM_MODEL = 'mock'
+        }
+        Prepare = {
+            $ErrorActionPreference = 'Continue'
+            $p = Start-Process -FilePath python -ArgumentList @('tools\mock_llm.py','18765') -WorkingDirectory $Root -PassThru -WindowStyle Hidden
+            $script:llmMockPid = $p.Id
+            for ($i = 0; $i -lt 40; $i++) {
+                if (Get-NetTCPConnection -State Listen -LocalPort 18765 -ErrorAction SilentlyContinue) { break }
+                Start-Sleep -Milliseconds 250
+            }
+            return (Join-Path $Root 'tools\e2e\fixtures\debug_demo.py')
+        }
+        Cleanup = {
+            $ErrorActionPreference = 'Continue'
+            if ($script:llmMockPid) { Stop-Process -Id $script:llmMockPid -Force -ErrorAction SilentlyContinue }
+        }
+        Steps  = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,ai,SPACE,generate,ENTER'; PostMs = 900 },
+            @{ Keys = 'todo,SPACE,app,ENTER'; PostMs = 1800; Png = 'aigen.png' }
+        )
+        Check  = {
+            param($ctx)
+            $last = $ctx.States[-1]
+            if (-not ($last.tabs -contains 'generated.html')) { throw "没有生成标签页：$($last.tabs -join ',')" }
+            $text = (@($last.lines) -join "`n")
+            if ($text -notmatch 'Mock App') { throw "生成内容未进入编辑器" }
+        }
+        Expect = 'AI：生成应用 → mock LLM 返回 HTML（带代码围栏）→ 新标签 generated.html'
+    },
+    @{
         Name   = 'pythonenv'
         Fast        = $true
         Fixture = 'debug_demo.py'

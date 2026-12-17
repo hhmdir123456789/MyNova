@@ -54,6 +54,33 @@ pub fn parse_response(text: &str) -> Result<String, String> {
         .ok_or_else(|| "LLM 响应没有 content".to_string())
 }
 
+/// 清理模型输出：去掉 markdown 代码围栏，只保留完整 HTML 文档。
+pub fn clean_html(text: &str) -> String {
+    let mut out = text.trim().to_string();
+    if let Some(rest) = out.strip_prefix("```html") {
+        out = rest.trim_start().to_string();
+    } else if let Some(rest) = out.strip_prefix("```") {
+        out = rest.trim_start().to_string();
+    }
+    if let Some(rest) = out.strip_suffix("```") {
+        out = rest.trim_end().to_string();
+    }
+    let lower = out.to_lowercase();
+    if let Some(start) = lower.find("<!doctype html").or_else(|| lower.find("<html")) {
+        out = out[start..].to_string();
+    }
+    if let Some(end) = out.to_lowercase().rfind("</html>") {
+        out = out[..end + "</html>".len()].to_string();
+    }
+    out.trim().to_string()
+}
+
+pub fn generation_system_prompt() -> &'static str {
+    "你是 MyNova 的应用生成器。根据用户需求生成一个完整、可直接打开的单文件 HTML 应用。\
+要求：只输出 HTML 源码，不要 markdown 围栏，不要解释；使用原生 HTML/CSS/JS，不引用外部 CDN；\
+界面适配手机和桌面；数据用 localStorage 保存；表单要有校验；不要调用网络接口。"
+}
+
 /// 同步请求；调用方应放在 worker thread。
 pub fn ask(config: &Config, system: &str, user: &str) -> Result<String, String> {
     if user.chars().count() > 12_000 {
@@ -99,6 +126,14 @@ pub fn ask(config: &Config, system: &str, user: &str) -> Result<String, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cleans_markdown_fences_and_extracts_html() {
+        let raw = "```html\n<!DOCTYPE html>\n<html><body>ok</body></html>\n```";
+        assert_eq!(clean_html(raw), "<!DOCTYPE html>\n<html><body>ok</body></html>");
+        let raw = "说明文字\n<html><body>x</body></html>\n尾注";
+        assert_eq!(clean_html(raw), "<html><body>x</body></html>");
+    }
 
     #[test]
     fn request_contains_model_and_messages() {

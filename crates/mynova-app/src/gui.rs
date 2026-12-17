@@ -481,6 +481,8 @@ pub struct GuiApp {
     pub goto_line: Option<String>,
     pub rename_symbol_input: Option<String>,
     pub extract_input: Option<String>,
+    pub generate_input: Option<String>,
+    pub generate_rx: Option<Receiver<Result<String, String>>>,
     pub extract_range: Option<(usize, usize)>,
     pub rename_calls_old: Option<String>,
     pub rename_full: bool,
@@ -694,6 +696,8 @@ impl GuiApp {
             goto_line: None,
             rename_symbol_input: None,
             extract_input: None,
+            generate_input: None,
+            generate_rx: None,
             extract_range: None,
             rename_calls_old: None,
             rename_full: false,
@@ -1868,6 +1872,7 @@ impl GuiApp {
             "项目重命名调用" => self.start_rename_ast(false),
             "项目重命名符号" => self.start_rename_ast(true),
             "AI：解释选中" => self.explain_selection(),
+            "AI：生成应用" => self.start_generate_app(),
             "提取函数" => self.start_extract_function(),
             "逐块对比" => self.open_hunks(),
             "重命名方案" => self.scheme_title_input = Some(String::new()),
@@ -5927,6 +5932,89 @@ impl GuiApp {
         }
     }
 
+    fn start_generate_app(&mut self) {
+        if crate::llm::Config::from_env().is_none() {
+            self.show_status("未配置 LLM：设置 MYNOVA_LLM_URL / MYNOVA_LLM_KEY / MYNOVA_LLM_MODEL");
+            return;
+        }
+        self.generate_input = Some(String::new());
+        self.show_status("描述要生成的应用，Enter 生成 / Esc 取消");
+        self.window.request_redraw();
+    }
+
+    fn apply_generate_app(&mut self) {
+        let prompt = self
+            .generate_input
+            .take()
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if prompt.is_empty() {
+            self.show_status("请输入应用需求");
+            return;
+        }
+        let Some(config) = crate::llm::Config::from_env() else {
+            self.show_status("未配置 LLM：设置 MYNOVA_LLM_URL / MYNOVA_LLM_KEY / MYNOVA_LLM_MODEL");
+            return;
+        };
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let user = format!("用户需求：{prompt}");
+            let result = crate::llm::ask(
+                &config,
+                crate::llm::generation_system_prompt(),
+                &user,
+            );
+            let _ = sender.send(result);
+        });
+        self.generate_rx = Some(receiver);
+        self.wasm_lines = Some(vec![
+            "AI 生成应用…".to_string(),
+            "生成完成后会在新标签页打开 generated.html".to_string(),
+        ]);
+        self.panel.visible = true;
+        self.panel.title = "AI 生成应用".to_string();
+        self.show_status("AI 生成中…");
+        self.window.request_redraw();
+    }
+
+    fn poll_generate(&mut self) {
+        let Some(receiver) = self.generate_rx.take() else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(Ok(answer)) => {
+                let html = crate::llm::clean_html(&answer);
+                let lower = html.to_lowercase();
+                if !lower.contains("<html") && !lower.contains("<!doctype") {
+                    self.wasm_lines = Some(vec![
+                        "AI 返回内容不是 HTML，未写入标签页。".to_string(),
+                    ]);
+                    self.show_status("AI 生成失败：输出不是 HTML");
+                    self.window.request_redraw();
+                    return;
+                }
+                let mut editor = Editor::new();
+                editor.file_name = "generated.html".to_string();
+                editor.replace_all_undoable(&html);
+                self.add_tab(editor, true);
+                self.panel.visible = false;
+                self.show_status(&format!(
+                    "AI 已生成 generated.html（{} 字节）；检查后 Ctrl+S 保存",
+                    html.len()
+                ));
+                self.window.request_redraw();
+            }
+            Ok(Err(err)) => {
+                self.wasm_lines = Some(vec![format!("AI 生成失败：{err}")]);
+                self.show_status("AI 生成失败");
+                self.window.request_redraw();
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => self.generate_rx = Some(receiver),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+        }
+    }
+
     fn run_plugin(&mut self, path: &std::path::Path) {
         let name = path.display().to_string();
         let plugin_path = path.to_path_buf();
@@ -7460,6 +7548,39 @@ impl GuiApp {
                 Key::Named(NamedKey::Escape) => {
                     self.rename_calls_input = None;
                     self.rename_calls_old = None;
+                    self.window.request_redraw();
+                    return true;
+                }
+                _ => return true,
+            }
+        }
+
+        if let Some(input) = self.generate_input.clone() {
+            match &key_event.logical_key {
+                Key::Character(ch) if !self.modifiers.control_key() && !ch.is_empty() => {
+                    self.generate_input = Some(format!("{input}{ch}"));
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Backspace) => {
+                    let mut next = input;
+                    next.pop();
+                    self.generate_input = Some(next);
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Space) => {
+                    self.generate_input = Some(format!("{input} "));
+                    self.window.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    self.apply_generate_app();
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.generate_input = None;
+                    self.show_status("已取消生成");
                     self.window.request_redraw();
                     return true;
                 }
@@ -9020,6 +9141,7 @@ impl GuiApp {
         self.poll_notebook_ipc();
         self.poll_plugin();
         self.poll_llm();
+        self.poll_generate();
         self.poll_update();
         self.maybe_record_debug_snapshot();
         self.load_theme_json();
@@ -10270,6 +10392,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "项目重命名调用",
     "项目重命名符号",
     "AI：解释选中",
+    "AI：生成应用",
     "编辑方案目标",
     "编辑验收命令",
     "运行方案验收",
@@ -10460,6 +10583,7 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
         ("rename callsites", "项目重命名调用"),
         ("rename symbols ast", "项目重命名符号"),
     ("ai explain", "AI：解释选中"),
+    ("ai generate", "AI：生成应用"),
         ("hunks", "逐块对比"),
         ("rename scheme", "重命名方案"),
         ("edit scheme goal", "编辑方案目标"),
@@ -10477,6 +10601,7 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
     ("rename callsites", "项目重命名调用"),
     ("rename symbols ast", "项目重命名符号"),
     ("ai explain", "AI：解释选中"),
+    ("ai generate", "AI：生成应用"),
     ("feedback", "反馈 Bug"),
     ("check update", "检查更新"),
     ("open downloads", "打开下载页"),
