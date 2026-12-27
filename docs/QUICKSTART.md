@@ -82,7 +82,21 @@ cargo run -p mynova-app
 - **崩溃恢复**：异常退出后启动会提示恢复备份；备份在 `%APPDATA%\MyNova\backup`；
 - **安装包 SmartScreen**：当前未签名，点“更多信息 → 仍要运行”。
 
-## 8. 已知限制
+
+## 8. 离线生成应用 / 自定义模板
+
+- 命令面板 `AI：离线生成应用`（`ai offline`）不需要 LLM：
+  - 总账/工资/考勤/收支/流水/ledger → 总账管理
+  - 待办/todo/清单 → 待办清单
+  - 笔记/note → 笔记
+  - 计算器/calculator → 计算器
+  - 其他 → 通用页面
+- 自定义模板：把 `xxx.html` 放到项目 `.mynova/templates/`，文件名分词命中需求即可覆盖内置模板；
+  例如 `invoice.html` 对应“做 invoice 发票”。
+- 生成后按 `AI：预览生成页面`（`preview app`）写入 `.mynova/preview/` 并用默认浏览器打开；
+  不会修改原文件。
+- 生成结果仍需人工检查并按 `Ctrl+S` 保存。
+## 9. 已知限制
 
 签名/公证、左右分屏 Diff、完整异步化、真实 pyright QuickFix 矩阵仍未完成。
 详见 `docs/STATE.md` 与 `HACKING.md`。

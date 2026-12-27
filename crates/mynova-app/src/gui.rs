@@ -1876,6 +1876,7 @@ impl GuiApp {
             "AI：解释选中" => self.explain_selection(),
             "AI：生成应用" => self.start_generate_app(),
             "AI：离线生成应用" => self.start_offline_generate(),
+            "AI：预览生成页面" => self.preview_generated_html(),
             "提取函数" => self.start_extract_function(),
             "逐块对比" => self.open_hunks(),
             "重命名方案" => self.scheme_title_input = Some(String::new()),
@@ -5954,6 +5955,36 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn preview_generated_html(&mut self) {
+        let text = self.editor.rope.to_string();
+        let trimmed = text.trim_start().to_lowercase();
+        if !trimmed.starts_with("<!doctype") && !trimmed.starts_with("<html") {
+            self.show_status("当前标签不是 HTML 页面，先运行 AI：生成应用");
+            return;
+        }
+        let root = std::env::current_dir().unwrap_or_default();
+        let dir = root.join(".mynova").join("preview");
+        if let Err(err) = std::fs::create_dir_all(&dir) {
+            self.show_status(&format!("预览目录创建失败：{err}"));
+            return;
+        }
+        let stem: String = self
+            .editor
+            .file_name
+            .trim_end_matches(".html")
+            .chars()
+            .map(|ch| if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' { ch } else { '_' })
+            .collect();
+        let stem = if stem.is_empty() { "preview".to_string() } else { stem };
+        let path = dir.join(format!("{stem}.html"));
+        if let Err(err) = std::fs::write(&path, text) {
+            self.show_status(&format!("预览写入失败：{err}"));
+            return;
+        }
+        crate::update::open_url(&path.to_string_lossy());
+        self.show_status(&format!("已在浏览器预览：{}", path.display()));
+    }
+
     fn open_generated_html(&mut self, html: &str) {
         let mut editor = Editor::new();
         editor.file_name = "generated.html".to_string();
@@ -5975,7 +6006,8 @@ impl GuiApp {
         }
         if self.generate_offline || crate::llm::Config::from_env().is_none() {
             self.generate_offline = false;
-            let app = crate::appgen::generate(&prompt);
+            let root = std::env::current_dir().unwrap_or_default();
+            let app = crate::appgen::generate_with_root(&prompt, &root);
             let bytes = app.html.len();
             self.open_generated_html(&app.html);
             self.show_status(&format!(
@@ -10426,6 +10458,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "AI：解释选中",
     "AI：生成应用",
     "AI：离线生成应用",
+    "AI：预览生成页面",
     "编辑方案目标",
     "编辑验收命令",
     "运行方案验收",
@@ -10618,6 +10651,7 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
     ("ai explain", "AI：解释选中"),
     ("ai generate", "AI：生成应用"),
     ("ai offline", "AI：离线生成应用"),
+    ("preview app", "AI：预览生成页面"),
         ("hunks", "逐块对比"),
         ("rename scheme", "重命名方案"),
         ("edit scheme goal", "编辑方案目标"),
@@ -10637,6 +10671,7 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
     ("ai explain", "AI：解释选中"),
     ("ai generate", "AI：生成应用"),
     ("ai offline", "AI：离线生成应用"),
+    ("preview app", "AI：预览生成页面"),
     ("feedback", "反馈 Bug"),
     ("check update", "检查更新"),
     ("open downloads", "打开下载页"),

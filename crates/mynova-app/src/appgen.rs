@@ -1,7 +1,7 @@
 //! 离线模板生成器：不联网、不调用 LLM，按关键词生成单文件 HTML 应用。
 
 pub struct GeneratedApp {
-    pub kind: &'static str,
+    pub kind: String,
     pub html: String,
 }
 
@@ -150,32 +150,75 @@ pub fn generate(prompt: &str) -> GeneratedApp {
     let has = |words: &[&str]| words.iter().any(|word| lower.contains(word));
     if has(&["总账", "工资", "考勤", "收支", "流水", "记账", "账本", "ledger"]) {
         return GeneratedApp {
-            kind: "总账管理",
+            kind: "总账管理".to_string(),
             html: LEDGER_HTML.to_string(),
         };
     }
     if has(&["待办", "todo", "任务", "清单"]) {
         return GeneratedApp {
-            kind: "待办清单",
+            kind: "待办清单".to_string(),
             html: TODO_TPL.to_string(),
         };
     }
     if has(&["笔记", "note", "记事", "日记"]) {
         return GeneratedApp {
-            kind: "笔记",
+            kind: "笔记".to_string(),
             html: NOTE_TPL.to_string(),
         };
     }
     if has(&["计算器", "calculator", "算账"]) {
         return GeneratedApp {
-            kind: "计算器",
+            kind: "计算器".to_string(),
             html: CALC_TPL.to_string(),
         };
     }
     GeneratedApp {
-        kind: "通用页面",
+        kind: "通用页面".to_string(),
         html: generic(prompt),
     }
+}
+
+/// 优先使用项目 `.mynova/templates/*.html` 自定义模板：
+/// 文件名（不含扩展名）按 `-_. ` 分词，任意一个词出现在需求里即命中。
+pub fn custom_template(prompt: &str, root: &std::path::Path) -> Option<GeneratedApp> {
+    let dir = root.join(".mynova").join("templates");
+    let entries = std::fs::read_dir(&dir).ok()?;
+    let lower = prompt.to_lowercase();
+    let mut candidates: Vec<std::path::PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("html"))
+        .collect();
+    candidates.sort();
+    for path in candidates {
+        let stem = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("");
+        let matched = stem
+            .split(|ch: char| ch == '-' || ch == '_' || ch == '.' || ch == ' ')
+            .filter(|word| word.chars().count() >= 2)
+            .any(|word| lower.contains(&word.to_lowercase()));
+        if !matched {
+            continue;
+        }
+        let Ok(html) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        if !html.to_lowercase().contains("<html") && !html.to_lowercase().contains("<!doctype") {
+            continue;
+        }
+        return Some(GeneratedApp {
+            kind: format!("自定义模板：{stem}"),
+            html,
+        });
+    }
+    None
+}
+
+/// 与 `generate` 相同，但先查项目的 `.mynova/templates/` 自定义模板。
+pub fn generate_with_root(prompt: &str, root: &std::path::Path) -> GeneratedApp {
+    if let Some(custom) = custom_template(prompt, root) {
+        return custom;
+    }
+    generate(prompt)
 }
 
 #[cfg(test)]
@@ -201,6 +244,24 @@ mod tests {
             assert!(!html.contains("http://") && !html.contains("https://"));
             assert!(html.contains("localStorage"));
         }
+    }
+
+    #[test]
+    fn uses_custom_template_before_builtin() {
+        let root = std::env::temp_dir().join(format!("mynova-tpl-{}", std::process::id()));
+        let dir = root.join(".mynova").join("templates");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("invoice.html"),
+            "<!DOCTYPE html><html><body>INVOICE</body></html>",
+        )
+        .unwrap();
+        let app = generate_with_root("帮我做 invoice 发票", &root);
+        assert!(app.kind.contains("自定义模板"));
+        assert!(app.html.contains("INVOICE"));
+        let builtin = generate_with_root("总账管理", &root);
+        assert_eq!(builtin.kind, "总账管理");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

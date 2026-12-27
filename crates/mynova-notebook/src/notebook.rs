@@ -361,7 +361,7 @@ pub fn thumbnail_lines(bytes: &[u8], max_w: usize, max_h: usize) -> Vec<String> 
     let Ok(mut reader) = decoder.read_info() else {
         return vec!["[image: 无法解码 PNG]".to_string()];
     };
-    let mut buffer = vec![0; reader.output_buffer_size()];
+    let mut buffer = vec![0; reader.output_buffer_size().unwrap_or(0)];
     let Ok(frame) = reader.next_frame(&mut buffer) else {
         return vec!["[image: 无法解码 PNG]".to_string()];
     };
@@ -408,7 +408,7 @@ pub fn inline_image(bytes: &[u8], max_w: u32, max_h: u32) -> Option<(u32, u32, V
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().ok()?;
-    let mut buffer = vec![0; reader.output_buffer_size()];
+    let mut buffer = vec![0; reader.output_buffer_size().unwrap_or(0)];
     let frame = reader.next_frame(&mut buffer).ok()?;
     let width = frame.width as usize;
     let height = frame.height as usize;

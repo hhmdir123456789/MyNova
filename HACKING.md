@@ -2242,3 +2242,19 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - 测试 **328 passed**；E2E **86**。
 - 限制：离线只能生成内置模板，不能理解任意需求；LLM 路径仍需外部接口；
   生成结果不自动保存/不内置预览。
+### 3.153 离线生成完善：自定义模板 + 生成预览（2026-12-18）
+
+- `appgen::custom_template(prompt, root)`：优先扫描项目
+  `.mynova/templates/*.html`；文件名按 `-_. ` 分词，任意词命中需求即使用该模板；
+  `generate_with_root` 先自定义、后内置（总账/待办/笔记/计算器/通用）。
+- GUI `AI：生成应用` / `AI：离线生成应用` 改为 `generate_with_root(prompt, cwd)`。
+- 新命令 `AI：预览生成页面`（别名 `preview app`）：
+  - 当前缓冲区必须以 `<!DOCTYPE` / `<html` 开头；
+  - 写入 `.mynova/preview/<文件名>.html`（文件名做 ASCII 清洗）；
+  - 用系统默认浏览器打开，不修改原文件。
+- 修复 `mynova-notebook` 在新 `png` 下 `output_buffer_size()` 返回 `Option<usize>`
+  导致的编译错误（`unwrap_or(0)`）。
+- 测试：`uses_custom_template_before_builtin`；全套 **329 passed**；
+  E2E `aigenoffline` 仍 1/1 PASS（E2E 86）。
+- 未专门验证：预览命令的浏览器打开动作（会拉起外部浏览器，未做 E2E）；
+  自定义模板语法/安全由用户负责，只校验文件含 `<html`/`<!doctype`。
