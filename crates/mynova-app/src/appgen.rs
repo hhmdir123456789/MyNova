@@ -324,6 +324,120 @@ pub fn generate_with_root(prompt: &str, root: &std::path::Path) -> GeneratedApp 
     generate(prompt)
 }
 
+
+pub struct HtmlCheck {
+    pub errors: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+impl HtmlCheck {
+    pub fn ok(&self) -> bool {
+        self.errors.is_empty()
+    }
+}
+
+/// 静态检查生成/当前 HTML：不执行 JS，只做结构、标签配对与外链风险检查。
+pub fn validate_html(html: &str) -> HtmlCheck {
+    let text = html.trim();
+    let lower = text.to_lowercase();
+    let mut errors = Vec::new();
+    let mut warnings = Vec::new();
+    if text.is_empty() {
+        errors.push("内容为空".to_string());
+        return HtmlCheck { errors, warnings };
+    }
+    if !lower.starts_with("<!doctype html") && !lower.starts_with("<html") {
+        errors.push("缺少 <!DOCTYPE html> / <html> 开头".to_string());
+    }
+    if !lower.contains("</html>") {
+        errors.push("缺少 </html> 结束标签".to_string());
+    }
+    if !lower.contains("<title") {
+        warnings.push("缺少 <title>".to_string());
+    }
+    if !lower.contains("name=\"viewport\"") && !lower.contains("name='viewport'") {
+        warnings.push("缺少 viewport，手机适配可能不完整".to_string());
+    }
+    let scripts_open = lower.matches("<script").count();
+    let scripts_close = lower.matches("</script>").count();
+    if scripts_open != scripts_close {
+        errors.push(format!(
+            "<script> 数量不匹配：开 {} / 闭 {}",
+            scripts_open, scripts_close
+        ));
+    }
+    let styles_open = lower.matches("<style").count();
+    let styles_close = lower.matches("</style>").count();
+    if styles_open != styles_close {
+        errors.push(format!(
+            "<style> 数量不匹配：开 {} / 闭 {}",
+            styles_open, styles_close
+        ));
+    }
+    for needle in ["src=\"http", "src='http", "href=\"http", "href='http", "src=\"//", "href=\"//"] {
+        if lower.contains(needle) {
+            warnings.push(format!("发现外链引用（{needle}），离线打开可能缺资源"));
+            break;
+        }
+    }
+    if !lower.contains("localstorage") {
+        warnings.push("未使用 localStorage，刷新后数据可能丢失".to_string());
+    }
+    if lower.contains("<body") && !lower.contains("<script") {
+        warnings.push("没有 <script>，页面可能是纯静态内容".to_string());
+    }
+    HtmlCheck { errors, warnings }
+}
+
+pub struct SplitFiles {
+    pub index: String,
+    pub css: String,
+    pub js: String,
+}
+
+/// 把单文件 HTML 拆成 index.html + style.css + app.js（不修改原文件）。
+pub fn split_html(html: &str) -> SplitFiles {
+    let mut index = html.to_string();
+    let mut css = String::new();
+    let mut js = String::new();
+    if let Some(start) = index.to_lowercase().find("<style") {
+        if let Some(tag_end) = index[start..].find('>') {
+            let content_start = start + tag_end + 1;
+            if let Some(rel_end) = index[content_start..].to_lowercase().find("</style>") {
+                let content_end = content_start + rel_end;
+                css = index[content_start..content_end].trim().to_string();
+                let replace_end = content_end + "</style>".len();
+                index.replace_range(start..replace_end, "<link rel=\"stylesheet\" href=\"style.css\">");
+            }
+        }
+    }
+    // 取最后一个内联 <script>；没有 src 的才拆。
+    let lower = index.to_lowercase();
+    let mut last_script: Option<(usize, usize, usize)> = None;
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find("<script") {
+        let start = cursor + rel;
+        let Some(tag_rel_end) = lower[start..].find('>') else { break };
+        let tag_end = start + tag_rel_end;
+        let tag = &lower[start..=tag_end];
+        if !tag.contains("src=") {
+            if let Some(close_rel) = lower[tag_end..].find("</script>") {
+                let close_start = tag_end + close_rel;
+                last_script = Some((start, tag_end + 1, close_start));
+                cursor = close_start + "</script>".len();
+                continue;
+            }
+        }
+        cursor = tag_end + 1;
+    }
+    if let Some((start, content_start, content_end)) = last_script {
+        js = index[content_start..content_end].trim().to_string();
+        let replace_end = content_end + "</script>".len();
+        index.replace_range(start..replace_end, "<script src=\"app.js\"></script>");
+    }
+    SplitFiles { index, css, js }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -368,6 +482,30 @@ mod tests {
         let builtin = generate_with_root("总账管理", &root);
         assert_eq!(builtin.kind, "总账管理");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn validates_html_structure_and_external_links() {
+        let good = r#"<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width"><title>x</title></head><body><script>localStorage.setItem('a','1')</script></body></html>"#;
+        let report = validate_html(good);
+        assert!(report.ok(), "errors: {:?}", report.errors);
+        let bad = "<div>no html</div><script>localStorage";
+        let report = validate_html(bad);
+        assert!(!report.ok());
+        let external = r#"<!DOCTYPE html><html><head><title>x</title><script src="https://x/y.js"></script></head><body>localStorage</body></html>"#;
+        let report = validate_html(external);
+        assert!(report.warnings.iter().any(|w| w.contains("外链")));
+    }
+
+    #[test]
+    fn splits_single_file_html() {
+        let html = "<!DOCTYPE html><html><head><title>x</title><style>body{color:red}</style></head><body><h1>hi</h1><script>console.log(1)</script></body></html>";
+        let split = split_html(html);
+        assert!(split.index.contains("href=\"style.css\""));
+        assert!(split.index.contains("src=\"app.js\""));
+        assert!(!split.index.contains("body{color:red}"));
+        assert_eq!(split.css, "body{color:red}");
+        assert_eq!(split.js, "console.log(1)");
     }
 
     #[test]

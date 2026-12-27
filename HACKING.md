@@ -2268,3 +2268,21 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - GUI 新命令 `AI：模板列表`（别名 `template list`）：底部面板列出内置/自定义模板与关键词说明。
 - 单测 `matches_known_templates` 扩展覆盖库存/报价/问卷；全套 **329 passed**。
 - E2E `aigenoffline` 仍 1/1 PASS（E2E 86；模板列表命令只做单元/构建验证，未加独立 E2E）。
+### 3.155 AI 生成闭环：校验 / 多文件 / 追问（2026-12-28）
+
+- `appgen::validate_html`：静态校验 DOCTYPE/html 闭合、title/viewport 警告、
+  script/style 标签配对、外链引用警告、localStorage 缺失警告；不执行 JS。
+- 生成成功（LLM/离线）后自动校验：有错误/警告时面板显示 `AI 生成校验`，否则隐藏面板。
+- `appgen::split_html`：抽取第一个 `<style>` 和最后一个内联 `<script>` 为
+  `style.css`/`app.js`，`index.html` 保留引用；无 style/script 时仍生成对应文件。
+- GUI 命令：
+  - `AI：校验当前 HTML`（`check html`）：面板显示错误/警告；
+  - `AI：保存为多文件项目`（`multi file`）：写入 `generated_app/`（冲突自动 `_2`），需先通过校验；
+  - `AI：继续修改生成`（`ai iterate`）：把上一次生成 HTML + 修改要求发给 LLM，重新生成；
+  - 生成结果记录在 `last_generated_html`。
+- 测试：`appgen` 6 个单测（新增 validate/split）；
+  E2E `aigenmulti`（离线生成 → 多文件拆分）断言 `index.html/style.css/app.js` 且引用正确，
+  截图 `docs/e2e/aigen-multi.png`。
+- 测试 **331 passed**；E2E **87**。
+- 限制：校验是静态检查，不执行 JS；多文件拆分只拆单文件 HTML；
+  追问修改依赖 LLM；预览仍是外部浏览器。

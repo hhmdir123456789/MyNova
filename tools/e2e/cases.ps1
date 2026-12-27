@@ -1760,6 +1760,35 @@ $cases = @(
         Expect = 'AI：离线生成应用 → 无需 LLM，模板生成总账管理 → generated.html'
     },
     @{
+        Name   = 'aigenmulti'
+        AllowModified = $true
+        Fast   = $true
+        Fixture = 'debug_demo.py'
+        Steps  = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,ai,SPACE,offline,ENTER'; PostMs = 900 },
+            @{ Keys = 'ledger,ENTER'; PostMs = 1500 },
+            @{ Keys = 'CTRL+SHIFT+P,multi,SPACE,file,ENTER'; PostMs = 1500; Png = 'aigen-multi.png' }
+        )
+        Check  = {
+            param($ctx)
+            $root = (Get-Location).Path
+            $dir = Get-ChildItem $root -Directory -Filter 'generated_app*' | Sort-Object Name | Select-Object -Last 1
+            if (-not $dir) { throw '没有生成 generated_app 目录' }
+            $index = Join-Path $dir.FullName 'index.html'
+            $css = Join-Path $dir.FullName 'style.css'
+            $js = Join-Path $dir.FullName 'app.js'
+            foreach ($f in @($index, $css, $js)) { if (-not (Test-Path $f)) { throw "缺少 $f" } }
+            $html = Get-Content -LiteralPath $index -Raw
+            if ($html -notmatch 'href="style.css"' -or $html -notmatch 'src="app.js"') { throw 'index 未引用拆分后的 css/js' }
+            if ((Get-Item $css).Length -le 0 -or (Get-Item $js).Length -le 0) { throw 'css/js 为空' }
+        }
+        Cleanup = {
+            $root = (Get-Location).Path
+            Get-ChildItem $root -Directory -Filter 'generated_app*' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        Expect = 'AI 离线生成总账 → AI：保存为多文件项目 → generated_app/index.html + style.css + app.js'
+    },
+    @{
         Name   = 'pythonenv'
         Fast        = $true
         Fixture = 'debug_demo.py'

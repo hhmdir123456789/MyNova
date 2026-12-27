@@ -484,6 +484,8 @@ pub struct GuiApp {
     pub generate_input: Option<String>,
     pub generate_rx: Option<Receiver<Result<String, String>>>,
     pub generate_offline: bool,
+    pub generate_followup: bool,
+    pub last_generated_html: Option<String>,
     pub extract_range: Option<(usize, usize)>,
     pub rename_calls_old: Option<String>,
     pub rename_full: bool,
@@ -700,6 +702,8 @@ impl GuiApp {
             generate_input: None,
             generate_rx: None,
             generate_offline: false,
+            generate_followup: false,
+            last_generated_html: None,
             extract_range: None,
             rename_calls_old: None,
             rename_full: false,
@@ -1878,6 +1882,9 @@ impl GuiApp {
             "AI：离线生成应用" => self.start_offline_generate(),
             "AI：预览生成页面" => self.preview_generated_html(),
             "AI：模板列表" => self.show_template_list(),
+            "AI：校验当前 HTML" => self.validate_current_html(),
+            "AI：保存为多文件项目" => self.save_generated_multi(),
+            "AI：继续修改生成" => self.start_followup_generate(),
             "提取函数" => self.start_extract_function(),
             "逐块对比" => self.open_hunks(),
             "重命名方案" => self.scheme_title_input = Some(String::new()),
@@ -5939,6 +5946,7 @@ impl GuiApp {
 
     fn start_generate_app(&mut self) {
         self.generate_offline = false;
+        self.generate_followup = false;
         self.generate_input = Some(String::new());
         let hint = if crate::llm::Config::from_env().is_some() {
             "描述要生成的应用（LLM），Enter 生成 / Esc 取消"
@@ -5951,6 +5959,7 @@ impl GuiApp {
 
     fn start_offline_generate(&mut self) {
         self.generate_offline = true;
+        self.generate_followup = false;
         self.generate_input = Some(String::new());
         self.show_status("离线模板：总账/待办/笔记/计算器/通用，Enter 生成 / Esc 取消");
         self.window.request_redraw();
@@ -6014,7 +6023,98 @@ impl GuiApp {
         editor.file_name = "generated.html".to_string();
         editor.replace_all_undoable(html);
         self.add_tab(editor, true);
-        self.panel.visible = false;
+        self.last_generated_html = Some(html.to_string());
+        let report = crate::appgen::validate_html(html);
+        if !report.ok() || !report.warnings.is_empty() {
+            let mut lines = vec!["AI 生成校验".to_string()];
+            for error in &report.errors {
+                lines.push(format!("错误：{error}"));
+            }
+            for warning in &report.warnings {
+                lines.push(format!("警告：{warning}"));
+            }
+            self.wasm_lines = Some(lines);
+            self.panel.visible = true;
+            self.panel.title = "AI 生成校验".to_string();
+        } else {
+            self.panel.visible = false;
+        }
+    }
+
+    fn validate_current_html(&mut self) {
+        let html = self.editor.rope.to_string();
+        let report = crate::appgen::validate_html(&html);
+        let mut lines = vec![format!(
+            "HTML 校验：{} 错误 / {} 警告",
+            report.errors.len(),
+            report.warnings.len()
+        )];
+        for error in &report.errors {
+            lines.push(format!("错误：{error}"));
+        }
+        for warning in &report.warnings {
+            lines.push(format!("警告：{warning}"));
+        }
+        self.wasm_lines = Some(lines);
+        self.panel.visible = true;
+        self.panel.title = "HTML 校验".to_string();
+        self.show_status(if report.ok() {
+            "HTML 校验通过（有警告时请看面板）"
+        } else {
+            "HTML 校验发现错误"
+        });
+        self.window.request_redraw();
+    }
+
+    fn save_generated_multi(&mut self) {
+        let html = self.editor.rope.to_string();
+        let report = crate::appgen::validate_html(&html);
+        if !report.ok() {
+            self.show_status("HTML 有错误，先修正再拆分为多文件");
+            self.validate_current_html();
+            return;
+        }
+        let split = crate::appgen::split_html(&html);
+        let root = std::env::current_dir().unwrap_or_default();
+        let mut dir = root.join("generated_app");
+        let mut index = 2;
+        while dir.exists() {
+            dir = root.join(format!("generated_app_{index}"));
+            index += 1;
+        }
+        if let Err(err) = std::fs::create_dir_all(&dir) {
+            self.show_status(&format!("创建目录失败：{err}"));
+            return;
+        }
+        let files = [
+            ("index.html", split.index.as_str()),
+            ("style.css", split.css.as_str()),
+            ("app.js", split.js.as_str()),
+        ];
+        for (name, content) in files {
+            if let Err(err) = std::fs::write(dir.join(name), content) {
+                self.show_status(&format!("写入 {name} 失败：{err}"));
+                return;
+            }
+        }
+        self.show_status(&format!("已保存多文件项目：{}", dir.display()));
+        self.window.request_redraw();
+    }
+
+    fn start_followup_generate(&mut self) {
+        if self.last_generated_html.is_none() {
+            self.show_status("还没有生成过页面，先运行 AI：生成应用");
+            return;
+        }
+        if crate::llm::Config::from_env().is_none() {
+            self.show_status("继续修改需要 LLM：设置 MYNOVA_LLM_URL / KEY / MODEL");
+            return;
+        }
+        self.generate_offline = false;
+        self.generate_followup = true;
+        self.generate_input = Some(String::new());
+        self.show_status("输入修改要求，Enter 继续生成 / Esc 取消");
+        self.window.request_redraw();
     }
 
     fn apply_generate_app(&mut self) {
@@ -6026,6 +6126,33 @@ impl GuiApp {
             .to_string();
         if prompt.is_empty() {
             self.show_status("请输入应用需求");
+            return;
+        }
+        if self.generate_followup {
+            self.generate_followup = false;
+            let Some(config) = crate::llm::Config::from_env() else {
+                self.show_status("继续修改需要配置 LLM");
+                return;
+            };
+            let previous = self.last_generated_html.clone().unwrap_or_default();
+            let (sender, receiver) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let user = format!(
+                    "已有 HTML 页面如下，请根据修改要求输出完整的新 HTML（保持单文件、原生 JS/CSS、无 CDN）：\n要求：{prompt}\n\n现有 HTML：\n{previous}"
+                );
+                let result = crate::llm::ask(
+                    &config,
+                    crate::llm::generation_system_prompt(),
+                    &user,
+                );
+                let _ = sender.send(result);
+            });
+            self.generate_rx = Some(receiver);
+            self.wasm_lines = Some(vec!["AI 继续修改生成…".to_string()]);
+            self.panel.visible = true;
+            self.panel.title = "AI 修改生成".to_string();
+            self.show_status("AI 继续修改中…");
+            self.window.request_redraw();
             return;
         }
         if self.generate_offline || crate::llm::Config::from_env().is_none() {
@@ -10484,6 +10611,9 @@ const PALETTE_COMMANDS: &[&str] = &[
     "AI：离线生成应用",
     "AI：预览生成页面",
     "AI：模板列表",
+    "AI：校验当前 HTML",
+    "AI：保存为多文件项目",
+    "AI：继续修改生成",
     "编辑方案目标",
     "编辑验收命令",
     "运行方案验收",
@@ -10678,6 +10808,9 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
     ("ai offline", "AI：离线生成应用"),
     ("preview app", "AI：预览生成页面"),
     ("template list", "AI：模板列表"),
+    ("check html", "AI：校验当前 HTML"),
+    ("multi file", "AI：保存为多文件项目"),
+    ("ai iterate", "AI：继续修改生成"),
         ("hunks", "逐块对比"),
         ("rename scheme", "重命名方案"),
         ("edit scheme goal", "编辑方案目标"),
@@ -10699,6 +10832,9 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
     ("ai offline", "AI：离线生成应用"),
     ("preview app", "AI：预览生成页面"),
     ("template list", "AI：模板列表"),
+    ("check html", "AI：校验当前 HTML"),
+    ("multi file", "AI：保存为多文件项目"),
+    ("ai iterate", "AI：继续修改生成"),
     ("feedback", "反馈 Bug"),
     ("check update", "检查更新"),
     ("open downloads", "打开下载页"),
