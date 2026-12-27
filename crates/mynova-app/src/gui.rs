@@ -1877,6 +1877,7 @@ impl GuiApp {
             "AI：生成应用" => self.start_generate_app(),
             "AI：离线生成应用" => self.start_offline_generate(),
             "AI：预览生成页面" => self.preview_generated_html(),
+            "AI：模板列表" => self.show_template_list(),
             "提取函数" => self.start_extract_function(),
             "逐块对比" => self.open_hunks(),
             "重命名方案" => self.scheme_title_input = Some(String::new()),
@@ -5952,6 +5953,29 @@ impl GuiApp {
         self.generate_offline = true;
         self.generate_input = Some(String::new());
         self.show_status("离线模板：总账/待办/笔记/计算器/通用，Enter 生成 / Esc 取消");
+        self.window.request_redraw();
+    }
+
+    fn show_template_list(&mut self) {
+        let root = std::env::current_dir().unwrap_or_default();
+        let (builtin, custom) = crate::appgen::list_templates(&root);
+        let mut lines = vec![
+            "离线模板（AI：离线生成应用 / ai offline）".to_string(),
+            format!("内置：{}", builtin.join(" / ")),
+            "关键词：总账/工资/考勤/ledger；待办/todo；笔记/note；计算器/calculator；".to_string(),
+            "库存/inventory；发票/报价/invoice；问卷/报名/survey；其他→通用页面".to_string(),
+        ];
+        if custom.is_empty() {
+            lines.push("自定义：无（把 xxx.html 放到 .mynova/templates/）".to_string());
+        } else {
+            lines.push(format!("自定义：{}", custom.join(" / ")));
+            lines.push("自定义模板按文件名分词匹配需求，优先于内置模板".to_string());
+        }
+        lines.push("生成后用 AI：预览生成页面（preview app）在浏览器预览".to_string());
+        self.wasm_lines = Some(lines);
+        self.panel.visible = true;
+        self.panel.title = "离线应用模板".to_string();
+        self.show_status("已列出离线应用模板");
         self.window.request_redraw();
     }
 
@@ -10459,6 +10483,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "AI：生成应用",
     "AI：离线生成应用",
     "AI：预览生成页面",
+    "AI：模板列表",
     "编辑方案目标",
     "编辑验收命令",
     "运行方案验收",
@@ -10652,6 +10677,7 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
     ("ai generate", "AI：生成应用"),
     ("ai offline", "AI：离线生成应用"),
     ("preview app", "AI：预览生成页面"),
+    ("template list", "AI：模板列表"),
         ("hunks", "逐块对比"),
         ("rename scheme", "重命名方案"),
         ("edit scheme goal", "编辑方案目标"),
@@ -10672,6 +10698,7 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
     ("ai generate", "AI：生成应用"),
     ("ai offline", "AI：离线生成应用"),
     ("preview app", "AI：预览生成页面"),
+    ("template list", "AI：模板列表"),
     ("feedback", "反馈 Bug"),
     ("check update", "检查更新"),
     ("open downloads", "打开下载页"),

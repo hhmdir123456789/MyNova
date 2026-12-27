@@ -112,6 +112,73 @@ show('0');
 </script></body></html>
 "#;
 
+const INVENTORY_TPL: &str = r#"<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>库存管理 · MyNova</title><style>
+body{margin:0;font-family:system-ui,"Microsoft YaHei",sans-serif;background:#f3f5f9;color:#1e293b}
+header{background:linear-gradient(135deg,#1e3a8a,#2563eb);color:#fff;padding:18px 20px}header h1{margin:0;font-size:19px}
+main{max-width:900px;margin:0 auto;padding:16px}.card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px;margin-bottom:14px}
+.row{display:flex;gap:8px;flex-wrap:wrap}input,button{font:inherit;border-radius:8px;border:1px solid #e2e8f0;padding:8px 10px}input{min-width:0;flex:1}
+button{background:#2563eb;color:#fff;border-color:#2563eb;cursor:pointer}table{width:100%;border-collapse:collapse}th,td{padding:8px;border-bottom:1px solid #eef2f7;text-align:left}
+.num{text-align:right}.mini{background:#fee2e2;color:#dc2626;border:none;padding:4px 9px;font-size:12px}.hint{color:#64748b;font-size:12px}
+</style></head><body><header><h1>库存管理</h1></header><main>
+<div class="card"><div class="row"><input id="name" placeholder="品名"><input id="qty" type="number" placeholder="数量" style="max-width:90px"><input id="price" type="number" step="0.01" placeholder="单价" style="max-width:100px"><button onclick="add()">入库</button></div><div class="hint">数据保存在本机浏览器 localStorage</div></div>
+<div class="card"><table><thead><tr><th>品名</th><th class="num">数量</th><th class="num">单价</th><th class="num">金额</th><th></th></tr></thead><tbody id="list"></tbody><tfoot><tr><th>库存总值</th><th colspan="2"></th><th class="num" id="total">¥0.00</th><th></th></tr></tfoot></table><div id="empty" class="hint">暂无库存</div></div>
+</main><script>
+const KEY='mynova_inventory_v1';let items=[];try{items=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){}
+function save(){localStorage.setItem(KEY,JSON.stringify(items));render()}
+function add(){const n=document.getElementById('name').value.trim(),q=Number(document.getElementById('qty').value),p=Number(document.getElementById('price').value);if(!n||q<0||p<0||!q||!p)return alert('请填写完整');items.push({id:Date.now()+Math.random(),name:n,qty:q,price:p});['name','qty','price'].forEach(id=>document.getElementById(id).value='');save()}
+function del(id){items=items.filter(x=>String(x.id)!==String(id));save()}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function render(){let total=0;document.getElementById('list').innerHTML=items.map(it=>{const amt=it.qty*it.price;total+=amt;return `<tr><td>${esc(it.name)}</td><td class="num">${it.qty}</td><td class="num">¥${it.price.toFixed(2)}</td><td class="num">¥${amt.toFixed(2)}</td><td><button class="mini" onclick="del('${it.id}')">删除</button></td></tr>`}).join('');document.getElementById('total').textContent='¥'+total.toFixed(2);document.getElementById('empty').style.display=items.length?'none':'block'}
+render();
+</script></body></html>
+"#;
+
+const INVOICE_TPL: &str = r#"<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>报价单 · MyNova</title><style>
+body{margin:0;font-family:system-ui,"Microsoft YaHei",sans-serif;background:#f3f5f9;color:#1e293b}header{background:linear-gradient(135deg,#1e3a8a,#2563eb);color:#fff;padding:18px 20px}header h1{margin:0;font-size:19px}
+main{max-width:900px;margin:0 auto;padding:16px}.card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px;margin-bottom:14px}
+.row{display:flex;gap:8px;flex-wrap:wrap}input,button{font:inherit;border-radius:8px;border:1px solid #e2e8f0;padding:8px 10px}input{min-width:0;flex:1}button{background:#2563eb;color:#fff;border-color:#2563eb;cursor:pointer}
+table{width:100%;border-collapse:collapse}th,td{padding:8px;border-bottom:1px solid #eef2f7;text-align:left}.num{text-align:right}.mini{background:#fee2e2;color:#dc2626;border:none;padding:4px 9px;font-size:12px}.hint{color:#64748b;font-size:12px}
+@media print{header,.no-print{display:none}body{background:#fff}}
+</style></head><body><header><h1>报价单 / 发票</h1></header><main>
+<div class="card no-print"><div class="row"><input id="customer" placeholder="客户名称"><input id="date" type="date"><button onclick="print()">打印</button></div></div>
+<div class="card no-print"><div class="row"><input id="desc" placeholder="项目/品名"><input id="qty" type="number" placeholder="数量" style="max-width:90px"><input id="price" type="number" step="0.01" placeholder="单价" style="max-width:110px"><button onclick="add()">添加</button></div></div>
+<div class="card"><table><thead><tr><th>项目</th><th class="num">数量</th><th class="num">单价</th><th class="num">金额</th><th class="no-print"></th></tr></thead><tbody id="list"></tbody><tfoot><tr><th>合计</th><th colspan="2"></th><th class="num" id="total">¥0.00</th><th class="no-print"></th></tr></tfoot></table><div id="empty" class="hint no-print">暂无项目</div></div>
+</main><script>
+const KEY='mynova_invoice_v1';let items=[];try{items=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){};const d=document.getElementById('date');d.value=new Date().toISOString().slice(0,10);
+function save(){localStorage.setItem(KEY,JSON.stringify(items));render()}
+function add(){const t=document.getElementById('desc').value.trim(),q=Number(document.getElementById('qty').value),p=Number(document.getElementById('price').value);if(!t||q<=0||p<0)return alert('请填写完整');items.push({id:Date.now()+Math.random(),desc:t,qty:q,price:p});['desc','qty','price'].forEach(id=>document.getElementById(id).value='');save()}
+function del(id){items=items.filter(x=>String(x.id)!==String(id));save()}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function render(){let total=0;document.getElementById('list').innerHTML=items.map(it=>{const amt=it.qty*it.price;total+=amt;return `<tr><td>${esc(it.desc)}</td><td class="num">${it.qty}</td><td class="num">¥${it.price.toFixed(2)}</td><td class="num">¥${amt.toFixed(2)}</td><td class="no-print"><button class="mini" onclick="del('${it.id}')">删除</button></td></tr>`}).join('');document.getElementById('total').textContent='¥'+total.toFixed(2);document.getElementById('empty').style.display=items.length?'none':'block'}
+render();
+</script></body></html>
+"#;
+
+const SURVEY_TPL: &str = r#"<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>问卷报名 · MyNova</title><style>
+body{margin:0;font-family:system-ui,"Microsoft YaHei",sans-serif;background:#f3f5f9;color:#1e293b}header{background:linear-gradient(135deg,#1e3a8a,#2563eb);color:#fff;padding:18px 20px}header h1{margin:0;font-size:19px}
+main{max-width:760px;margin:0 auto;padding:16px}.card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px;margin-bottom:14px}
+input,select,textarea{width:100%;box-sizing:border-box;font:inherit;border:1px solid #e2e8f0;border-radius:8px;padding:9px 11px;margin:6px 0}
+button{background:#2563eb;color:#fff;border:none;border-radius:8px;padding:9px 14px;cursor:pointer;font:inherit}.hint{color:#64748b;font-size:12px}
+ul{padding-left:18px}
+</style></head><body><header><h1>问卷 / 报名</h1></header><main>
+<div class="card"><input id="name" placeholder="姓名"><input id="contact" placeholder="联系方式"><select id="choice"><option>方案 A</option><option>方案 B</option><option>方案 C</option></select><textarea id="note" rows="3" placeholder="备注"></textarea><button onclick="submit()">提交</button><div class="hint">提交记录保存在本机浏览器 localStorage</div></div>
+<div class="card"><h3>已提交（<span id="count">0</span>）</h3><ul id="list"></ul></div>
+</main><script>
+const KEY='mynova_survey_v1';let rows=[];try{rows=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){}
+function submit(){const n=document.getElementById('name').value.trim(),c=document.getElementById('contact').value.trim();if(!n||!c)return alert('请填写姓名和联系方式');rows.unshift({id:Date.now()+Math.random(),name:n,contact:c,choice:document.getElementById('choice').value,note:document.getElementById('note').value.trim(),time:new Date().toLocaleString()});localStorage.setItem(KEY,JSON.stringify(rows));['name','contact','note'].forEach(id=>document.getElementById(id).value='');render()}
+function del(id){rows=rows.filter(r=>String(r.id)!==String(id));localStorage.setItem(KEY,JSON.stringify(rows));render()}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function render(){document.getElementById('count').textContent=rows.length;document.getElementById('list').innerHTML=rows.map(r=>`<li><b>${esc(r.name)}</b> · ${esc(r.contact)} · ${esc(r.choice)} · ${esc(r.time)} ${r.note?'<br>'+esc(r.note):''} <button onclick="del('${r.id}')">删除</button></li>`).join('')}
+render();
+</script></body></html>
+"#;
+
 fn generic(prompt: &str) -> String {
     let title = if prompt.trim().is_empty() {
         "MyNova App".to_string()
@@ -172,6 +239,24 @@ pub fn generate(prompt: &str) -> GeneratedApp {
             html: CALC_TPL.to_string(),
         };
     }
+    if has(&["库存", "进销存", "inventory", "仓库"]) {
+        return GeneratedApp {
+            kind: "库存管理".to_string(),
+            html: INVENTORY_TPL.to_string(),
+        };
+    }
+    if has(&["发票", "报价", "invoice", "quote"]) {
+        return GeneratedApp {
+            kind: "报价单".to_string(),
+            html: INVOICE_TPL.to_string(),
+        };
+    }
+    if has(&["问卷", "调查", "报名", "survey"]) {
+        return GeneratedApp {
+            kind: "问卷报名".to_string(),
+            html: SURVEY_TPL.to_string(),
+        };
+    }
     GeneratedApp {
         kind: "通用页面".to_string(),
         html: generic(prompt),
@@ -213,6 +298,24 @@ pub fn custom_template(prompt: &str, root: &std::path::Path) -> Option<Generated
     None
 }
 
+/// 列出内置模板与项目自定义模板名，供 GUI 的“模板列表”命令使用。
+pub fn list_templates(root: &std::path::Path) -> (Vec<&'static str>, Vec<String>) {
+    let builtin = vec!["总账管理", "待办清单", "笔记", "计算器", "库存管理", "报价单", "问卷报名", "通用页面"];
+    let mut custom = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(root.join(".mynova").join("templates")) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) == Some("html") {
+                if let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) {
+                    custom.push(stem.to_string());
+                }
+            }
+        }
+    }
+    custom.sort();
+    (builtin, custom)
+}
+
 /// 与 `generate` 相同，但先查项目的 `.mynova/templates/` 自定义模板。
 pub fn generate_with_root(prompt: &str, root: &std::path::Path) -> GeneratedApp {
     if let Some(custom) = custom_template(prompt, root) {
@@ -232,6 +335,9 @@ mod tests {
         assert_eq!(generate("写一个笔记应用").kind, "笔记");
         assert_eq!(generate("calculator 计算器").kind, "计算器");
         assert_eq!(generate("随便一个页面").kind, "通用页面");
+        assert_eq!(generate("库存 进销存").kind, "库存管理");
+        assert_eq!(generate("报价 invoice").kind, "报价单");
+        assert_eq!(generate("问卷 survey").kind, "问卷报名");
     }
 
     #[test]

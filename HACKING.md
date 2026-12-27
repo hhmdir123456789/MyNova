@@ -2258,3 +2258,13 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
   E2E `aigenoffline` 仍 1/1 PASS（E2E 86）。
 - 未专门验证：预览命令的浏览器打开动作（会拉起外部浏览器，未做 E2E）；
   自定义模板语法/安全由用户负责，只校验文件含 `<html`/`<!doctype`。
+### 3.154 离线模板扩展 + 模板列表（2026-12-28）
+
+- `appgen.rs` 新增 3 个内置模板：
+  - 库存/进销存/inventory/仓库 → 库存管理（品名/数量/单价/总值，localStorage）；
+  - 发票/报价/invoice/quote → 报价单（客户/项目/数量/单价/合计/打印，localStorage）；
+  - 问卷/调查/报名/survey → 问卷报名（姓名/联系方式/方案/备注/查询/删除）。
+- 新增 `list_templates(root)`：返回内置模板名 + `.mynova/templates/*.html` 自定义模板名。
+- GUI 新命令 `AI：模板列表`（别名 `template list`）：底部面板列出内置/自定义模板与关键词说明。
+- 单测 `matches_known_templates` 扩展覆盖库存/报价/问卷；全套 **329 passed**。
+- E2E `aigenoffline` 仍 1/1 PASS（E2E 86；模板列表命令只做单元/构建验证，未加独立 E2E）。
