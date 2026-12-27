@@ -3,6 +3,14 @@
 impl GuiApp {
     fn panel_view(&mut self) -> Option<PanelView> {
             if self.panel.visible {
+                if self.notebook_image.is_some() && self.notebook_lines.is_none() {
+                    return Some(PanelView {
+                        title: "图片预览（内置）".to_string(),
+                        lines: Vec::new(),
+                        bg: self.theme.gutter_bg,
+                        title_fg: self.theme.status_fg,
+                    });
+                }
                 if self.problems_panel {
                     let diags = self
                         .lsp

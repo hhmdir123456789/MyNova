@@ -486,6 +486,7 @@ pub struct GuiApp {
     pub generate_offline: bool,
     pub generate_followup: bool,
     pub last_generated_html: Option<String>,
+    pub preview_rx: Option<Receiver<Result<String, String>>>,
     pub extract_range: Option<(usize, usize)>,
     pub rename_calls_old: Option<String>,
     pub rename_full: bool,
@@ -704,6 +705,7 @@ impl GuiApp {
             generate_offline: false,
             generate_followup: false,
             last_generated_html: None,
+            preview_rx: None,
             extract_range: None,
             rename_calls_old: None,
             rename_full: false,
@@ -1885,6 +1887,7 @@ impl GuiApp {
             "AI：校验当前 HTML" => self.validate_current_html(),
             "AI：保存为多文件项目" => self.save_generated_multi(),
             "AI：继续修改生成" => self.start_followup_generate(),
+            "AI：内置预览" => self.inline_preview_html(),
             "提取函数" => self.start_extract_function(),
             "逐块对比" => self.open_hunks(),
             "重命名方案" => self.scheme_title_input = Some(String::new()),
@@ -5988,6 +5991,166 @@ impl GuiApp {
         self.window.request_redraw();
     }
 
+    fn inline_preview_html(&mut self) {
+        let text = self.editor.rope.to_string();
+        let lower = text.trim_start().to_lowercase();
+        if !lower.starts_with("<!doctype") && !lower.starts_with("<html") {
+            self.show_status("当前标签不是 HTML 页面，先运行 AI：生成应用");
+            return;
+        }
+        let report = crate::appgen::validate_html(&text);
+        if !report.ok() {
+            self.show_status("HTML 有错误，先修正再预览");
+            self.validate_current_html();
+            return;
+        }
+        let root = std::env::current_dir().unwrap_or_default();
+        let dir = root.join(".mynova").join("preview");
+        if let Err(err) = std::fs::create_dir_all(&dir) {
+            self.show_status(&format!("预览目录创建失败：{err}"));
+            return;
+        }
+        let stem: String = self
+            .editor
+            .file_name
+            .trim_end_matches(".html")
+            .chars()
+            .map(|ch| if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' { ch } else { '_' })
+            .collect();
+        let stem = if stem.is_empty() { "preview".to_string() } else { stem };
+        let html_path = dir.join(format!("{stem}.html"));
+        let png_path = dir.join(format!("{stem}.png"));
+        if let Err(err) = std::fs::write(&html_path, &text) {
+            self.show_status(&format!("预览写入失败：{err}"));
+            return;
+        }
+        let profile = dir.join("edge-profile");
+        let html_url = format!("file:///{}", html_path.to_string_lossy().replace('\\', "/"));
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let dm_candidates = [
+                std::env::var("MYNOVA_DM_RENDERER").unwrap_or_default(),
+                "C:/Users/86545/PycharmProjects/pythonProject3/venv/MY_MUSE/DM_LL/dm_browser/src/render/dm_render_test.exe".to_string(),
+                "../MY_MUSE/DM_LL/dm_browser/src/render/dm_render_test.exe".to_string(),
+                "../MY_MUSE/DM_LL/dm_browser/build/Release/dm_render_test.exe".to_string(),
+            ];
+            if let Some(renderer) = dm_candidates
+                .into_iter()
+                .find(|path| !path.is_empty() && std::path::Path::new(path).exists())
+            {
+                let status = std::process::Command::new(&renderer)
+                    .args([
+                        html_path.to_string_lossy().as_ref(),
+                        "1200",
+                        "800",
+                        "--png",
+                        png_path.to_string_lossy().as_ref(),
+                    ])
+                    .output();
+                match status {
+                    Ok(_out) if png_path.exists() => {
+                        let _ = sender.send(Ok(png_path.to_string_lossy().to_string()));
+                    }
+                    Ok(out) => {
+                        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                        let _ = sender.send(Err(if err.is_empty() {
+                            "DM_LL 渲染器没有生成截图".to_string()
+                        } else {
+                            err.chars().take(240).collect()
+                        }));
+                    }
+                    Err(err) => {
+                        let _ = sender.send(Err(format!("启动 DM_LL 渲染器失败：{err}")));
+                    }
+                }
+                return;
+            }
+            let candidates = [
+                std::env::var("MYNOVA_BROWSER").unwrap_or_default(),
+                "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe".to_string(),
+                "C:/Program Files/Microsoft/Edge/Application/msedge.exe".to_string(),
+            ];
+            let browser = candidates
+                .into_iter()
+                .find(|path| !path.is_empty() && std::path::Path::new(path).exists());
+            let Some(browser) = browser else {
+                let _ = sender.send(Err("未找到 Edge/Chromium（可设置 MYNOVA_BROWSER）".to_string()));
+                return;
+            };
+            let _ = std::fs::remove_file(&png_path);
+            let status = std::process::Command::new(&browser)
+                .args([
+                    "--headless=new",
+                    "--disable-gpu",
+                    "--hide-scrollbars",
+                    "--window-size=1200,800",
+                    &format!("--user-data-dir={}", profile.display()),
+                    &format!("--screenshot={}", png_path.display()),
+                    &html_url,
+                ])
+                .output();
+            match status {
+                Ok(_out) if png_path.exists() => {
+                    let _ = sender.send(Ok(png_path.to_string_lossy().to_string()));
+                }
+                Ok(out) => {
+                    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    let _ = sender.send(Err(if err.is_empty() {
+                        "浏览器没有生成截图".to_string()
+                    } else {
+                        err.chars().take(240).collect()
+                    }));
+                }
+                Err(err) => {
+                    let _ = sender.send(Err(format!("启动浏览器失败：{err}")));
+                }
+            }
+        });
+        self.preview_rx = Some(receiver);
+        self.show_status("正在生成内置预览…");
+        self.window.request_redraw();
+    }
+
+    pub fn preview_pending(&self) -> bool {
+        self.preview_rx.is_some() || self.generate_rx.is_some()
+    }
+
+    fn poll_inline_preview(&mut self) {
+        let Some(receiver) = self.preview_rx.take() else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(Ok(path)) => match std::fs::read(&path) {
+                Ok(bytes) => match mynova_notebook::inline_image(&bytes, 960, 540) {
+                    Some((width, height, pixels)) => {
+                        self.notebook_image = Some(mynova_gpu::PanelImage {
+                            width,
+                            height,
+                            pixels,
+                        });
+                        self.panel.visible = true;
+                        self.show_status(&format!("内置预览已生成：{path}（{width}×{height}）"));
+                        self.window.request_redraw();
+                    }
+                    None => {
+                        self.show_status("预览 PNG 解码失败");
+                        self.window.request_redraw();
+                    }
+                },
+                Err(err) => {
+                    self.show_status(&format!("读取预览失败：{err}"));
+                    self.window.request_redraw();
+                }
+            },
+            Ok(Err(err)) => {
+                self.show_status(&format!("内置预览失败：{err}"));
+                self.window.request_redraw();
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => self.preview_rx = Some(receiver),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+        }
+    }
+
     fn preview_generated_html(&mut self) {
         let text = self.editor.rope.to_string();
         let trimmed = text.trim_start().to_lowercase();
@@ -9357,6 +9520,7 @@ impl GuiApp {
         self.poll_plugin();
         self.poll_llm();
         self.poll_generate();
+        self.poll_inline_preview();
         self.poll_update();
         self.maybe_record_debug_snapshot();
         self.load_theme_json();
@@ -10614,6 +10778,7 @@ const PALETTE_COMMANDS: &[&str] = &[
     "AI：校验当前 HTML",
     "AI：保存为多文件项目",
     "AI：继续修改生成",
+    "AI：内置预览",
     "编辑方案目标",
     "编辑验收命令",
     "运行方案验收",
@@ -10811,6 +10976,7 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
     ("check html", "AI：校验当前 HTML"),
     ("multi file", "AI：保存为多文件项目"),
     ("ai iterate", "AI：继续修改生成"),
+    ("preview inline", "AI：内置预览"),
         ("hunks", "逐块对比"),
         ("rename scheme", "重命名方案"),
         ("edit scheme goal", "编辑方案目标"),
@@ -10835,6 +11001,7 @@ const PALETTE_ALIASES: &[(&str, &str)] = &[
     ("check html", "AI：校验当前 HTML"),
     ("multi file", "AI：保存为多文件项目"),
     ("ai iterate", "AI：继续修改生成"),
+    ("preview inline", "AI：内置预览"),
     ("feedback", "反馈 Bug"),
     ("check update", "检查更新"),
     ("open downloads", "打开下载页"),

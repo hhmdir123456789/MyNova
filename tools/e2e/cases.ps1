@@ -1789,6 +1789,24 @@ $cases = @(
         Expect = 'AI 离线生成总账 → AI：保存为多文件项目 → generated_app/index.html + style.css + app.js'
     },
     @{
+        Name   = 'aigeninline'
+        AllowModified = $true
+        Fast   = $true
+        Fixture = 'debug_demo.py'
+        Steps  = @(
+            @{ Keys = 'ESC,CTRL+SHIFT+P,ai,SPACE,offline,ENTER'; PostMs = 900 },
+            @{ Keys = 'ledger,ENTER'; PostMs = 1500 },
+            @{ Keys = 'CTRL+SHIFT+P,preview,SPACE,inline,ENTER'; PostMs = 12000; Png = 'aigen-inline.png' }
+        )
+        Check  = {
+            param($ctx)
+            $last = $ctx.States[-1]
+            $title = "$($last.panel.title)"
+            if ($title -notmatch '图片预览') { throw "内置预览面板未打开：$title" }
+        }
+        Expect = 'AI：离线生成总账 → AI：内置预览（Edge headless 截图）→ 底部图片预览面板'
+    },
+    @{
         Name   = 'pythonenv'
         Fast        = $true
         Fixture = 'debug_demo.py'

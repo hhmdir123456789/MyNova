@@ -2286,3 +2286,17 @@ E2E：`treeops`（新建文件后侧栏出现 untitled.txt）、`contentpanel`�
 - 测试 **331 passed**；E2E **87**。
 - 限制：校验是静态检查，不执行 JS；多文件拆分只拆单文件 HTML；
   追问修改依赖 LLM；预览仍是外部浏览器。
+### 3.156 内置预览接入用户 DM_LL 渲染器（2026-12-28）
+
+- `AI：内置预览`（`preview inline`）：
+  - 先校验当前 HTML；
+  - 优先调用用户自己的 `MY_MUSE/DM_LL/dm_browser/src/render/dm_render_test.exe <html> 1200 800 --png <png>`；
+  - 可用 `MYNOVA_DM_RENDERER` 覆盖路径；找不到时回退系统 Edge headless；
+  - 结果 PNG 用 `mynova_notebook::inline_image` 解码后放进底部图片面板（标题“图片预览（内置）”）。
+- 新增 `preview_pending()` 并接入 `about_to_wait` 的 `WaitUntil` 轮询：
+  - 修复后台渲染完成但无事件唤醒导致面板一直停在“正在生成内置预览…”的问题。
+- `request_redraw` 覆盖预览结果与失败状态。
+- E2E `aigeninline`：离线生成总账 → `preview inline` → 断言面板标题含“图片预览”；
+  截图 `docs/e2e/aigen-inline.png`，1/1 PASS。
+- 测试 **331 passed**；E2E **88**。
+- 限制：DM_LL 自研渲染器当前跳过 JS，生成页的 JS 交互数据不会在截图里执行；Edge 回退可执行 JS。
